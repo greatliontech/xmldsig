@@ -62,7 +62,9 @@ func newTestTSA(t *testing.T) *testTSA {
 		NotBefore:    time.Unix(0, 0),
 		NotAfter:     time.Unix(1<<31, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
+		// RFC 3161 §2.3: the timeStamping EKU must be the sole EKU and CRITICAL. Go emits the
+		// EKU extension non-critical for template.ExtKeyUsage, so build it explicitly.
+		ExtraExtensions: []pkix.Extension{criticalTimeStampingEKU(t)},
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &key.PublicKey, caKey)
 	if err != nil {
@@ -75,6 +77,17 @@ func newTestTSA(t *testing.T) *testTSA {
 	roots := x509.NewCertPool()
 	roots.AddCert(caCert)
 	return &testTSA{caCert: caCert, cert: cert, key: key, roots: roots, now: time.Unix(1700000000, 0)}
+}
+
+// criticalTimeStampingEKU builds a critical extKeyUsage extension containing only
+// id-kp-timeStamping (RFC 3161 §2.3).
+func criticalTimeStampingEKU(t *testing.T) pkix.Extension {
+	t.Helper()
+	val, err := asn1.Marshal([]asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 5, 7, 3, 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 37}, Critical: true, Value: val}
 }
 
 func (tsa *testTSA) Timestamp(_ context.Context, input []byte, hash crypto.Hash) ([]byte, error) {
@@ -289,6 +302,61 @@ func buildBareTS(encText string) *etree.Element {
 	return ts
 }
 
+func TestXAdESTimeStampRejectsBadEKU(t *testing.T) {
+	// RFC 3161 §2.3: the TSA certificate's timeStamping EKU must be the SOLE extended key usage
+	// and the extension MUST be critical. A non-critical or multi-purpose EKU must be rejected.
+	signer, roots, _ := besSignerTS(t)
+
+	ekuExt := func(critical bool, oids ...asn1.ObjectIdentifier) pkix.Extension {
+		val, err := asn1.Marshal(oids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 37}, Critical: critical, Value: val}
+	}
+	timeStamping := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 8}
+	serverAuth := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 1}
+
+	mkTSA := func(eku pkix.Extension) *testTSA {
+		caKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+		caTmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "CA"},
+			NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<31, 0),
+			KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true,
+		}
+		caDER, _ := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+		caCert, _ := x509.ParseCertificate(caDER)
+		key, _ := rsa.GenerateKey(rand.Reader, 2048)
+		leafTmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "TSA"},
+			NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<31, 0),
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtraExtensions: []pkix.Extension{eku},
+		}
+		leafDER, _ := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &key.PublicKey, caKey)
+		cert, _ := x509.ParseCertificate(leafDER)
+		pool := x509.NewCertPool()
+		pool.AddCert(caCert)
+		return &testTSA{caCert: caCert, cert: cert, key: key, roots: pool, now: time.Unix(1700000000, 0)}
+	}
+
+	cases := map[string]*testTSA{
+		"non-critical EKU":  mkTSA(ekuExt(false, timeStamping)),
+		"multi-purpose EKU": mkTSA(ekuExt(true, timeStamping, serverAuth)),
+	}
+	for name, tsa := range cases {
+		t.Run(name, func(t *testing.T) {
+			doc := parseDoc(t, `<doc><content>x</content></doc>`)
+			sigEl, _ := signer.SignEnveloped(doc, doc.Root())
+			if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err == nil {
+				t.Errorf("accepted a timestamp from a TSA cert with a %s", name)
+			}
+		})
+	}
+}
+
 func TestXAdESExtendRequiresXAdES(t *testing.T) {
 	kp := rsaKey(t)
 	tsa := newTestTSA(t)
@@ -351,8 +419,14 @@ func TestXAdESDataObjectTimeStampIndividual(t *testing.T) {
 		t.Fatalf("DataObjectTimeStamps = %d, want 1", len(res.DataObjectTimeStamps))
 	}
 	ind := xadesChild(xadesChild(res.SignedProperties, "SignedDataObjectProperties"), "IndividualDataObjectsTimeStamp")
-	if ind == nil || xadesChild(ind, "Include") == nil {
-		t.Error("IndividualDataObjectsTimeStamp/Include not built")
+	inc := xadesChild(ind, "Include")
+	if inc == nil {
+		t.Fatal("IndividualDataObjectsTimeStamp/Include not built")
+	}
+	// §7.2.10: referencedData MUST be present and "true" so the timestamp covers the processed
+	// reference (matching the imprint), not the ds:Reference element.
+	if inc.SelectAttrValue("referencedData", "") != "true" {
+		t.Error("Include missing referencedData=\"true\"")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/subtle"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -101,7 +102,13 @@ func dataObjectsTimeStampInput(doc *etree.Document, sig *Signature, idAttrs []ID
 func buildXAdESTimeStamp(name string, includes []string, c14n AlgorithmID, tokenDER []byte) *etree.Element {
 	ts := etree.NewElement("xades:" + name)
 	for _, inc := range includes {
-		ts.CreateElement("xades:Include").CreateAttr(attrURI, inc)
+		// referencedData="true" makes the timestamp cover each reference's PROCESSED result
+		// (the data object), matching how the imprint is computed (referenceDigestInput). Without
+		// it a conformant verifier timestamps the ds:Reference element itself — a different imprint
+		// (EN 319 132-1 / TS 101 903 §7.2.10, §7.1.4.3.1).
+		in := ts.CreateElement("xades:Include")
+		in.CreateAttr(attrURI, inc)
+		in.CreateAttr("referencedData", "true")
 	}
 	ts.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(c14n))
 	ts.CreateElement("xades:EncapsulatedTimeStamp").SetText(base64.StdEncoding.EncodeToString(tokenDER))
@@ -168,8 +175,37 @@ func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Poli
 		if err := p7.VerifyWithOpts(opts); err != nil {
 			return nil, fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
 		}
+		if err := checkTimeStampingEKU(p7.GetOnlySigner()); err != nil {
+			return nil, err
+		}
 	}
 	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: tsEl}, nil
+}
+
+// extKeyUsageOID is the id-ce-extKeyUsage extension OID (RFC 5280 §4.2.1.12).
+var extKeyUsageOID = asn1.ObjectIdentifier{2, 5, 29, 37}
+
+// checkTimeStampingEKU enforces RFC 3161 §2.3: the TSA certificate's extended-key-usage
+// extension MUST contain only id-kp-timeStamping and MUST be critical. x509.Verify only checks
+// that timeStamping is present in the chain, so a multi-purpose (e.g. TLS+TSA) certificate would
+// otherwise be accepted as a timestamper.
+func checkTimeStampingEKU(cert *x509.Certificate) error {
+	if cert == nil {
+		return errors.New("xmldsig: timestamp token has no signer certificate")
+	}
+	if len(cert.UnknownExtKeyUsage) != 0 ||
+		len(cert.ExtKeyUsage) != 1 || cert.ExtKeyUsage[0] != x509.ExtKeyUsageTimeStamping {
+		return errors.New("xmldsig: TSA certificate extended key usage must be exactly id-kp-timeStamping (RFC 3161 §2.3)")
+	}
+	for _, ext := range cert.Extensions {
+		if ext.Id.Equal(extKeyUsageOID) {
+			if !ext.Critical {
+				return errors.New("xmldsig: TSA certificate extended-key-usage extension must be critical (RFC 3161 §2.3)")
+			}
+			return nil
+		}
+	}
+	return errors.New("xmldsig: TSA certificate has no extended-key-usage extension (RFC 3161 §2.3)")
 }
 
 // HTTPTSAClient is a TSAClient that POSTs RFC 3161 requests to an HTTP timestamp authority.
