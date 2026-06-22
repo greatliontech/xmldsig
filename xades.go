@@ -118,27 +118,42 @@ func buildQualifyingProperties(cfg config, sigID, signedPropsID string) (*etree.
 // buildSigningCertificate builds the xades:SigningCertificate(V2) element binding the signer's
 // leaf certificate via its DER digest and issuer/serial (INV-XADES-SIGNINGCERT-BINDING).
 func buildSigningCertificate(cfg config) (*etree.Element, error) {
-	cert := cfg.certs[0]
 	digestMethod := cfg.xades.CertDigestMethod
 	if digestMethod == "" {
 		digestMethod = cfg.digestMethod
 	}
-	sum, err := digest(digestMethod, cert.Raw)
+	certEl, err := buildCert(cfg.certs[0], digestMethod, cfg.xades.SigningCertificateV1)
 	if err != nil {
-		return nil, fmt.Errorf("xmldsig: SigningCertificate digest: %w", err)
+		return nil, err
 	}
-
 	name := "xades:SigningCertificateV2"
 	if cfg.xades.SigningCertificateV1 {
 		name = "xades:SigningCertificate"
 	}
 	sc := etree.NewElement(name)
-	certEl := sc.CreateElement("xades:Cert")
-	cd := certEl.CreateElement("xades:CertDigest")
-	cd.CreateElement("ds:DigestMethod").CreateAttr(attrAlgorithm, string(digestMethod))
-	cd.CreateElement("ds:DigestValue").SetText(base64.StdEncoding.EncodeToString(sum))
+	sc.AddChild(certEl)
+	return sc, nil
+}
 
-	if cfg.xades.SigningCertificateV1 {
+// buildDigestElement builds a xades digest element (CertDigest, DigestAlgAndValue): a
+// ds:DigestMethod + ds:DigestValue pair.
+func buildDigestElement(name string, digestMethod AlgorithmID, value []byte) *etree.Element {
+	el := etree.NewElement("xades:" + name)
+	el.CreateElement("ds:DigestMethod").CreateAttr(attrAlgorithm, string(digestMethod))
+	el.CreateElement("ds:DigestValue").SetText(base64.StdEncoding.EncodeToString(value))
+	return el
+}
+
+// buildCert builds a xades:Cert (CertDigest + IssuerSerial[V2]) referencing cert — shared by
+// SigningCertificate and CompleteCertificateRefs.
+func buildCert(cert *x509.Certificate, digestMethod AlgorithmID, v1 bool) (*etree.Element, error) {
+	sum, err := digest(digestMethod, cert.Raw)
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: certificate digest: %w", err)
+	}
+	certEl := etree.NewElement("xades:Cert")
+	certEl.AddChild(buildDigestElement("CertDigest", digestMethod, sum))
+	if v1 {
 		is := certEl.CreateElement("xades:IssuerSerial")
 		is.CreateElement("ds:X509IssuerName").SetText(cert.Issuer.String())
 		is.CreateElement("ds:X509SerialNumber").SetText(cert.SerialNumber.String())
@@ -149,7 +164,7 @@ func buildSigningCertificate(cfg config) (*etree.Element, error) {
 		}
 		certEl.CreateElement("xades:IssuerSerialV2").SetText(base64.StdEncoding.EncodeToString(der))
 	}
-	return sc, nil
+	return certEl, nil
 }
 
 // essIssuerSerialDER encodes the certificate's issuer and serial as a DER RFC 5035 IssuerSerial

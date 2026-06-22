@@ -22,6 +22,8 @@ type XAdESResult struct {
 	SignaturePolicy      *ParsedSignaturePolicy // nil for BES (no SignaturePolicyIdentifier)
 	SignatureTimeStamps  []*TimeStampInfo       // validated SignatureTimeStamp tokens (XAdES-T)
 	DataObjectTimeStamps []*TimeStampInfo       // validated All/Individual data-object timestamps
+	CertificateRefs      []*CertificateRef      // CompleteCertificateRefs (XAdES-C)
+	RevocationRefs       []*RevocationRef       // CompleteRevocationRefs (XAdES-C)
 }
 
 // ParsedSignaturePolicy is the SignaturePolicyIdentifier extracted from an EPES signature. The
@@ -92,6 +94,13 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 	}
 	if err := v.verifyTimeStamps(doc, sp, qp, out); err != nil {
 		return nil, err
+	}
+	if usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties"); usp != nil {
+		certRefs, revRefs, err := parseCompleteRefs(usp)
+		if err != nil {
+			return nil, err
+		}
+		out.CertificateRefs, out.RevocationRefs = certRefs, revRefs
 	}
 	return out, nil
 }

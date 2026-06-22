@@ -17,6 +17,9 @@ type Level int
 const (
 	// LevelT adds a SignatureTimeStamp over the canonicalized ds:SignatureValue.
 	LevelT Level = iota + 1
+	// LevelC adds CompleteCertificateRefs and CompleteRevocationRefs (references to the CA chain
+	// and revocation data). Requires ExtendOptions.CompleteRefs.
+	LevelC
 )
 
 // ExtendOptions configures Extend.
@@ -25,6 +28,7 @@ type ExtendOptions struct {
 	Canonicalization AlgorithmID     // c14n for timestamp imprints; default exclusive c14n
 	ImprintDigest    AlgorithmID     // digest the TSA imprints; default SHA-256
 	Context          context.Context // default context.Background()
+	CompleteRefs     *CompleteRefs   // required for LevelC (certificate/revocation references)
 }
 
 func (o ExtendOptions) c14n() AlgorithmID {
@@ -64,6 +68,8 @@ func Extend(doc *etree.Document, sigEl *etree.Element, level Level, opts ExtendO
 	switch level {
 	case LevelT:
 		return extendT(doc, sigEl, qp, opts)
+	case LevelC:
+		return extendC(qp, opts)
 	default:
 		return fmt.Errorf("xmldsig: unsupported Extend level %d", level)
 	}

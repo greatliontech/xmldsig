@@ -70,8 +70,13 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   TSA chain to `Verifier.TSARoots` with the timeStamping EKU, and signing-cert-valid-at-genTime.
   *Enforced INV-TS-IMPRINT.* The `XAdESTimeStampType` container + imprint engine are generic so X/A
   timestamps collapse onto them.
-- ☐ **13. XAdES-C.** `CompleteCertificateRefs`, `CompleteRevocationRefs` (CRL/OCSP refs);
-  `Attribute*Refs`. CRL parse (`x509`), OCSP (`x/crypto/ocsp`).
+- ☑ **13. XAdES-C.** `Extend(LevelC, opts)` adds the unsigned `CompleteCertificateRefs`
+  (`CertRefs`/`Cert`/`CertDigest`/`IssuerSerial[V2]`) and `CompleteRevocationRefs`
+  (`CRLRefs`/`CRLRef` with `CRLIdentifier`; `OCSPRefs`/`OCSPRef` with `OCSPIdentifier`), digesting
+  the CA-chain certs, CRLs (`x509.ParseRevocationList`), and OCSP responses
+  (`golang.org/x/crypto/ocsp`). Parsed into `XAdESResult.CertificateRefs`/`RevocationRefs`.
+  Construction correctness (digest over the right DER) mutation-tested; `OCSPRef`'s optional
+  `DigestAlgAndValue` handled. `Attribute*Refs`/`OtherRefs`/ref-vs-value validation → X-L (15).
 - ☐ **14. XAdES-X.** `SigAndRefsTimeStamp` (type 1), `RefsOnlyTimeStamp` (type 2) + V2 variants;
   their imprint construction.
 - ☐ **15. XAdES-X-L.** `CertificateValues`, `RevocationValues` (+ attr variants); OCSP/CRL
