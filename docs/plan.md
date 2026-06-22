@@ -1,0 +1,86 @@
+# Implementation Plan
+
+Roadmap derived from [`spec/`](spec/). Not authoritative — the spec is. Each chunk is
+commit-sized, lands tests green, and runs the adversarial review loop independently. Chunk numbers
+are stable references (used by `Lands:` triggers and spec invariants).
+
+Legend: ☐ todo · ◐ in progress · ☑ done.
+
+## Foundation — core XML-DSig
+
+- ☐ **1. Scaffolding + algorithm registry.** `go.mod` + etree dep; package layout
+  (`xmldsig`, `internal/c14n`, `internal/etreeutils`); algorithm URI constants (all c14n, digest,
+  signature, MAC URIs from the spec); `AlgorithmID` type; `Canonicalizer` interface; digest &
+  signature algorithm registry (URI ↔ `crypto.Hash` / signer-verifier), incl. ECDSA P1363 codec
+  (INV-ECDSA-P1363) and its round-trip tests. No c14n bodies yet.
+- ☐ **2. Namespace context + C14N 1.0 (±comments).** NS-context model over etree (in-scope
+  prefix resolution, traversal limit); attribute/namespace C14N sort; escaping tables; document-
+  order serializer; inclusive superfluous-namespace rule. W3C c14n10 test vectors. *Lands
+  INV-C14N-DETERMINISM.*
+- ☐ **3. C14N 1.1 (±comments).** `xml:lang`/`xml:space` simple inheritance, `xml:id`
+  non-inheritance, `xml:base` RFC-3986 join. W3C c14n11 vectors.
+- ☐ **4. Exclusive C14N 1.0 (±comments).** Visibly-utilized emission, `PrefixList`/`#default`,
+  no `xml:*` import. Exclusive + relocation vectors. *Lands INV-C14N-NS-MINIMAL.*
+- ☐ **5. Signature data model.** Structs + etree (de)serialization for `Signature`, `SignedInfo`,
+  `Reference`, `Transforms`, `KeyInfo` (skeleton), `Object`, `Manifest`, `SignatureProperties`;
+  ID-attribute resolution with duplicate-ID hard error.
+- ☐ **6. Reference processing + transforms.** Transform pipeline (node-set ⇄ octets, implicit
+  c14n), c14n transforms, base64 transform, enveloped-signature transform. *Lands
+  INV-DIGEST-OVER-TRANSFORMED.* XPath/XPath-2/XSLT deferred to chunk 18 (issue-doc filed).
+- ☐ **7. Signing (core).** Build `SignedInfo`, per-reference digest, canonicalize + sign;
+  enveloped / enveloping / detached packaging; multiple references; all sign algorithms. *Lands
+  INV-SIGNEDINFO-C14N-BEFORE-VERIFY (sign side), INV-ECDSA-P1363 enforcement.*
+- ☐ **8. Verification (core).** Reference + signature validation; algorithm allowlist; KeyInfo
+  extraction with trust binding; signature-wrapping defenses (duplicate-ID, node-set identity).
+  *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS, INV-ALG-ALLOWLIST,
+  INV-KEYINFO-UNTRUSTED.* Interop fixtures (sign↔verify, cross-check vs xmlsec where available).
+- ☐ **9. KeyInfo (full).** `KeyValue` (RSA/DSA/EC), `X509Data` (cert/SKI/IssuerSerial/SubjectName/
+  CRL/Digest), `RetrievalMethod` (guarded). Round-trip + verify wiring.
+
+## XAdES
+
+- ☐ **10. XAdES core + BES.** `QualifyingProperties`/`SignedProperties`/`SignedSignatureProperties`
+  model; `SignedProperties` reference (`Type=…01903#SignedProperties`); `SigningTime`,
+  `SigningCertificate`/`V2`; BES sign + verify. *Lands INV-XADES-SIGNEDPROPS-COVERED,
+  INV-XADES-SIGNINGCERT-BINDING.*
+- ☐ **11. EPES + SignedDataObjectProperties.** `SignaturePolicyIdentifier`; `DataObjectFormat`,
+  `CommitmentTypeIndication`, `AllDataObjects`/`IndividualDataObjects` timestamps (data-object
+  timestamp imprint).
+- ☐ **12. XAdES-T.** RFC 3161 TSA client + PKCS7/CMS token parse/verify (dep approval:
+  `digitorus/timestamp` + `digitorus/pkcs7`); `SignatureTimeStamp`; imprint over canonicalized
+  `ds:SignatureValue`. *Lands INV-TS-IMPRINT.*
+- ☐ **13. XAdES-C.** `CompleteCertificateRefs`, `CompleteRevocationRefs` (CRL/OCSP refs);
+  `Attribute*Refs`. CRL parse (`x509`), OCSP (`x/crypto/ocsp`).
+- ☐ **14. XAdES-X.** `SigAndRefsTimeStamp` (type 1), `RefsOnlyTimeStamp` (type 2) + V2 variants;
+  their imprint construction.
+- ☐ **15. XAdES-X-L.** `CertificateValues`, `RevocationValues` (+ attr variants); OCSP/CRL
+  fetching + embedding; offline path validation at historical time.
+- ☐ **16. XAdES-A.** `xadesv141:ArchiveTimeStamp` imprint (the full §4 ordering),
+  `TimeStampValidationData`; timestamp chaining.
+- ☐ **17. XAdES verification (full).** Per-level validation orchestration: cert path, revocation,
+  timestamp imprint + chain, policy matching; historical-time validation.
+
+## Transforms & extras
+
+- ☐ **18. XPath / XPath Filter 2.0 (+ XSLT decision).** XPath 1.0 engine for the two XPath
+  transforms; resolve the XSLT foreclosure (implement vs explicit-refuse) per core-signature §5.1.
+- ☐ **19. CounterSignature.** Nested `ds:Signature` over parent `ds:SignatureValue`
+  (`Type=…01903#CountersignedSignature`); sign + verify; XAdES counter-signatures.
+
+## Cross-cutting (each chunk)
+
+- Conformance fixtures under `testdata/`; W3C/xmldsig interop vectors for c14n and core; round-trip
+  sign↔verify for every algorithm; differential checks against `xmlsec1`/reference outputs where
+  feasible.
+- Adversarial review loop per chunk; mutation-test the delta before the fresh-eyes pass.
+- Dependency additions (chunk 12) flagged and approved before import.
+- No commit without the user's go-ahead.
+
+## Open decisions (surface, don't silently resolve)
+
+1. **XSLT transform** (chunk 18): implement via a vetted engine, or refuse. Default: refuse with an
+   explicit error. → issue doc when chunk 6 lands.
+2. **TSA endpoint configuration** (chunk 12): caller supplies TSA URL + HTTP client; no default
+   TSA. (Decision recorded; not blocking.)
+3. **`digitorus/*` dependency approval** (chunk 12): confirm before import; alternative
+   `smallstep/pkcs7` noted.

@@ -1,0 +1,8 @@
+# Deferred issues
+
+Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `Lands:` trigger
+(a chunk number or a condition). Resolved at the chunk-start / close-out gates per the workflow.
+
+| Issue | Lands | Summary |
+|---|---|---|
+| [dsa-verify](dsa-verify.md) | 8 | DSA verify-only signature method, deferred to the verification chunk |
