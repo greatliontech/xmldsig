@@ -17,17 +17,21 @@ conversational decisions not otherwise written down.
   the same XML namespaces. EN 319 132 mandates the **V2** forms (`SigningCertificateV2` etc.) and
   defines the **baseline** levels B-B / B-T / B-LT / B-LTA. See `spec/README.md` §2.1 for the full
   lineage + the baseline↔legacy mapping.
-- **Chunks 1–16 done and committed.** Core XML-DSig (1–9) + XAdES building blocks: BES/EPES (B-B),
-  SignatureTimeStamp (B-T), legacy C (refs) + X (SigAndRefs/RefsOnly), **B-LT values**
-  (`Extend(LevelLT)`, `8cddab7`), and **B-LTA archive timestamps** (`Extend(LevelLTA)` →
-  `xadesv141:ArchiveTimeStamp` over the whole signature + `TimeStampValidationData`, monotone
-  chaining; INV-TS-IMPRINT; commit `71391bc`). All four conformance audits done and fixed.
-- **Next: chunk 17 — baseline verification + profiles.** The orchestration chunk that *consumes*
-  everything 10–16: cert-path validation from the KeyInfo∪SigningCertificate∪CertificateValues
-  union at historical (timestamp) time, revocation status from RevocationValues, ref/value
-  resolution completeness (`docs/issues/blt-ref-resolution-completeness.md`), and the
-  B-B/B-T/B-LT/B-LTA profile presets. Then 18 XPath, 19 countersig (+ ArchiveTimeStamp distributed
-  case, `docs/issues/archivetimestamp-distributed-case.md`).
+- **Chunks 1–16 done.** Core XML-DSig (1–9) + XAdES building blocks through **B-LTA** archive
+  timestamps (`Extend(LevelLTA)`, `71391bc`). All four conformance audits done and fixed.
+- **Chunk 17 — full EN 319 102-1 SVA, IN PROGRESS.** User chose the *faithful* model (status
+  taxonomy PASSED/FAILED/INDETERMINATE + sub-indications + ValidationReport + the §5.3/§5.5/§5.6
+  processes), decomposed into 17a–e (see `plan.md`). **17a done** (`a5f16ba`): status model
+  (`validation.go`) + `ValidateSignature` = the §5.3 Basic Signature validation process over the
+  existing verify path, mapping outcomes to sub-indications. EN 319 102-1 V1.4.1 vendored at
+  `docs/refs/en-319102-1-v141.txt`.
+- **Next: 17b — X.509 cert validation (§5.2.6) + revocation freshness (§5.2.5).** Path from the
+  KeyInfo∪SigningCertificate∪CertificateValues union; revocation from embedded CRLs/OCSP;
+  REVOKED/EXPIRED/OUT_OF_BOUNDS(_NO_POE). **Must also fix the filed
+  `docs/issues/sva-x509-ordering-and-subindications.md`** (M2: §5.3.4 step-5(f) crypto-before-X.509
+  ordering — split `resolveKey` into key-extract vs chain-validate; L1: richer sub-indications; H2:
+  scope `ErrSignedDataNotFound`) and close `blt-ref-resolution-completeness`. Then 17c (Time/LTV +
+  POE), 17d (LTA), 17e (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
 
 ## Spec / docs structure (changed this session)
 
@@ -96,21 +100,21 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Chunk 17 starting tasks (baseline verification + profiles)
+## Chunk 17b starting tasks (X.509 cert validation + revocation)
 
-1. Issue triage: `issues/README.md` — **`xades-x-v2-restore` (Lands 17)** and
-   **`blt-ref-resolution-completeness` (Lands 17)** both fire here; disposition (fold) at 17.1.
-   `archivetimestamp-distributed-case` is Lands 19, `reneweddigests-v2` is condition-gated — leave.
-2. **Spec-first against `../refs/en-319132-1-v131.txt` §6** (Requirements on the signature /
-   qualifying properties) and the validation procedures — plus **ETSI EN 319 102-1** (the signature
-   validation procedures; NOT yet vendored — vendor it from the ETSI deliver portal first, like the
-   others). This is the chunk where the parsed-but-not-yet-consumed material gets *used*:
-   `XAdESResult.Embedded{Certificates,CRLs,OCSPs}`, `CertificateRefs`/`RevocationRefs`,
-   `TimeStampValidationData`, the timestamp `TimeStampInfo`s.
-3. Build the validation orchestration: cert path from KeyInfo∪SigningCertificate∪CertificateValues
-   at the historical (timestamp) time; revocation status from RevocationValues; ref/value resolution
-   completeness (close `blt-ref-resolution-completeness`); then the **B-B/B-T/B-LT/B-LTA profile
-   presets** (a `Profile`/`Policy` config selecting which obligations are required per level).
-4. This is mostly an *orchestration/policy* chunk over existing parsers — watch for scope: profiles
-   are presets over the already-enforced invariants, not new crypto.
+Triage at 17.1 already done (folded `blt-ref-resolution-completeness`; redeferred `xades-x-v2-restore`
+→ chunk 20). EN 319 102-1 vendored. 17a landed `ValidateSignature` (the §5.3 Basic process).
+
+1. **Spec-first**: `../refs/en-319102-1-v141.txt` §5.2.6 (X.509 cert validation), §5.2.5 (revocation
+   freshness), and §5.3.4 step 5 (how the X.509 status composes with crypto). The material to *use*:
+   `XAdESResult.Embedded{Certificates,CRLs,OCSPs}`, `TimeStampValidationData`, the `TimeStampInfo`s.
+2. **Fix the filed `issues/sva-x509-ordering-and-subindications.md` here** — M2: §5.3.4 step-5(f)
+   crypto-before-X.509 ordering (split `resolveKey` into leaf-key-extract vs chain-validate so a
+   bad-sig+untrusted-chain reads FAILED/SIG_CRYPTO_FAILURE, not INDETERMINATE); L1: richer
+   sub-indications (REVOKED/EXPIRED/OUT_OF_BOUNDS); H2: scope `ErrSignedDataNotFound` to deref-only.
+3. Path from the KeyInfo∪SigningCertificate∪CertificateValues union; revocation status from embedded
+   CRLs/OCSP at the relevant time; **close `blt-ref-resolution-completeness`** (every ref resolves to
+   trusted path material). The 17a classifier (`classifyValidation` in `validation.go`) is where new
+   sub-indications plug in.
+4. Then 17c (Time/LTV §5.5 + POE), 17d (LTA §5.6), 17e (Table 2 profiles).
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
