@@ -17,12 +17,17 @@ conversational decisions not otherwise written down.
   the same XML namespaces. EN 319 132 mandates the **V2** forms (`SigningCertificateV2` etc.) and
   defines the **baseline** levels B-B / B-T / B-LT / B-LTA. See `spec/README.md` §2.1 for the full
   lineage + the baseline↔legacy mapping.
-- **Chunks 1–15 done and committed.** Core XML-DSig (1–9) + XAdES building blocks: BES/EPES (B-B),
-  SignatureTimeStamp (B-T), legacy C (refs) + X (SigAndRefs/RefsOnly), and **B-LT values**
-  (`CertificateValues`/`RevocationValues` via `Extend(LevelLT)`; INV-XADES-VALUE-WELLFORMED +
-  INV-XADES-REF-VALUE-MATCH; commit `8cddab7`). All four conformance audits done and fixed.
-- **Next: chunk 16 — B-LTA** (`xadesv141:ArchiveTimeStamp` §5.5.2 + `TimeStampValidationData`
-  §5.5.1), then 17 baseline verification + profiles, 18 XPath, 19 countersig.
+- **Chunks 1–16 done and committed.** Core XML-DSig (1–9) + XAdES building blocks: BES/EPES (B-B),
+  SignatureTimeStamp (B-T), legacy C (refs) + X (SigAndRefs/RefsOnly), **B-LT values**
+  (`Extend(LevelLT)`, `8cddab7`), and **B-LTA archive timestamps** (`Extend(LevelLTA)` →
+  `xadesv141:ArchiveTimeStamp` over the whole signature + `TimeStampValidationData`, monotone
+  chaining; INV-TS-IMPRINT; commit `71391bc`). All four conformance audits done and fixed.
+- **Next: chunk 17 — baseline verification + profiles.** The orchestration chunk that *consumes*
+  everything 10–16: cert-path validation from the KeyInfo∪SigningCertificate∪CertificateValues
+  union at historical (timestamp) time, revocation status from RevocationValues, ref/value
+  resolution completeness (`docs/issues/blt-ref-resolution-completeness.md`), and the
+  B-B/B-T/B-LT/B-LTA profile presets. Then 18 XPath, 19 countersig (+ ArchiveTimeStamp distributed
+  case, `docs/issues/archivetimestamp-distributed-case.md`).
 
 ## Spec / docs structure (changed this session)
 
@@ -91,17 +96,21 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Chunk 16 starting tasks (B-LTA)
+## Chunk 17 starting tasks (baseline verification + profiles)
 
-1. Issue triage: `issues/README.md` — `xades-x-v2-restore` and `blt-ref-resolution-completeness`
-   both `Lands: 17` (not 16); no `Lands: 16` entries — confirm and disposition.
-2. **Spec-first against `../refs/en-319132-1-v131.txt`**: `ArchiveTimeStamp` §5.5.2 (NOTE it lives in
-   the **v1.4.1** namespace — `xadesv141:`, already wired as `NamespaceXAdES141`), with the message
-   digest computed over a *prescribed ordering of the whole signature* — §5.5.2.3 (not distributed)
-   / §5.5.2.4 (distributed). `TimeStampValidationData` §5.5.1 (v1.4.1) carries the validation data
-   for embedded timestamps. The imprint engine + `buildXAdESTimeStamp` container (chunk 12,
-   `timestamp.go`) and the B-LT value plumbing (chunk 15, `xades_lt.go` — reuse for
-   `TimeStampValidationData`'s CertificateValues/RevocationValues) are the building blocks to collapse
-   onto. This is the hardest imprint (full-signature ordering) — read §5.5.2.3 carefully.
-3. Governed by the enforced **INV-TS-IMPRINT**; archive-timestamp chaining (each protects all prior).
+1. Issue triage: `issues/README.md` — **`xades-x-v2-restore` (Lands 17)** and
+   **`blt-ref-resolution-completeness` (Lands 17)** both fire here; disposition (fold) at 17.1.
+   `archivetimestamp-distributed-case` is Lands 19, `reneweddigests-v2` is condition-gated — leave.
+2. **Spec-first against `../refs/en-319132-1-v131.txt` §6** (Requirements on the signature /
+   qualifying properties) and the validation procedures — plus **ETSI EN 319 102-1** (the signature
+   validation procedures; NOT yet vendored — vendor it from the ETSI deliver portal first, like the
+   others). This is the chunk where the parsed-but-not-yet-consumed material gets *used*:
+   `XAdESResult.Embedded{Certificates,CRLs,OCSPs}`, `CertificateRefs`/`RevocationRefs`,
+   `TimeStampValidationData`, the timestamp `TimeStampInfo`s.
+3. Build the validation orchestration: cert path from KeyInfo∪SigningCertificate∪CertificateValues
+   at the historical (timestamp) time; revocation status from RevocationValues; ref/value resolution
+   completeness (close `blt-ref-resolution-completeness`); then the **B-B/B-T/B-LT/B-LTA profile
+   presets** (a `Profile`/`Policy` config selecting which obligations are required per level).
+4. This is mostly an *orchestration/policy* chunk over existing parsers — watch for scope: profiles
+   are presets over the already-enforced invariants, not new crypto.
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
