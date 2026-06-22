@@ -142,6 +142,36 @@ Hierarchy **BES → EPES → T → C → X → X-L → A**.
 - `SigningCertificate` `CertDigest` is computed over the **DER** cert; at verification the cert
   identified by `IssuerSerial`/`IssuerSerialV2` is hashed and compared to `CertDigest`.
 
+## 8. Library API architecture (decided)
+
+XAdES is implemented as a **single-package extension** of the core (not a separate package):
+XAdES *is* a `ds:Signature` with qualifying properties, so it reuses the core `Signer`/`Verifier`
+directly. Decisions:
+
+- **Signed properties (BES, EPES) are produced at sign time**, because they are part of what is
+  signed. A `*XAdESProperties` config on the `Signer` (nil ⇒ plain XML-DSig) makes the `Signer`
+  build the `QualifyingProperties` `ds:Object` + the `SignedProperties` `ds:Reference`
+  (`Type=http://uri.etsi.org/01903#SignedProperties`) and weave it into the same `SignedInfo`.
+  The core `Sign` stays XAdES-agnostic — it signs whatever References + Objects it is handed; the
+  XAdES layer prepares them. **XAdES requires a certificate** (for `SigningCertificate(V2)`), and
+  the Signature carries an `Id` (the `QualifyingProperties/@Target`).
+- **Unsigned properties (T, C, X, X-L, A) are added post-signing** via `Extend(sig, level, opts)`,
+  because they annotate/timestamp the existing `SignatureValue` and need a TSA/OCSP. Levels nest:
+  `Sign`(BES/EPES) → `Extend(T)` → `Extend(LT/X-L)` → `Extend(A)`.
+- **Orthogonal to packaging** — XAdES composes with enveloped/enveloping/detached unchanged.
+- **Network behind interfaces**: the TSA fetcher (RFC 3161) and OCSP/CRL fetchers are interfaces
+  (`TSAClient` etc.) so callers can plug their own client; a digitorus-backed default is a
+  constructor in the same package. The CMS/pkcs7 *parsing* needed for verification lives in the
+  package.
+- **Profiles** (named conformance presets bundling a coherent `Signer`/`Policy` config, e.g.
+  FacturaE/KSeF/eIDAS-baseline) are added alongside these chunks as real targets appear — *not* an
+  opaque `strict` boolean. Default value choices are pragmatic-secure; exact-baseline behavior is
+  always reachable by setting fields explicitly.
+
+Prefer `SigningCertificateV2`/`IssuerSerialV2` (base64 DER ESS IssuerSerial) by default to avoid
+the `X509IssuerName` DN-string canonicalization interop trap; V1 + a custom issuer serializer is
+the escape hatch for profiles that mandate it.
+
 ## 7. Verification obligations (per level)
 
 A XAdES verifier performs core XML-DSig validation (core-signature.md §3) **and**:
