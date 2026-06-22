@@ -63,7 +63,7 @@ business logic reads instead. Defenses:
   opt-in path hands the source to the parser unmodified, so attribute-value normalization (§8.1)
   is not applied to DTD-bearing documents — a documented limitation accepted by the caller who
   enables it.
-- XSLT transforms are refused by default (core-signature.md §5.1) — arbitrary computation in a
+- XSLT transforms are refused by default (xmldsig-core1 §6.6.5 (XSLT transform)) — arbitrary computation in a
   signed document is not executed implicitly.
 
 ## 6. Error reporting

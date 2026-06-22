@@ -4,7 +4,7 @@
 
 ## Context
 
-`docs/spec/core-signature.md` §5 defines five standard transforms beyond canonicalization,
+`xmldsig-core1` (W3C REC) §6.6 defines the standard transforms beyond canonicalization,
 base64, and enveloped-signature. Chunk 6 implements the latter three; this issue tracks the
 remaining three, all of which currently return `ErrUnsupportedTransform`:
 

@@ -17,6 +17,9 @@ electronic signatures, covering the full breadth selected by the project owner:
 
 ## 2. Governing standards (canonical specs)
 
+Every standard below is **vendored** under [`../refs/`](../refs/) (the authoritative text the code
+is audited against).
+
 | Domain | Standard | Identifier used in this repo |
 |---|---|---|
 | Core signature | XML Signature Syntax and Processing 1.1 (W3C REC 2013-04-11) | `xmldsig-core1` |
@@ -24,19 +27,45 @@ electronic signatures, covering the full breadth selected by the project owner:
 | Canonical XML 1.1 | W3C REC 2008-05-02 | `c14n11` |
 | Exclusive C14N 1.0 | W3C REC 2002-07-18 | `exc-c14n` |
 | XPath Filter 2.0 | W3C REC 2002-11-08 | `xpath-filter2` |
-| Advanced signatures | ETSI TS 101 903 **v1.3.2** core + **v1.4.1** extensions | `xades` |
+| XPath 1.0 | W3C REC 1999-11-16 | `xpath10` |
+| XML 1.0 (5th ed.) | W3C REC 2008-11-26 (§3.3.3 attr-value normalization) | `xml10` |
+| **Advanced signatures (target)** | **ETSI EN 319 132-1 V1.3.1 (2024-07)** — XAdES baseline signatures | `en319132` |
+| Advanced signatures (legacy ref) | ETSI TS 101 903 V1.4.2 — superseded building blocks; same namespaces | `ts101903` |
 | RFC 3161 timestamp | IETF RFC 3161 + RFC 5816 (ESSCertIDv2) | `rfc3161` |
+| ESS `IssuerSerial` | IETF RFC 5035 (ESSCertIDv2) | `rfc5035` |
 | OCSP | IETF RFC 6960 | `ocsp` |
 
 ### 2.1 XAdES version decision (normative)
 
-The page the project owner linked (`https://www.w3.org/TR/XAdES/`) is the **2003 W3C Note**,
-which is XAdES **v1.1.1** (namespace `http://uri.etsi.org/01903/v1.1.1#`). That version predates
-the BES/EPES forms, the `*V2` properties, and the corrected `ArchiveTimeStamp` — none of which
-can be expressed in it. The selected scope (BES/EPES … A, with V2 forms) is only realizable in
-**ETSI TS 101 903 v1.3.2** (`http://uri.etsi.org/01903/v1.3.2#`) with the **v1.4.1** additions
-(`http://uri.etsi.org/01903/v1.4.1#`). This library therefore targets **v1.3.2 + v1.4.1**. The
-2003 Note is out of scope.
+The standard lineage is: 2003 W3C Note (XAdES **v1.1.1**, ns `…/01903/v1.1.1#`) → ETSI **TS 101 903**
+v1.3.2 + v1.4.1 (ns `…/v1.3.2#`, `…/v1.4.1#`) → ETSI **EN 319 132-1** (the current standard, which
+*supersedes* TS 101 903 and is what eIDAS / EU e-invoicing reference via the XAdES **baseline**
+profiles).
+
+This library **targets ETSI EN 319 132-1 V1.3.1 (2024-07)**. EN 319 132-1 reuses the v1.3.2 /
+v1.4.1 XML namespaces (no new namespace) and its Part 1 defines both the **building blocks** and
+the four **baseline** levels (B-B / B-T / B-LT / B-LTA). The modern, mandated forms are the V2
+properties (`SigningCertificateV2` §5.2.2, `SigAndRefsTimeStampV2`, `CompleteCertificateRefsV2`,
+…); the V1 forms (`SigningCertificate` with the DN-string `X509IssuerName`) are **legacy** (the
+DN-string canonicalization ambiguity is why baseline mandates V2).
+
+TS 101 903 V1.4.2 remains vendored (`../refs/ts-101903-v142.txt`) as the **legacy / building-block
+reference** — many element definitions and imprint constructions are normatively identical and EN
+319 132 cites it. The 2003 v1.1.1 Note is out of scope.
+
+**Baseline ↔ legacy level mapping** (this library implements the building blocks; the baseline
+levels are profiles over them):
+
+| Baseline (EN 319 132) | Adds | Legacy (TS 101 903) equivalent |
+|---|---|---|
+| **B-B** | SignedProperties + `SigningCertificateV2` | BES / EPES |
+| **B-T** | `SignatureTimeStamp` | T |
+| **B-LT** | `CertificateValues` + `RevocationValues` (embedded values) | ~X-L (skips the C/X refs model) |
+| **B-LTA** | `ArchiveTimeStamp` + `TimeStampValidationData` | A |
+
+The legacy **C** (`CompleteCertificateRefs`/`CompleteRevocationRefs`) and **X**
+(`SigAndRefsTimeStamp`/`RefsOnlyTimeStamp`) building blocks are *not* on the baseline path
+(EN 319 132 §6.4); they are implemented for legacy interop only.
 
 ## 3. Dependency policy
 
@@ -56,12 +85,21 @@ The canonicalization engine is **hand-written** on top of etree. etree's `WriteS
 
 ## 4. Specification map
 
-- [`canonicalization.md`](canonicalization.md) — the three C14N families, exact rules.
-- [`core-signature.md`](core-signature.md) — `ds:Signature` model, generation/validation,
-  reference processing, transforms, algorithms, KeyInfo.
-- [`xades.md`](xades.md) — qualifying properties, level definitions, timestamp & revocation data.
-- [`security.md`](security.md) — verifier obligations and threat model (signature wrapping,
-  algorithm downgrade, transform abuse).
+The **authoritative normative text is the vendored standard itself** in [`../refs/`](../refs/) — code
+is audited against those, not against any paraphrase (a paraphrase layer previously drifted and
+mislabeled the XAdES V2 properties, so it was removed). Code comments cite the real standard +
+clause directly. The map of concept → governing document:
+
+- Canonicalization → `../refs/xml-c14n-1.0.html`, `xml-c14n-1.1.html`, `xml-exc-c14n-1.0.html`.
+- `ds:Signature` model, generation/validation, reference processing, transforms, algorithms,
+  KeyInfo → `../refs/xmldsig-core1.html` (+ `xmldsig-core-schema.xsd`).
+- XAdES qualifying properties, levels, timestamps, revocation data → `../refs/ts-101903-v142.txt`
+  (ETSI TS 101 903 V1.4.2).
+
+This `README.md` holds the engineering contract not found in any standard: the **project
+invariants** (§6), dependency policy (§3), API shape (§5), and version decision (§2.1).
+[`security.md`](security.md) holds the verifier threat model (signature wrapping, algorithm
+downgrade, transform abuse).
 
 ## 5. Public API shape (informative, refined per chunk)
 
@@ -84,6 +122,27 @@ func (v *Verifier) Verify(doc *etree.Document) (*Result, error)
 ```
 
 The concrete API is settled chunk by chunk; this block only fixes the top-level entry points.
+
+### 5.1 XAdES API architecture (decided)
+
+XAdES is a **single-package extension** of the core (not a separate package): XAdES *is* a
+`ds:Signature` with qualifying properties, so it reuses the core `Signer`/`Verifier`.
+
+- **Signed properties (BES, EPES) are produced at sign time** — a `*XAdESProperties` on the
+  `Signer` (nil ⇒ plain XML-DSig) builds the `QualifyingProperties` `ds:Object` + the
+  `SignedProperties` `ds:Reference` (`Type=http://uri.etsi.org/01903#SignedProperties`) into the
+  same `SignedInfo`. The core `Sign` stays XAdES-agnostic. XAdES requires a certificate, and the
+  Signature carries an `Id` (the `QualifyingProperties/@Target`).
+- **Unsigned properties (T, C, X, X-L, A) are added post-signing** via `Extend(doc, sig, level,
+  opts)` — they annotate/timestamp the existing `SignatureValue` and need a TSA/OCSP.
+- **Orthogonal to packaging** (enveloped/enveloping/detached compose unchanged).
+- **Network behind interfaces** — `TSAClient` (RFC 3161) and OCSP/CRL fetchers are interfaces;
+  a digitorus-backed default is a constructor in-package. CMS/pkcs7 parsing lives in-package.
+- **Profiles** (named conformance presets bundling a `Signer`/`Policy` config) are added as real
+  targets appear — *not* an opaque `strict` boolean. Defaults are pragmatic-secure; exact-baseline
+  behavior is always reachable by setting fields explicitly.
+- Prefer `SigningCertificateV2`/`IssuerSerialV2` by default (avoids the `X509IssuerName` DN-string
+  canonicalization interop trap); V1 is the escape hatch for profiles that mandate it.
 
 ## 6. Project invariants (spec-tier until code can violate them)
 

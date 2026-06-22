@@ -35,5 +35,5 @@ against the C14N spec text but unreachable on the default, secure path.
 - A DTD-aware parse path that materializes ATTLIST default attributes and records attribute
   types, feeding type-aware normalization (CDATA vs NMTOKENS/ID/…) into canonicalization.
 - Promote the full W3C C14N 1.0 §3.3 and §3.4 examples (DTD included) to golden vectors.
-- Until then, `docs/spec/canonicalization.md` §8 records the limitation rather than claiming the
+- Until then, this issue (and the `internal/xmltree` package comment) records the limitation rather than claiming the
   behavior.

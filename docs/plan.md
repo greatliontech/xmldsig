@@ -49,7 +49,14 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   dereferenced). DSA verification wired (folded dsa-verify issue). Verifier `TrustedKeys` pins
   bare KeyValue keys (INV-KEYINFO-UNTRUSTED). **Core XML-DSig feature-complete.**
 
-## XAdES
+## XAdES (target: ETSI EN 319 132-1 V1.3.1)
+
+The target is **EN 319 132-1** (the current standard; see `spec/README.md` §2.1). Chunks 10–14
+build the qualifying-property **building blocks** (B-B/B-T core + the legacy C/X blocks, §6.4);
+chunks 15–16 add the **baseline long-term** blocks (B-LT values, B-LTA archive); chunk 17 adds
+baseline verification + the B-B/B-T/B-LT/B-LTA **profiles**. V2 forms (`SigningCertificateV2`, the
+V2 timestamps) are the mandated/default EN 319 132 forms — *not* out of scope. The chunk-14
+V2-timestamp removal is being reverted (tracked in `docs/issues/`).
 
 - ☑ **10. XAdES core + BES.** `QualifyingProperties`/`SignedProperties`/`SignedSignatureProperties`
   built as a `ds:Object` woven into `SignedInfo` (`Signer.XAdES`); `SignedProperties` reference
@@ -81,19 +88,22 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   (type 2), binding the (unsigned) C references. Imprint per **TS 101 903 §7.5.1.1 / §7.5.2.1**
   (Implicit/not-distributed: canonicalized `ds:SignatureValue` [SigAndRefs only] ++ the covered
   unsigned properties before the timestamp, in document order). Governed by the enforced
-  INV-TS-IMPRINT; X requires prior C refs. **V2 timestamps are EN 319 132 (not TS 101 903) → out of
-  scope** (spec corrected). The authoritative spec is now vendored: `docs/refs/ts-101903-v142.txt`.
-- ☐ **15. XAdES-X-L.** `CertificateValues`, `RevocationValues` (+ attr variants); OCSP/CRL
-  fetching + embedding; offline path validation at historical time.
-- ☐ **16. XAdES-A.** `xadesv141:ArchiveTimeStamp` imprint (the full §4 ordering),
-  `TimeStampValidationData`; timestamp chaining.
-- ☐ **17. XAdES verification (full).** Per-level validation orchestration: cert path, revocation,
-  timestamp imprint + chain, policy matching; historical-time validation.
+  INV-TS-IMPRINT; X requires prior C refs. Imprint matches EN 319 132 §5.1.4 / TS 101 903 §7.5.1.1.
+  *Follow-up:* restore the V2 forms (`SigAndRefsTimeStampV2`/`RefsOnlyTimeStampV2`, EN 319 132 — the
+  mandated forms) wrongly removed under the prior TS-101-903-only framing.
+- ☐ **15. B-LT (X-L) — validation-data values.** `CertificateValues`, `RevocationValues` (EN 319 132
+  §5.4.2/§5.4.3) (+ attr variants); embed the actual cert/CRL/OCSP values; ref-vs-value digest
+  validation (the value-match invariant deferred from C); OCSP/CRL fetching helpers.
+- ☐ **16. B-LTA (A) — archive timestamps.** `xadesv141:ArchiveTimeStamp` (EN 319 132 §5.5.2) imprint
+  (the full element ordering) + `TimeStampValidationData` (§5.5.1); timestamp chaining.
+- ☐ **17. Baseline verification + profiles.** Per-level validation orchestration (cert path,
+  revocation status, timestamp imprint + chain, policy matching, historical-time validation per
+  EN 319 132 / EN 319 102-1); the B-B/B-T/B-LT/B-LTA profile presets (`Signer`/`Policy` configs).
 
 ## Transforms & extras
 
 - ☐ **18. XPath / XPath Filter 2.0 (+ XSLT decision).** XPath 1.0 engine for the two XPath
-  transforms; resolve the XSLT foreclosure (implement vs explicit-refuse) per core-signature §5.1.
+  transforms; resolve the XSLT foreclosure (implement vs explicit-refuse) per xmldsig-core1 §6.6.5.
 - ☐ **19. CounterSignature.** Nested `ds:Signature` over parent `ds:SignatureValue`
   (`Type=…01903#CountersignedSignature`); sign + verify; XAdES counter-signatures.
 

@@ -12,7 +12,7 @@ decisions that aren't otherwise written down.
 - **Chunks 1–9 done and committed — core XML-DSig is feature-complete** (all 3 c14n families,
   all 3 packaging types, RSA/ECDSA/Ed25519/DSA-verify, full KeyInfo, sign + verify with `Policy`).
 - **Next: chunk 10 (XAdES core + BES)** — see `plan.md` chunks 10–19. The XAdES API architecture
-  is decided and written in [`spec/xades.md` §8](spec/xades.md).
+  is decided and written in [`spec/README.md` §5.1](spec/README.md).
 
 ## Per-chunk workflow (follow exactly; from the user's global CLAUDE.md)
 
@@ -55,7 +55,7 @@ decisions that aren't otherwise written down.
 - **Verify `Policy`** is strict-secure by default (SHA-2 only, no SHA-1/DSA/HMAC, RSA≥2048, no
   external deref). Trust binding: cert chain to `Roots` (never the system pool) or `TrustedKeys`
   pinning for bare `KeyValue`. No opaque `strict` boolean — use `Policy` + future profiles.
-- **XAdES = single-package extension** (see `spec/xades.md §8`): `Signer.XAdES` config → BES/EPES at
+- **XAdES = single-package extension** (see `spec/README.md §5.1`): `Signer.XAdES` config → BES/EPES at
   sign time; `Extend(sig, level)` → T/C/X/X-L/A post-sign; requires a cert; TSA/OCSP behind interfaces.
 
 ## Chunk 10 starting tasks
