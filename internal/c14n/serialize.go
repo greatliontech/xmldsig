@@ -17,7 +17,7 @@ func (s *serializer) writeString(str string) { s.buf = append(s.buf, str...) }
 func (s *serializer) writeByte(b byte)       { s.buf = append(s.buf, b) }
 
 // writeEscapedText writes text-node content with the C14N text escaping (only & < > and
-// carriage return are escaped; docs/spec/canonicalization.md §4).
+// carriage return are escaped; Canonical XML 1.0 §3.4).
 func (s *serializer) writeEscapedText(text string) {
 	for i := 0; i < len(text); i++ {
 		switch text[i] {
@@ -36,7 +36,7 @@ func (s *serializer) writeEscapedText(text string) {
 }
 
 // writeEscapedAttr writes an attribute value with the C14N attribute escaping (& < " and
-// tab/newline/carriage-return are escaped; docs/spec/canonicalization.md §4).
+// tab/newline/carriage-return are escaped; Canonical XML 1.0 §3.4).
 func (s *serializer) writeEscapedAttr(val string) {
 	for i := 0; i < len(val); i++ {
 		switch val[i] {
@@ -136,7 +136,7 @@ func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isA
 // renderNamespaces emits the namespace axis for an element under inclusive c14n (V10/V11)
 // and returns the rendered-binding set to pass to its children. A binding is emitted iff
 // it is not already in scope from an output ancestor with the same value (the
-// superfluous-namespace rule, docs/spec/canonicalization.md §5).
+// superfluous-namespace rule, Canonical XML 1.0 §2.4).
 func (s *serializer) renderNamespaces(elScope, rendered nsMap) nsMap {
 	type decl struct{ prefix, value string }
 	var decls []decl

@@ -42,7 +42,7 @@ type ParsedSignaturePolicy struct {
 // confirms SignedProperties is signed (INV-XADES-SIGNEDPROPS-COVERED) and that the
 // SigningCertificate(V2) binds the certificate that actually verified the signature
 // (INV-XADES-SIGNINGCERT-BINDING). It requires certificate-chain trust so a signing certificate
-// is established (docs/spec/xades.md §7).
+// is established (EN 319 132-1 Annex G.2.2).
 func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdESResult, error) {
 	res, err := v.Verify(doc, sigEl)
 	if err != nil {
@@ -109,7 +109,7 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 // verifyTimeStamps validates the signed data-object timestamps (in SignedDataObjectProperties)
 // and the unsigned SignatureTimeStamps (in UnsignedSignatureProperties), checking each token's
 // CMS signature, message imprint (INV-TS-IMPRINT), and — for SignatureTimeStamps — that the
-// signing certificate was valid at the timestamp's genTime (docs/spec/xades.md §7).
+// signing certificate was valid at the timestamp's genTime (EN 319 132-1 Annex G.2.2).
 func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, out *XAdESResult) error {
 	res := out.Result
 	policy := v.policy()

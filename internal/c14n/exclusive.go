@@ -6,7 +6,7 @@ import (
 	"github.com/beevik/etree"
 )
 
-// Exclusive XML Canonicalization 1.0 (docs/spec/canonicalization.md §7) shares the
+// Exclusive XML Canonicalization 1.0 (Exclusive C14N 1.0 §2) shares the
 // serialization, escaping, ordering, and attribute handling of inclusive c14n, and differs
 // only in namespace emission: it does NOT import ancestor namespace context onto an apex,
 // and it renders a namespace declaration only when the prefix is visibly utilized by the

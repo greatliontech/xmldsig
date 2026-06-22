@@ -12,7 +12,7 @@ import (
 	"github.com/beevik/etree"
 )
 
-// XAdES namespaces and the version-independent property identifiers (docs/spec/xades.md §1).
+// XAdES namespaces and the version-independent property identifiers (EN 319 132-1 §6.3.1).
 const (
 	// NamespaceXAdES is the ETSI TS 101 903 v1.3.2 namespace; conventional prefix "xades".
 	NamespaceXAdES = "http://uri.etsi.org/01903/v1.3.2#"
@@ -33,14 +33,14 @@ type XAdESProperties struct {
 	SigningTime time.Time
 	// SigningCertificateV1 selects the legacy SigningCertificate form (X509IssuerName DN string +
 	// serial). The default (false) emits SigningCertificateV2 with IssuerSerialV2 (DER ESS
-	// IssuerSerial), avoiding the DN-string canonicalization ambiguity (docs/spec/xades.md §2).
+	// IssuerSerial), avoiding the DN-string canonicalization ambiguity (EN 319 132-1 §5.2).
 	SigningCertificateV1 bool
 	// CertDigestMethod is the digest algorithm for the SigningCertificate CertDigest; defaults
 	// to the Signer's DigestMethod.
 	CertDigestMethod AlgorithmID
 
 	// SignaturePolicy, when non-nil, emits a xades:SignaturePolicyIdentifier, making the
-	// signature XAdES-EPES rather than -BES (docs/spec/xades.md §5).
+	// signature XAdES-EPES rather than -BES (EN 319 132-1 §6).
 	SignaturePolicy *SignaturePolicy
 	// DataObjectFormats and CommitmentTypes populate xades:SignedDataObjectProperties.
 	DataObjectFormats []DataObjectFormat
@@ -65,7 +65,7 @@ func augmentRequestForXAdES(cfg config, req *Request) error {
 	if err != nil {
 		return err
 	}
-	// QualifyingProperties lives inside a ds:Object (docs/spec/xades.md §1).
+	// QualifyingProperties lives inside a ds:Object (EN 319 132-1 §6.3.1).
 	obj := etree.NewElement("ds:Object")
 	obj.AddChild(qp)
 	req.Objects = append(req.Objects, obj)

@@ -9,7 +9,7 @@ import (
 )
 
 // SignaturePolicy configures the xades:SignaturePolicyIdentifier of an EPES signature
-// (docs/spec/xades.md §2). Either Implied (the empty SignaturePolicyImplied) or an explicit
+// (EN 319 132-1 §5.2). Either Implied (the empty SignaturePolicyImplied) or an explicit
 // policy identified by Identifier and committed to via its digest.
 type SignaturePolicy struct {
 	Implied bool // emit SignaturePolicyImplied; the explicit fields below are ignored

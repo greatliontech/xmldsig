@@ -43,7 +43,7 @@ func Canonicalize(opts Options, nodes ...*etree.Element) ([]byte, error) {
 
 // CanonicalizeDocument returns the canonical octets of a whole document, including the
 // processing instructions and (when WithComments) comments that sit outside the document
-// element, with the leading/trailing newline rules of docs/spec/canonicalization.md §2.
+// element, with the leading/trailing newline rules of Canonical XML 1.0 §2.4.
 func CanonicalizeDocument(opts Options, doc *etree.Document) ([]byte, error) {
 	if err := validate(opts); err != nil {
 		return nil, err

@@ -12,7 +12,7 @@ import (
 
 // ErrUnsupportedTransform is returned for a transform this library does not run: XPath and
 // XPath Filter 2.0 (deferred to chunk 18) and XSLT (refused — arbitrary computation in a
-// signed document, docs/spec/core-signature.md §5.1).
+// signed document, xmldsig-core1 §6.6.5).
 var ErrUnsupportedTransform = errors.New("xmldsig: unsupported transform")
 
 // dataObject is the value flowing through a Reference's transform chain: either an XML
@@ -93,7 +93,7 @@ func applyTransform(in *dataObject, t Transform) (*dataObject, error) {
 }
 
 // transformEnveloped removes the ds:Signature containing this transform from the node-set
-// (docs/spec/core-signature.md §5).
+// (xmldsig-core1 §6.6).
 func transformEnveloped(in *dataObject, transformEl *etree.Element) (*dataObject, error) {
 	if in.isOctets {
 		return nil, errors.New("xmldsig: enveloped-signature transform requires a node-set, got octets")
@@ -119,7 +119,7 @@ func transformCanonicalize(in *dataObject, method AlgorithmID, prefixes []string
 	return octetData(octets), nil
 }
 
-// transformBase64 decodes the base64 content of the data object (docs/spec/core-signature.md §5).
+// transformBase64 decodes the base64 content of the data object (xmldsig-core1 §6.6).
 func transformBase64(in *dataObject) (*dataObject, error) {
 	var s string
 	if in.isOctets {

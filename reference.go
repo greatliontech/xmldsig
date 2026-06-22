@@ -10,7 +10,7 @@ import (
 )
 
 // dereferenceURI resolves a Reference's URI to the initial data object of its transform chain
-// (docs/spec/core-signature.md §4). Same-document references yield a node-set with comments
+// (xmldsig-core1 §4.4.3.2). Same-document references yield a node-set with comments
 // excluded; external dereference is disabled by default (docs/spec/security.md §5). idAttrs is
 // the recognized ID-attribute set for "#id" resolution — it MUST be the same set the caller
 // uses elsewhere, so the digest is taken over the same element the duplicate-ID wrapping check
@@ -60,7 +60,7 @@ func referenceDigestInput(ref *Reference, doc *etree.Document, idAttrs []IDAttr)
 		return obj.octets, nil
 	}
 	// A node-set that reaches the digest with no explicit canonicalization is converted to
-	// octets using Canonical XML 1.0 (docs/spec/core-signature.md §4).
+	// octets using Canonical XML 1.0 (xmldsig-core1 §4.4.3.2).
 	return canonicalizeNodeSet(obj.nodes, AlgC14N10, nil)
 }
 

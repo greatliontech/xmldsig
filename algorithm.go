@@ -11,7 +11,7 @@ package xmldsig
 // in this package map the recognized ones onto their cryptographic implementations.
 type AlgorithmID string
 
-// Canonicalization method identifiers (docs/spec/canonicalization.md §1). The trailing
+// Canonicalization method identifiers (Canonical XML 1.0 §1.1). The trailing
 // '#' in AlgExcC14N is part of the URI.
 const (
 	AlgC14N10              AlgorithmID = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
@@ -22,7 +22,7 @@ const (
 	AlgExcC14NWithComments AlgorithmID = "http://www.w3.org/2001/10/xml-exc-c14n#WithComments"
 )
 
-// Transform identifiers (docs/spec/core-signature.md §5) that are not also
+// Transform identifiers (xmldsig-core1 §6.6) that are not also
 // canonicalization methods.
 const (
 	AlgEnvelopedSignature AlgorithmID = "http://www.w3.org/2000/09/xmldsig#enveloped-signature"
@@ -32,7 +32,7 @@ const (
 	AlgXSLT               AlgorithmID = "http://www.w3.org/TR/1999/REC-xslt-19991116"
 )
 
-// Digest (message-digest) algorithm identifiers (docs/spec/core-signature.md §6).
+// Digest (message-digest) algorithm identifiers (xmldsig-core1 §6).
 // SHA-256/512 use the xmlenc namespace; SHA-224/384 use xmldsig-more.
 const (
 	AlgSHA1   AlgorithmID = "http://www.w3.org/2000/09/xmldsig#sha1"
@@ -79,7 +79,7 @@ const (
 	AlgEd448   AlgorithmID = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448"
 )
 
-// DSA signature method identifiers. Verify-only and obsolete (docs/spec/core-signature.md §6).
+// DSA signature method identifiers. Verify-only and obsolete (xmldsig-core1 §6).
 const (
 	AlgDSASHA1   AlgorithmID = "http://www.w3.org/2000/09/xmldsig#dsa-sha1"
 	AlgDSASHA256 AlgorithmID = "http://www.w3.org/2009/xmldsig11#dsa-sha256"

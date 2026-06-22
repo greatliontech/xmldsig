@@ -38,7 +38,7 @@ func childElems(parent *etree.Element, ns, local string) []*etree.Element {
 // requireSingle returns the unique child element {ns}local. A schema cardinality of exactly
 // one is a parse invariant: zero is a missing-element error, and more than one is rejected as
 // a signature-wrapping vector (a verifier would digest the first while another consumer might
-// read the second) — docs/spec/core-signature.md §1, security.md §1.
+// read the second) — xmldsig-core1 §4.2, security.md §1.
 func requireSingle(parent *etree.Element, ns, local string) (*etree.Element, error) {
 	els := childElems(parent, ns, local)
 	switch len(els) {

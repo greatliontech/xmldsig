@@ -10,7 +10,7 @@ import (
 )
 
 // Level identifies a XAdES level that Extend can raise an existing signature to by adding
-// unsigned qualifying properties (docs/spec/xades.md §5). Levels are added post-signing because
+// unsigned qualifying properties (EN 319 132-1 §6). Levels are added post-signing because
 // they annotate or timestamp the already-computed SignatureValue.
 type Level int
 

@@ -1,7 +1,7 @@
 // Package c14n implements W3C XML canonicalization: Canonical XML 1.0 and 1.1
 // (inclusive) and Exclusive XML Canonicalization 1.0, each with and without comments.
 // It operates on a beevik/etree tree and is the byte-deterministic foundation of XML
-// signatures (docs/spec/canonicalization.md). The engine is parameterized by Options so
+// signatures (the Canonical XML RECs). The engine is parameterized by Options so
 // that the root xmldsig package can wrap it without an import cycle.
 package c14n
 

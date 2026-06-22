@@ -21,7 +21,7 @@ func (c c14nCanonicalizer) Canonicalize(nodes ...*etree.Element) ([]byte, error)
 func (c c14nCanonicalizer) Algorithm() AlgorithmID { return c.id }
 
 // NewCanonicalizer returns a Canonicalizer for one of the six canonicalization-method
-// URIs (docs/spec/canonicalization.md §1). For the exclusive variants, inclusivePrefixes
+// URIs (Canonical XML 1.0 §1.1). For the exclusive variants, inclusivePrefixes
 // is the InclusiveNamespaces PrefixList (use "#default" for the default namespace); it is
 // ignored for the inclusive (1.0/1.1) variants.
 func NewCanonicalizer(id AlgorithmID, inclusivePrefixes ...string) (Canonicalizer, error) {

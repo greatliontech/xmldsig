@@ -6,7 +6,7 @@ import (
 	"github.com/beevik/etree"
 )
 
-// XTimeStamp selects the XAdES-X timestamp variant (Extend LevelX, docs/spec/xades.md §4-5).
+// XTimeStamp selects the XAdES-X timestamp variant (Extend LevelX, EN 319 132-1 §5.1.4 / §6).
 type XTimeStamp int
 
 const (

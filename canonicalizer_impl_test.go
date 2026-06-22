@@ -46,7 +46,7 @@ func TestCanonicalizerC14N10RoundTrips(t *testing.T) {
 }
 
 // TestCanonicalizeAttributeValueNormalization is the end-to-end proof that parsing through
-// xmltree.Parse makes canonical output conform to XML §3.3.3 + canonicalization.md §4:
+// xmltree.Parse makes canonical output conform to XML §3.3.3 + Canonical XML 1.0 §3.4:
 // literal whitespace in an attribute value becomes a single space, while a character
 // reference to the same whitespace is preserved and escaped.
 func TestCanonicalizeAttributeValueNormalization(t *testing.T) {

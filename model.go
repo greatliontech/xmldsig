@@ -5,7 +5,7 @@ import "github.com/beevik/etree"
 // NamespaceDS is the XML Signature core namespace. Its conventional prefix is "ds".
 const NamespaceDS = "http://www.w3.org/2000/09/xmldsig#"
 
-// Element and attribute local names in the ds namespace (docs/spec/core-signature.md §1).
+// Element and attribute local names in the ds namespace (xmldsig-core1 §4.2).
 const (
 	elemSignature              = "Signature"
 	elemSignedInfo             = "SignedInfo"
@@ -96,7 +96,7 @@ type Object struct {
 }
 
 // Manifest is a typed view of a ds:Manifest. Its References are NOT verified by core
-// validation (docs/spec/core-signature.md §8); the caller applies its own policy.
+// validation (xmldsig-core1 §5.1); the caller applies its own policy.
 type Manifest struct {
 	El         *etree.Element
 	Id         string

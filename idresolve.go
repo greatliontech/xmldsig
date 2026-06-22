@@ -8,7 +8,7 @@ import (
 
 // IDAttr names an attribute recognized as an XML ID for same-document "#id" reference
 // resolution. Space is the etree prefix ("xml" for xml:id, "" for an unprefixed attribute).
-// ID resolution never matches arbitrary attributes (docs/spec/core-signature.md §7,
+// ID resolution never matches arbitrary attributes (xmldsig-core1 §4.5,
 // security.md §1).
 type IDAttr struct {
 	Space string

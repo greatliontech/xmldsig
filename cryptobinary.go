@@ -16,7 +16,7 @@ import (
 const NamespaceDSig11 = "http://www.w3.org/2009/xmldsig11#"
 
 // parseCryptoBinary decodes a ds:CryptoBinary value: the base64 of an arbitrary-length
-// big-endian, unsigned integer (docs/spec/core-signature.md §7).
+// big-endian, unsigned integer (xmldsig-core1 §4.5).
 func parseCryptoBinary(s string) (*big.Int, error) {
 	b, err := decodeBase64(s)
 	if err != nil {

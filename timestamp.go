@@ -58,7 +58,7 @@ func algorithmIDForHash(h crypto.Hash) AlgorithmID {
 }
 
 // signatureTimeStampInput canonicalizes the ds:SignatureValue element — the imprint input for a
-// SignatureTimeStamp (XAdES-T, docs/spec/xades.md §4).
+// SignatureTimeStamp (XAdES-T, EN 319 132-1 §5.1.4).
 func signatureTimeStampInput(doc *etree.Document, sig *Signature, c14n AlgorithmID, prefixes []string) ([]byte, error) {
 	if sig.SigValueEl == nil {
 		return nil, errors.New("xmldsig: signature has no SignatureValue element")
@@ -68,7 +68,7 @@ func signatureTimeStampInput(doc *etree.Document, sig *Signature, c14n Algorithm
 
 // dataObjectsTimeStampInput builds the imprint input for an All/Individual DataObjectsTimeStamp:
 // the concatenation, in document order, of the processed octets of each ds:Reference that is not
-// the SignedProperties reference (docs/spec/xades.md §4). When includeIDs is non-nil only those
+// the SignedProperties reference (EN 319 132-1 §5.1.4). When includeIDs is non-nil only those
 // reference Ids are covered (IndividualDataObjectsTimeStamp); nil covers all (AllDataObjects).
 //
 // Each item is the reference's full processing result (referenceDigestInput), which is already
@@ -116,7 +116,7 @@ func buildXAdESTimeStamp(name string, includes []string, c14n AlgorithmID, token
 }
 
 // timestampC14N reads a XAdESTimeStamp's ds:CanonicalizationMethod, defaulting to Canonical XML
-// 1.0 when absent (the XMLDSIG default, docs/spec/xades.md §4).
+// 1.0 when absent (the XMLDSIG default, EN 319 132-1 §5.1.4).
 func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {
 	cm := childElem(tsEl, NamespaceDS, elemCanonicalizationMethod)
 	if cm == nil {

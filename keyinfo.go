@@ -14,7 +14,7 @@ import (
 	"github.com/beevik/etree"
 )
 
-// KeyInfo is a typed view of ds:KeyInfo (docs/spec/core-signature.md §7). Parsing extracts the
+// KeyInfo is a typed view of ds:KeyInfo (xmldsig-core1 §4.5). Parsing extracts the
 // content but confers NO trust: a key here is trusted only after binding to a trust anchor
 // (certificate chain or pinned key) by the verifier (INV-KEYINFO-UNTRUSTED).
 type KeyInfo struct {
