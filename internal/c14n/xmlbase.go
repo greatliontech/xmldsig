@@ -1,12 +1,11 @@
 package c14n
 
 import (
-	"net/url"
 	"strings"
 )
 
 // This file implements the Canonical XML 1.1 "join-URI-References" fix-up for xml:base
-// (canonicalization.md §6 / C14N 1.1 §2.4): when an apex element's ancestors are omitted
+// (C14N 1.1 §2.4): when an apex element's ancestors are omitted
 // from the node-set, their xml:base values are combined with the apex's own into a single
 // relative reference, using a modified RFC 3986 §5.2 resolution. The modifications keep
 // leading "../" segments, collapse repeated "/", append "/" to a trailing "..", and keep a
@@ -23,7 +22,11 @@ func joinXMLBase(values []string) string {
 	return result
 }
 
-// joinURIReference resolves reference ref against base per the modified RFC 3986 §5.2.
+// joinURIReference resolves reference ref against base per the modified RFC 3986 §5.2 that
+// C14N 1.1 §2.4 prescribes. The modified algorithm (keep leading "../", collapse repeated "/",
+// trailing ".." → "/") is applied uniformly to the path of both absolute and relative bases — an
+// absolute base is split into its scheme+authority prefix and its path, the path is resolved by
+// the same algorithm, and the prefix is restored.
 func joinURIReference(base, ref string) string {
 	if i := strings.IndexByte(ref, '#'); i >= 0 {
 		ref = ref[:i] // ignore the reference's fragment
@@ -31,27 +34,39 @@ func joinURIReference(base, ref string) string {
 	if hasScheme(ref) {
 		return ref // an absolute reference replaces the base
 	}
-	// An absolute base (with a scheme) resolves by standard RFC 3986; the C14N
-	// modifications (keep leading "../", relative result) apply only to relative bases.
-	// net/url produces the correct result for well-formed absolute xml:base values; for
-	// malformed ones (e.g. whitespace in the URI) it may percent-encode or normalize, but
-	// such values are not canonically defined and do not occur in conformant documents. A
-	// base that fails to parse falls through to the relative algorithm (deterministic).
+
+	prefix := ""
 	if hasScheme(base) {
-		if b, err := url.Parse(base); err == nil {
-			if r, err := url.Parse(ref); err == nil {
-				return b.ResolveReference(r).String()
-			}
+		prefix, base = splitURIPath(base) // resolve only the path; restore scheme+authority after
+		if base == "" {
+			base = "/" // authority with empty path merges as if the path were "/" (RFC 3986 §5.3.3)
 		}
 	}
 	base = preParseBase(base)
 	if strings.HasPrefix(ref, "/") {
-		return removeDotSegmentsMod(ref)
+		return prefix + removeDotSegmentsMod(ref)
 	}
 	if ref == "" {
-		return base
+		return prefix + base
 	}
-	return removeDotSegmentsMod(mergePath(base, ref))
+	return prefix + removeDotSegmentsMod(mergePath(base, ref))
+}
+
+// splitURIPath splits an absolute URI into the part up to and including the authority, and the
+// path: "http://h/a/b" → ("http://h", "/a/b"); "http://h" → ("http://h", ""); "urn:x" →
+// ("urn:", "x").
+func splitURIPath(uri string) (prefix, path string) {
+	colon := strings.IndexByte(uri, ':')
+	afterScheme := colon + 1
+	if strings.HasPrefix(uri[afterScheme:], "//") {
+		rest := uri[afterScheme+2:]
+		if j := strings.IndexByte(rest, '/'); j >= 0 {
+			authEnd := afterScheme + 2 + j
+			return uri[:authEnd], uri[authEnd:]
+		}
+		return uri, "" // authority only, no path
+	}
+	return uri[:afterScheme], uri[afterScheme:]
 }
 
 // preParseBase replaces a trailing ".." segment with "../" so it is treated as a directory,

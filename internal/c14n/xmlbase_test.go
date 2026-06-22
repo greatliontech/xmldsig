@@ -13,8 +13,14 @@ func TestJoinURIReference(t *testing.T) {
 		{"foo/bar", "..", ""},
 		{"a/b/c", "../d", "a/d"},
 		{"", "x", "x"},
-		{"http://example.com/a/b", "../c", "http://example.com/c"}, // absolute base, std RFC 3986
+		{"http://example.com/a/b", "../c", "http://example.com/c"}, // absolute base
 		{"http://x/y", "z", "http://x/z"},
+		// C14N 1.1 §2.4 modifications applied to an ABSOLUTE base's path (where unmodified
+		// RFC 3986 diverges): repeated "/" collapse, and a trailing ".." is a directory.
+		{"http://h/a//b/c", "x", "http://h/a/b/x"},
+		{"http://h/a/..", "x", "http://h/x"},
+		{"http://h", "x", "http://h/x"}, // authority, empty path
+		{"a//b/c", "x", "a/b/x"},        // relative, repeated "/" collapse
 	}
 	for _, tc := range cases {
 		if got := joinURIReference(tc.base, tc.ref); got != tc.want {
