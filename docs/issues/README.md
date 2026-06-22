@@ -5,7 +5,6 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 
 | Issue | Lands | Summary |
 |---|---|---|
-| [dsa-verify](dsa-verify.md) | 9 | DSA verify-only signature method; needs DSAKeyValue parsing (chunk 9) |
 | [dtd-default-attributes](dtd-default-attributes.md) | when DTD parsing added | DTD ATTLIST defaults & type-aware normalization not applied (encoding/xml limit) |
 | [transforms-xpath-xslt](transforms-xpath-xslt.md) | 18 | XPath / XPath Filter 2.0 deferred; XSLT refused by default |
 | [traversal-limit](traversal-limit.md) | hardening pass | Bounded tree traversal (security.md §5) not yet enforced |

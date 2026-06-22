@@ -2,6 +2,7 @@ package xmldsig
 
 import (
 	"crypto"
+	"crypto/dsa" //nolint:staticcheck // DSA is verify-only and obsolete, but supported for key pinning
 	"crypto/subtle"
 	"crypto/x509"
 	"errors"
@@ -68,6 +69,10 @@ type Verifier struct {
 	// HMAC secret as []byte), bypassing certificate-chain validation. It is the caller's
 	// responsibility to return only a trusted key.
 	KeyFunc func(ki *KeyInfo, method AlgorithmID) (crypto.PublicKey, error)
+	// TrustedKeys pins public keys: a signature whose KeyInfo carries a bare ds:KeyValue is
+	// trusted only when that key matches one of these (there is no certificate chain to
+	// validate). Ignored when a certificate or KeyFunc establishes trust.
+	TrustedKeys []crypto.PublicKey
 	// IDAttributes augments the recognized ID attributes for "#id" resolution (e.g. SAML "ID").
 	IDAttributes []IDAttr
 	// Now supplies the time for certificate validity checks; defaults to time.Now.
@@ -261,12 +266,17 @@ func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy)
 	if sig.KeyInfo == nil {
 		return nil, nil, nil, errors.New("xmldsig: no KeyInfo and no KeyFunc to supply a trusted key")
 	}
-	certs, err := keyInfoCertificates(sig.KeyInfo)
-	if err != nil {
-		return nil, nil, nil, err
-	}
+	certs := keyInfoCertificates(sig.KeyInfo)
 	if len(certs) == 0 {
-		return nil, nil, nil, errors.New("xmldsig: KeyInfo has no X509Certificate")
+		// No certificate to chain-validate: a bare ds:KeyValue is trusted only by pinning
+		// against TrustedKeys (there is no chain to validate) — INV-KEYINFO-UNTRUSTED.
+		if pub := matchTrustedKey(sig.KeyInfo.KeyValue, v.TrustedKeys); pub != nil {
+			if err := checkKeyStrength(pub, policy); err != nil {
+				return nil, nil, nil, err
+			}
+			return pub, nil, nil, nil
+		}
+		return nil, nil, nil, errors.New("xmldsig: KeyInfo has no trusted key (no certificate, and KeyValue not pinned in TrustedKeys)")
 	}
 	leaf := certs[0]
 	if err := checkKeyStrength(leaf.PublicKey, policy); err != nil {
@@ -304,24 +314,31 @@ func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy)
 	return leaf.PublicKey, leaf, chains, nil
 }
 
-// keyInfoCertificates parses the X509Certificate elements (base64 DER) from a KeyInfo's
-// X509Data, leaf first.
-func keyInfoCertificates(ki *KeyInfo) ([]*x509.Certificate, error) {
-	var certs []*x509.Certificate
-	for _, x509Data := range childElems(ki.El, NamespaceDS, "X509Data") {
-		for _, xc := range childElems(x509Data, NamespaceDS, "X509Certificate") {
-			der, err := decodeBase64(xc.Text())
-			if err != nil {
-				return nil, fmt.Errorf("xmldsig: X509Certificate not valid base64: %w", err)
-			}
-			cert, err := x509.ParseCertificate(der)
-			if err != nil {
-				return nil, fmt.Errorf("xmldsig: X509Certificate not parseable: %w", err)
-			}
-			certs = append(certs, cert)
+// matchTrustedKey returns candidate if it equals one of the pinned trusted keys, else nil.
+func matchTrustedKey(candidate crypto.PublicKey, trusted []crypto.PublicKey) crypto.PublicKey {
+	for _, t := range trusted {
+		if publicKeysEqual(candidate, t) {
+			return candidate
 		}
 	}
-	return certs, nil
+	return nil
+}
+
+// publicKeysEqual compares two public keys. RSA/ECDSA/Ed25519 keys provide Equal; DSA keys do
+// not, so they are compared component-wise.
+func publicKeysEqual(a, b crypto.PublicKey) bool {
+	if eq, ok := a.(interface{ Equal(crypto.PublicKey) bool }); ok {
+		return eq.Equal(b)
+	}
+	da, ok := a.(*dsa.PublicKey)
+	if !ok {
+		return false
+	}
+	db, ok := b.(*dsa.PublicKey)
+	if !ok {
+		return false
+	}
+	return da.Y.Cmp(db.Y) == 0 && da.P.Cmp(db.P) == 0 && da.Q.Cmp(db.Q) == 0 && da.G.Cmp(db.G) == 0
 }
 
 // checkKeyStrength enforces the policy minimum key strength.

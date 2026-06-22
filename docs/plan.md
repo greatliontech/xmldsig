@@ -44,8 +44,10 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   traversal-limit filed. *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS,
   INV-ALG-ALLOWLIST, INV-KEYINFO-UNTRUSTED.* **Core XML-DSig round-trip complete.** External
   interop vectors (xmlsec/ETSI) pending tool availability.
-- ☐ **9. KeyInfo (full).** `KeyValue` (RSA/DSA/EC), `X509Data` (cert/SKI/IssuerSerial/SubjectName/
-  CRL/Digest), `RetrievalMethod` (guarded). Round-trip + verify wiring.
+- ☑ **9. KeyInfo (full).** `KeyValue` (RSA/DSA/EC parse; RSA/EC emit), `X509Data`
+  (cert/SKI/IssuerSerial/SubjectName/CRL/X509Digest), `KeyName`, `RetrievalMethod` (parsed, not
+  dereferenced). DSA verification wired (folded dsa-verify issue). Verifier `TrustedKeys` pins
+  bare KeyValue keys (INV-KEYINFO-UNTRUSTED). **Core XML-DSig feature-complete.**
 
 ## XAdES
 

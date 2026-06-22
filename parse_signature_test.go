@@ -28,7 +28,7 @@ const sampleSignature = `<doc>
       </ds:Reference>
     </ds:SignedInfo>
     <ds:SignatureValue>ZGVm</ds:SignatureValue>
-    <ds:KeyInfo Id="ki1"><ds:X509Data><ds:X509Certificate>MIIB</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
+    <ds:KeyInfo Id="ki1"><ds:KeyName>signer</ds:KeyName></ds:KeyInfo>
     <ds:Object Id="obj1">
       <ds:Manifest Id="m1">
         <ds:Reference URI="#x">

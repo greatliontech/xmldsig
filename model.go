@@ -82,12 +82,7 @@ type Transform struct {
 	InclusivePrefixes []string // PrefixList for the exclusive-c14n transform
 }
 
-// KeyInfo is a typed view of ds:KeyInfo. Its full content model is parsed in chunk 9; for
-// now it retains the element and its Id.
-type KeyInfo struct {
-	El *etree.Element
-	Id string
-}
+// KeyInfo and its content model are defined in keyinfo.go.
 
 // Object is a typed view of a ds:Object. Its Manifests and SignatureProperties are the direct
 // ds:Manifest / ds:SignatureProperties children it carries.

@@ -99,7 +99,11 @@ func ParseSignature(el *etree.Element) (*Signature, error) {
 	if kis := childElems(el, NamespaceDS, elemKeyInfo); len(kis) > 1 {
 		return nil, fmt.Errorf("xmldsig: %d KeyInfo elements, want at most one", len(kis))
 	} else if len(kis) == 1 {
-		sig.KeyInfo = &KeyInfo{El: kis[0], Id: kis[0].SelectAttrValue(attrID, "")}
+		ki, err := parseKeyInfo(kis[0])
+		if err != nil {
+			return nil, err
+		}
+		sig.KeyInfo = ki
 	}
 
 	for _, oEl := range childElems(el, NamespaceDS, elemObject) {

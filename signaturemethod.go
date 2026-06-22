@@ -2,11 +2,13 @@ package xmldsig
 
 import (
 	"crypto"
+	"crypto/dsa" //nolint:staticcheck // DSA is verify-only and obsolete, but required by xmldsig-core
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
+	"math/big"
 )
 
 // pubkeyAlgo is the asymmetric algorithm family backing a signature method.
@@ -26,8 +28,9 @@ type sigScheme struct {
 	algo pubkeyAlgo
 }
 
-// sigSchemes maps recognized asymmetric signature-method URIs to their scheme. DSA is
-// intentionally absent (verify-only, deferred — see docs/issues/dsa-verify.md).
+// sigSchemes maps recognized asymmetric signature-method URIs to their scheme (used for both
+// signing and verifying). DSA is intentionally absent here — it is verify-only and handled
+// separately via dsaVerifyHashes/verifyDSA.
 var sigSchemes = map[AlgorithmID]sigScheme{
 	AlgRSASHA1:   {crypto.SHA1, algRSAPKCS1},
 	AlgRSASHA224: {crypto.SHA224, algRSAPKCS1},
@@ -115,9 +118,18 @@ func signValue(id AlgorithmID, priv crypto.PrivateKey, data []byte) ([]byte, err
 	}
 }
 
+// dsaVerifyHashes maps the verify-only DSA signature methods to their prehash.
+var dsaVerifyHashes = map[AlgorithmID]crypto.Hash{
+	AlgDSASHA1:   crypto.SHA1,
+	AlgDSASHA256: crypto.SHA256,
+}
+
 // verifyValue checks the raw SignatureValue octets sig over data under method id.
 // It returns nil iff the signature is valid.
 func verifyValue(id AlgorithmID, pub crypto.PublicKey, data, sig []byte) error {
+	if h, ok := dsaVerifyHashes[id]; ok {
+		return verifyDSA(h, pub, data, sig)
+	}
 	sc, ok := sigSchemes[id]
 	if !ok {
 		return fmt.Errorf("xmldsig: unsupported signature method %q for verification", id)
@@ -186,4 +198,28 @@ func verifyValue(id AlgorithmID, pub crypto.PublicKey, data, sig []byte) error {
 
 func keyTypeError(id AlgorithmID, want string, got any) error {
 	return fmt.Errorf("xmldsig: signature method %q requires %s, got %T", id, want, got)
+}
+
+// verifyDSA checks a DSA signature (verify-only). The XML-DSig DSA SignatureValue is the
+// fixed-width r‖s concatenation, each component sized to the subgroup order q (so a 1024/160
+// DSA signature is 40 octets); it is split in half and verified with dsa.Verify.
+func verifyDSA(h crypto.Hash, pub crypto.PublicKey, data, sig []byte) error {
+	k, ok := pub.(*dsa.PublicKey)
+	if !ok {
+		return keyTypeError(AlgDSASHA1, "*dsa.PublicKey", pub)
+	}
+	hashed, err := prehash(h, data)
+	if err != nil {
+		return err
+	}
+	if len(sig)%2 != 0 || len(sig) == 0 {
+		return fmt.Errorf("xmldsig: DSA signature length %d is not a non-zero even number", len(sig))
+	}
+	half := len(sig) / 2
+	r := new(big.Int).SetBytes(sig[:half])
+	s := new(big.Int).SetBytes(sig[half:])
+	if !dsa.Verify(k, hashed, r, s) {
+		return ErrSignatureInvalid
+	}
+	return nil
 }

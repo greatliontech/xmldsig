@@ -27,6 +27,10 @@ const (
 	KeyInfoNone
 	// KeyInfoX509Certificate includes the certificate chain as ds:X509Data/ds:X509Certificate.
 	KeyInfoX509Certificate
+	// KeyInfoKeyValue includes only the raw public key as ds:KeyValue (RSA/EC).
+	KeyInfoKeyValue
+	// KeyInfoX509AndKeyValue includes both the certificate chain and the raw public key.
+	KeyInfoX509AndKeyValue
 )
 
 // Signer holds the key, certificate chain, and algorithm configuration for producing
@@ -115,7 +119,28 @@ func (s *Signer) config() (config, error) {
 			c.keyInfo = KeyInfoNone
 		}
 	}
+	if c.keyInfo == KeyInfoKeyValue && !hasKeyValueEncoding(publicKeyOf(c.key)) {
+		return c, fmt.Errorf("xmldsig: key type %T has no ds:KeyValue encoding; use a certificate", c.key)
+	}
 	return c, nil
+}
+
+// hasKeyValueEncoding reports whether a public key can be expressed as a ds:KeyValue (RSA or EC).
+func hasKeyValueEncoding(pub crypto.PublicKey) bool {
+	switch pub.(type) {
+	case *rsa.PublicKey, *ecdsa.PublicKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// publicKeyOf returns the public key for a private key implementing crypto.Signer.
+func publicKeyOf(key crypto.PrivateKey) crypto.PublicKey {
+	if s, ok := key.(crypto.Signer); ok {
+		return s.Public()
+	}
+	return nil
 }
 
 // checkCertKeyMatch verifies that the leaf certificate's public key corresponds to the
@@ -356,11 +381,22 @@ func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
 
 	sig.CreateElement("ds:SignatureValue")
 
-	if cfg.keyInfo == KeyInfoX509Certificate && len(cfg.certs) > 0 {
+	emitX509 := (cfg.keyInfo == KeyInfoX509Certificate || cfg.keyInfo == KeyInfoX509AndKeyValue) && len(cfg.certs) > 0
+	emitKeyValue := cfg.keyInfo == KeyInfoKeyValue || cfg.keyInfo == KeyInfoX509AndKeyValue
+	if emitX509 || emitKeyValue {
 		ki := sig.CreateElement("ds:KeyInfo")
-		x509Data := ki.CreateElement("ds:X509Data")
-		for _, cert := range cfg.certs {
-			x509Data.CreateElement("ds:X509Certificate").SetText(base64.StdEncoding.EncodeToString(cert.Raw))
+		if emitX509 {
+			x509Data := ki.CreateElement("ds:X509Data")
+			for _, cert := range cfg.certs {
+				x509Data.CreateElement("ds:X509Certificate").SetText(base64.StdEncoding.EncodeToString(cert.Raw))
+			}
+		}
+		if emitKeyValue {
+			if pub := publicKeyOf(cfg.key); pub != nil {
+				if kv := buildKeyValueElement(pub); kv != nil {
+					ki.CreateElement("ds:KeyValue").AddChild(kv)
+				}
+			}
 		}
 	}
 
