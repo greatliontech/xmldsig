@@ -14,10 +14,8 @@ var ErrUnsupported = errors.New("c14n: unsupported canonicalization variant")
 // receives silently-wrong canonical output.
 func validate(opts Options) error {
 	switch opts.Version {
-	case V10, V11:
+	case V10, V11, Exclusive:
 		return nil
-	case Exclusive:
-		return fmt.Errorf("%w: Exclusive C14N (chunk 4)", ErrUnsupported)
 	default:
 		return fmt.Errorf("%w: version %d", ErrUnsupported, opts.Version)
 	}

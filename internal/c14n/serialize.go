@@ -97,7 +97,12 @@ func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isA
 	s.writeByte('<')
 	s.writeString(name)
 
-	childRendered := s.renderNamespaces(elScope, rendered)
+	var childRendered nsMap
+	if s.opts.Version == Exclusive {
+		childRendered = s.renderNamespacesExclusive(el, elScope, rendered)
+	} else {
+		childRendered = s.renderNamespaces(elScope, rendered)
+	}
 	s.writeAttributes(el, elScope, isApex)
 
 	s.writeByte('>')
@@ -174,7 +179,8 @@ func (s *serializer) renderNamespaces(elScope, rendered nsMap) nsMap {
 func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bool) {
 	var add []etree.Attr
 	var suppress map[string]bool
-	if isApex {
+	if isApex && s.opts.Version != Exclusive {
+		// Exclusive c14n performs no xml:* inheritance onto the apex.
 		add, suppress = s.apexXMLFixup(el)
 	}
 

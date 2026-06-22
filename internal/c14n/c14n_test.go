@@ -190,10 +190,9 @@ func TestCanonicalizeDeterministic(t *testing.T) {
 	}
 }
 
-func TestUnsupportedVariantsRejected(t *testing.T) {
+func TestUnknownVersionRejected(t *testing.T) {
 	doc := parse(t, `<a/>`)
-	// Exclusive C14N lands in chunk 4; until then it must error rather than mis-canonicalize.
-	if _, err := Canonicalize(Options{Version: Exclusive}, doc.Root()); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("Exclusive: got %v, want ErrUnsupported", err)
+	if _, err := Canonicalize(Options{Version: Version(99)}, doc.Root()); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("unknown version: got %v, want ErrUnsupported", err)
 	}
 }

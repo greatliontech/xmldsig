@@ -20,8 +20,9 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   normalization (fuzz-tested) and DTD rejection; vendored reference specs under `docs/refs/`.
 - ☑ **3. C14N 1.1 (±comments).** `xml:lang`/`xml:space` simple inheritance, `xml:id`
   non-inheritance, `xml:base` modified-RFC-3986 join (§2.4 vectors). V10/V11 equivalence pinned.
-- ☐ **4. Exclusive C14N 1.0 (±comments).** Visibly-utilized emission, `PrefixList`/`#default`,
-  no `xml:*` import. Exclusive + relocation vectors. *Lands INV-C14N-NS-MINIMAL.*
+- ☑ **4. Exclusive C14N 1.0 (±comments).** Visibly-utilized emission, `PrefixList`/`#default`,
+  no `xml:*` import. Relocation-stability vectors + a differential test against `xmllint
+  --exc-c14n`. *Lands INV-C14N-NS-MINIMAL.* **The three C14N families are now complete.**
 - ☐ **5. Signature data model.** Structs + etree (de)serialization for `Signature`, `SignedInfo`,
   `Reference`, `Transforms`, `KeyInfo` (skeleton), `Object`, `Manifest`, `SignatureProperties`;
   ID-attribute resolution with duplicate-ID hard error.

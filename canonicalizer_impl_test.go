@@ -1,12 +1,10 @@
 package xmldsig
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/beevik/etree"
 
-	"github.com/greatliontech/xmldsig/internal/c14n"
 	"github.com/greatliontech/xmldsig/internal/xmltree"
 )
 
@@ -95,18 +93,23 @@ func TestCanonicalizerC14N11Works(t *testing.T) {
 	}
 }
 
-func TestCanonicalizerUnimplementedVariantsErrorClearly(t *testing.T) {
-	// The factory recognizes all six URIs, but the exclusive engine lands in chunk 4; until
-	// then it must error explicitly, never produce wrong octets.
+func TestCanonicalizerExclusiveWithPrefixList(t *testing.T) {
+	// The exclusive canonicalizer drops unused namespaces; a PrefixList forces a prefix to
+	// be rendered inclusively.
+	c, err := NewCanonicalizer(AlgExcC14N, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
 	doc := etree.NewDocument()
-	_ = doc.ReadFromString(`<a/>`)
-	for _, id := range []AlgorithmID{AlgExcC14N, AlgExcC14NWithComments} {
-		c, err := NewCanonicalizer(id)
-		if err != nil {
-			t.Fatalf("NewCanonicalizer(%q): %v", id, err)
-		}
-		if _, err := c.Canonicalize(doc.Root()); !errors.Is(err, c14n.ErrUnsupported) {
-			t.Errorf("%q: got %v, want ErrUnsupported", id, err)
-		}
+	if err := doc.ReadFromString(`<root xmlns:p="urn:p" xmlns:c="urn:c"><a>x</a></root>`); err != nil {
+		t.Fatal(err)
+	}
+	a := doc.Root().ChildElements()[0]
+	got, err := c.Canonicalize(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<a xmlns:c="urn:c">x</a>`; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
