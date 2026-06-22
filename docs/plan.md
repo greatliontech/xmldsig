@@ -106,8 +106,17 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   status is actually checked. Attribute-cert value variants (`AttrAuthoritiesCertValues`,
   `AttributeRevocationValues`, §5.4.4/§5.4.5) ride the same `EncapsulatedPKIDataType` plumbing and
   land with SignerRole/attribute-certificate support.
-- ☐ **16. B-LTA (A) — archive timestamps.** `xadesv141:ArchiveTimeStamp` (EN 319 132 §5.5.2) imprint
-  (the full element ordering) + `TimeStampValidationData` (§5.5.1); timestamp chaining.
+- ☑ **16. B-LTA — archive timestamps.** `Extend(LevelLTA, {TimeStampValidationData?})` adds a
+  `xadesv141:ArchiveTimeStamp` over the whole signature (EN 319 132-1 §5.5.2.3 not-distributed
+  imprint: every SignedInfo reference incl. SignedProperties ++ c14n SignedInfo/SignatureValue/
+  KeyInfo? ++ each UnsignedSignatureProperties child before the ATS, in doc order ++ each ds:Object
+  except the QualifyingProperties one), and an optional `xadesv141:TimeStampValidationData` (§5.5.1,
+  reusing the B-LT value plumbing) embedded before it so the ATS covers it. `VerifyXAdES` validates
+  each ATS (CMS, imprint, TSA trust) with `beforeElem` = that ATS, so a chain is monotone (each
+  covers all preceding properties + archive timestamps); results exposed in doc order. *Governed by
+  enforced INV-TS-IMPRINT.* Deferred with concrete triggers: the distributed case (§5.5.2.4,
+  explicit-Include) → chunk 19 (countersignatures); RenewedDigestsV2 *generation* (§5.5.3) → blocked
+  on signed detached `ds:Manifest` support (a present one is already imprint-covered).
 - ☐ **17. Baseline verification + profiles.** Per-level validation orchestration (cert path from
   the KeyInfo∪SigningCertificate∪CertificateValues union, ref/value resolution completeness per
   `docs/issues/blt-ref-resolution-completeness.md`, revocation status + OCSP/CRL fetching helpers,

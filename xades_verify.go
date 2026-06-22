@@ -29,6 +29,10 @@ type XAdESResult struct {
 	EmbeddedCertificates []*x509.Certificate    // CertificateValues (XAdES B-LT)
 	EmbeddedCRLs         []*x509.RevocationList // RevocationValues/CRLValues (XAdES B-LT)
 	EmbeddedOCSPs        []*ocsp.Response       // RevocationValues/OCSPValues (XAdES B-LT)
+	ArchiveTimeStamps    []*TimeStampInfo       // validated xadesv141:ArchiveTimeStamp tokens (XAdES B-LTA)
+	// TimeStampValidationData holds each xadesv141:TimeStampValidationData property's parsed
+	// validation material for the signature's timestamps (XAdES B-LTA).
+	TimeStampValidationData []*TimeStampValidationDataInfo
 }
 
 // ParsedSignaturePolicy is the SignaturePolicyIdentifier extracted from an EPES signature. The
@@ -119,6 +123,12 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 		if err := validateRefValueConsistency(out); err != nil {
 			return nil, err
 		}
+
+		tsvd, err := parseTimeStampValidationData(usp)
+		if err != nil {
+			return nil, err
+		}
+		out.TimeStampValidationData = tsvd
 	}
 	return out, nil
 }
@@ -197,6 +207,25 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 				return fmt.Errorf("xmldsig: RefsOnlyTimeStamp: %w", err)
 			}
 			out.XTimeStamps = append(out.XTimeStamps, info)
+		}
+
+		// XAdES B-LTA: each ArchiveTimeStamp covers the whole signature up to (excluding) itself
+		// (EN 319 132-1 §5.5.2.3), so a chain is validated against monotonically growing prefixes.
+		// Iterate in document order (not by namespace group) so out.ArchiveTimeStamps is chain-ordered.
+		for _, tsEl := range usp.ChildElements() {
+			if ns := tsEl.NamespaceURI(); tsEl.Tag != "ArchiveTimeStamp" || (ns != NamespaceXAdES && ns != NamespaceXAdES141) {
+				continue
+			}
+			c14n, prefixes := timestampC14N(tsEl)
+			input, err := archiveTimeStampInput(doc, res.Signature, qp, usp, tsEl, c14n, prefixes, v.idAttrs())
+			if err != nil {
+				return err
+			}
+			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+			if err != nil {
+				return fmt.Errorf("xmldsig: ArchiveTimeStamp: %w", err)
+			}
+			out.ArchiveTimeStamps = append(out.ArchiveTimeStamps, info)
 		}
 	}
 	return nil

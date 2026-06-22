@@ -27,6 +27,13 @@ const (
 	// actual cert/CRL/OCSP material embedded so the signature is self-contained. Requires
 	// ExtendOptions.ValidationData. Independent of LevelC/LevelX (B-LT skips the refs model).
 	LevelLT
+	// LevelLTA adds the B-LTA archive timestamp (xadesv141:ArchiveTimeStamp) over the whole
+	// signature, plus an optional TimeStampValidationData carrying the timestamps' validation data.
+	// Requires a TSA client. Repeatable for timestamp renewal: each archive timestamp covers all
+	// properties (and earlier archive timestamps) preceding it. Note that ExtendOptions.
+	// TimeStampValidationData is appended on every call, so supply it only on the first (a repeat
+	// call for renewal should leave it nil to avoid duplicating the validation material).
+	LevelLTA
 )
 
 // ExtendOptions configures Extend.
@@ -38,6 +45,11 @@ type ExtendOptions struct {
 	CompleteRefs     *CompleteRefs   // required for LevelC (certificate/revocation references)
 	XTimeStamp       XTimeStamp      // LevelX variant: XSigAndRefs (default) or XRefsOnly
 	ValidationData   *ValidationData // required for LevelLT (embedded cert/CRL/OCSP values)
+
+	// TimeStampValidationData is the timestamps' validation data embedded by LevelLTA (the TSU
+	// certificate/revocation material). Optional; omitted when that data is already in the
+	// signature or supplied out of band.
+	TimeStampValidationData *ValidationData
 }
 
 func (o ExtendOptions) c14n() AlgorithmID {
@@ -83,6 +95,8 @@ func Extend(doc *etree.Document, sigEl *etree.Element, level Level, opts ExtendO
 		return extendX(doc, sigEl, qp, opts)
 	case LevelLT:
 		return extendLT(qp, opts)
+	case LevelLTA:
+		return extendLTA(doc, sigEl, qp, opts)
 	default:
 		return fmt.Errorf("xmldsig: unsupported Extend level %d", level)
 	}
