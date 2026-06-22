@@ -1,71 +1,103 @@
 # Handoff / resume notes
 
 Working state for continuing this build across context windows. The authoritative artifacts are
-[`spec/`](spec/) (the contract), [`plan.md`](plan.md) (the chunk checklist), and
-[`issues/`](issues/) (tracked deferrals). This file captures the *process* and the conversational
-decisions that aren't otherwise written down.
+[`spec/README.md`](spec/README.md) (the engineering contract: invariants, deps, API, version
+decision), [`spec/security.md`](spec/security.md) (threat model), [`../refs/`](../refs/) (**the
+vendored standards — code is audited against these directly**), [`plan.md`](plan.md) (the chunk
+checklist), and [`issues/`](issues/) (tracked deferrals). This file captures the *process* and the
+conversational decisions not otherwise written down.
 
 ## Where we are
 
-- Goal: full **W3C XML Signature 1.1 + ETSI XAdES (TS 101 903 v1.3.2 + v1.4.1)**, sign *and*
-  verify. Pre-v1, `development: true`, trunk-based on `main` (commit per chunk when the user asks).
-- **Chunks 1–9 done and committed — core XML-DSig is feature-complete** (all 3 c14n families,
-  all 3 packaging types, RSA/ECDSA/Ed25519/DSA-verify, full KeyInfo, sign + verify with `Policy`).
-- **Next: chunk 10 (XAdES core + BES)** — see `plan.md` chunks 10–19. The XAdES API architecture
-  is decided and written in [`spec/README.md` §5.1](spec/README.md).
+- Goal: **W3C XML Signature 1.1 + ETSI XAdES**, sign *and* verify. Pre-v1, `development: true`,
+  trunk-based on `main` (commit per chunk when the user asks).
+- **TARGET STANDARD (re-targeted this session): ETSI EN 319 132-1 V1.3.1** — the *current*
+  eIDAS-referenced XAdES standard (vendored `../refs/en-319132-1-v131.txt`). It **supersedes**
+  TS 101 903 (kept as `../refs/ts-101903-v142.txt`, the legacy/building-block reference) but reuses
+  the same XML namespaces. EN 319 132 mandates the **V2** forms (`SigningCertificateV2` etc.) and
+  defines the **baseline** levels B-B / B-T / B-LT / B-LTA. See `spec/README.md` §2.1 for the full
+  lineage + the baseline↔legacy mapping.
+- **Chunks 1–14 done and committed.** Core XML-DSig (1–9) + XAdES building blocks: BES/EPES (B-B),
+  SignatureTimeStamp (B-T), legacy C (refs) + X (SigAndRefs/RefsOnly). All four conformance audits
+  done and their findings fixed (see "This session" below).
+- **Next: chunk 15 — B-LT** (`CertificateValues` + `RevocationValues`, EN 319 132-1 §5.4), then 16
+  B-LTA (`ArchiveTimeStamp` §5.5.2), 17 baseline verification + profiles, 18 XPath, 19 countersig.
+
+## Spec / docs structure (changed this session)
+
+- The hand-written **paraphrase** specs (`spec/canonicalization.md`, `core-signature.md`,
+  `xades.md`) were **DELETED** — they drifted and mislabeled XAdES properties. Code now cites the
+  real standard + clause directly. Do NOT recreate paraphrases; audit against `../refs/`.
+- `spec/README.md` keeps the engineering contract (INV-* invariants §6, deps §3, API §5 + the XAdES
+  API architecture §5.1, version decision §2.1). `spec/security.md` keeps the threat model.
+- All 14 governing standards are vendored in `../refs/` (see `../refs/README.md`): xmldsig-core1,
+  the 3 C14N RECs, XML 1.0, XPath 1.0, XPath Filter 2.0, EN 319 132-1, TS 101 903, RFC
+  3161/5816/5035/6960. ETSI texts were `pdftotext -layout` of the deliver-portal PDFs.
 
 ## Per-chunk workflow (follow exactly; from the user's global CLAUDE.md)
 
 1. **Issue triage** at chunk start: scan `issues/README.md` for `Lands: N` matching this chunk;
    disposition each (fold/redefer/close) and state it.
-2. **Spec-first**: read the governing spec section; state `Spec-first: canonical=…; contract=…;
-   mechanism=…; collapse-check=…` before designing.
+2. **Spec-first**: read the governing clause **in `../refs/` (the real standard)**; state
+   `Spec-first: canonical=…; contract=…; mechanism=…; collapse-check=…` before designing.
 3. **Project invariants**: derive/state invariants for new domain concepts before coding.
 4. Implement; keep `go build`/`go vet`/`gofmt`/`go test ./...` green.
-5. **Mutation-test the delta**: `git add -A` to stage (the change-set boundary + checkpoint),
-   then break each load-bearing invariant, confirm a *specific* test fails, `git restore <file>`.
-   **RE-STAGE (`git add -A`) after any real edit before mutating again** — a `git restore` reverts
-   to the staged version, so unstaged fixes are lost (this bit us once in chunk 5).
-6. **Adversarial review**: spawn a `general-purpose` subagent with a fresh-eyes prompt (diff
-   commands, spec + plan in labeled blocks, what-changed, what's-deferred, specific adversarial
-   questions, severity-ordered H/M/L/nit output). Disposition every finding (fixed/filed/disputed).
-   Reviews have caught real bugs every chunk — take them seriously.
+5. **Mutation-test the delta**: `git add -A` to stage, break each load-bearing invariant, confirm a
+   *specific* test fails, `git restore <file>`. **RE-STAGE after any real edit before mutating
+   again** — `git restore` reverts to the staged version (this bit us in chunk 5).
+6. **Adversarial / conformance review**: spawn `general-purpose` subagent(s) with a fresh-eyes
+   prompt — for XAdES/c14n/timestamp work, point the auditor at the vendored `../refs/` standard and
+   have it check conformance + report cite locations. Disposition every finding. Reviews/audits have
+   caught real bugs EVERY chunk (incl. a signature-breaking c14n H and a TSA-EKU bypass this session).
 7. Commit (conventional commit; consult `.semrel.yaml`). Update `plan.md` checkbox.
 
-**Reviewers leak `zzprobe*_test.go` files** despite claiming cleanup — after each review, check
-`ls zz*` / `git status --untracked` and delete them, or they break the build.
+**Subagents leak probe files** (`zzprobe*_test.go`, `zzaudit*`, `aareview*`) despite claiming
+cleanup — after each one, `ls *.go | grep -iE 'zz|probe|aareview'` + `git status` and delete them
+or the build breaks. (Diagnostics sometimes show stale phantom entries — verify on disk.)
 
 ## Environment / tools
 
-- `xmllint` available → c14n oracle (`--c14n`, `--c14n11`, `--exc-c14n`); used in differential tests.
-- `openssl` available → used to externally verify produced signatures (chunk 7).
-- **`xmlsec1` NOT installed** → no external XML-DSig sign/verify oracle. External interop vectors
-  (xmlsec merlin / ETSI plugtest) are a pending follow-up — pull them in during XAdES chunks.
-- Sandbox allows outbound HTTPS (`curl`, WebFetch) — that's how `docs/refs/` specs were vendored.
-- `crypto/dsa`, `elliptic.Unmarshal/Marshal` are deprecation-flagged by gopls but are the *correct*
-  APIs for XML-DSig's legacy formats; suppressed with `//nolint`. Ignore those warnings.
+- `xmllint` → c14n differential oracle (`--c14n`/`--c14n11`/`--exc-c14n`). `openssl` → external sig
+  verification. `pdftotext` → how the ETSI PDFs were vendored. **`xmlsec1` NOT installed** (no
+  external XML-DSig oracle; ETSI/xmlsec interop vectors are a pending follow-up).
+- Sandbox allows outbound HTTPS (`curl`). ETSI **deliver portal** works
+  (`www.etsi.org/deliver/...`); the `uri.etsi.org` namespace URLs 403.
+- `crypto/dsa`, `elliptic.Unmarshal/Marshal` are deprecation-flagged but are the correct legacy
+  APIs (suppressed with `//nolint`). Ignore.
 
-## Key decisions (the conversational ones, now durable)
+## Key decisions (durable)
 
-- **etree-native**: build the `ds:Signature` in the live tree and canonicalize actual elements —
-  do NOT marshal fragments via `encoding/xml` (loses prefixes; forces manual namespace mgmt, the
-  trap invopop fell into). The one gap etree leaves (XML §3.3.3 attribute-value normalization) is
-  filled by `internal/xmltree.Parse` (a source preprocessor; DTDs rejected by default).
-- **SignedInfo default c14n = exclusive** (relocation-stable; what XAdES/SAML use). Spec §6 amended.
-- **Verify `Policy`** is strict-secure by default (SHA-2 only, no SHA-1/DSA/HMAC, RSA≥2048, no
-  external deref). Trust binding: cert chain to `Roots` (never the system pool) or `TrustedKeys`
-  pinning for bare `KeyValue`. No opaque `strict` boolean — use `Policy` + future profiles.
-- **XAdES = single-package extension** (see `spec/README.md §5.1`): `Signer.XAdES` config → BES/EPES at
-  sign time; `Extend(sig, level)` → T/C/X/X-L/A post-sign; requires a cert; TSA/OCSP behind interfaces.
+- **etree-native**: build/canonicalize in the live tree; never marshal fragments via `encoding/xml`.
+- **Documents MUST be parsed with the public `Parse`/`ParseString`** (new this session, `parse.go`):
+  it applies XML §2.11 line-ending + §3.3.3 attribute normalization + dup-attr preservation + DTD
+  rejection. A plain `etree` parse canonicalizes WRONG (the bug that was hiding: `internal/xmltree`
+  was never wired in). Library test helpers (`parseDoc`/`mustParse`) route through it.
+- **SignedInfo default c14n = exclusive** (relocation-stable).
+- **Verify `Policy`** strict-secure by default (SHA-2 only, no SHA-1/DSA/HMAC, RSA≥2048, no external
+  deref). Trust: cert chain to `Roots` (never system pool) or `TrustedKeys` pinning for bare
+  `KeyValue`. TSA trust via `Verifier.TSARoots` (requires sole+critical timeStamping EKU).
+- **XAdES = single-package extension** (`spec/README.md` §5.1): `Signer.XAdES` → B-B/B-T signed
+  props at sign time; `Extend(doc, sig, level, opts)` → unsigned props post-sign. V2 forms are the
+  mandated/default EN 319 132 forms. TSA/OCSP behind interfaces (`TSAClient`).
 
-## Chunk 10 starting tasks
+## This session (audit + re-target) — what landed
 
-1. Issue triage (no `Lands: 10` entries currently — confirm).
-2. **Vendor the ETSI XSDs** into `docs/refs/` (not served as raw files from `uri.etsi.org`; fetch
-   from the ETSI deliver portal: `etsi.org/deliver/etsi_ts/101900_101999/101903/…`, or the
-   `XAdES01903v132-201601.xsd` / `XAdES01903v141-201601.xsd` revised schemas). `docs/refs/README.md`
-   already flags this.
-3. Build `QualifyingProperties`/`SignedProperties` model + `SigningTime` + `SigningCertificate(V2)`
-   + the `SignedProperties` reference; wire BES sign + verify onto the core `Signer`/`Verifier`.
-   Invariants: INV-XADES-SIGNEDPROPS-COVERED, INV-XADES-SIGNINGCERT-BINDING (see `spec/README.md §6`).
-- Deps `digitorus/timestamp` + `digitorus/pkcs7` are already pinned in `go.mod` (for chunk 12+).
+Commits `192b2f4`→`25792ab`: (1) re-target to EN 319 132-1 + vendor all 14 specs + delete
+paraphrases; (2) fix C14N **H** (comment/PI line endings not normalized — wired in `Parse`);
+(3) fix RFC 3161 TSA-EKU (sole+critical) + XAdES `referencedData="true"`; (4) fix C14N 1.1
+`xml:base` uniform modified join; (5) retarget ~37 code-comment cites to the real standards. Core
+XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` — the V2 timestamps
+removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
+don't blindly resurrect the chunk-14 draft which used the wrong imprint).
+
+## Chunk 15 starting tasks (B-LT)
+
+1. Issue triage: `issues/README.md` — `xades-x-v2-restore` (Lands: chunk-14 follow-up / 17) and the
+   value-match invariant deferred from C (chunk 13) plausibly relate; disposition.
+2. **Spec-first against `../refs/en-319132-1-v131.txt` §5.4** (`CertificateValues` §5.4.2,
+   `RevocationValues` §5.4.3) + §6.3 (B-LT requirements). Embed the actual cert/CRL/OCSP **values**
+   (base64 `EncapsulatedX509Certificate` / `EncapsulatedCRLValue` / `EncapsulatedOCSPValue`).
+3. The **ref-vs-value** invariant deferred from chunk 13: each C `CertDigest`/`DigestAlgAndValue`
+   must match an embedded value — enforce it now (values are present). Offline path validation at
+   the historical (timestamp) time.
+- Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
