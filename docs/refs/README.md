@@ -15,6 +15,7 @@ these. Retrieved 2026-06-22.
 | `xades-w3c-note.html` | XML Advanced Electronic Signatures, W3C Note 2003 | **XAdES v1.1.1** — structural overview only; see version note. |
 | `en-319132-1-v131.txt` | ETSI EN 319 132-1 V1.3.1 (2024-07) | **The authoritative XAdES target** (current standard; XAdES baseline B-B/B-T/B-LT/B-LTA). `pdftotext -layout` of the ETSI deliver-portal PDF. |
 | `ts-101903-v142.txt` | ETSI TS 101 903 V1.4.2 (2010-12) | **Legacy / building-block reference** — superseded by EN 319 132-1; same namespaces, normatively identical building blocks. |
+| `en-319102-1-v141.txt` | ETSI EN 319 102-1 V1.4.1 (2024-06) | **The signature-validation procedures** (the algorithm EN 319 132 cites for verification): §5.3 Basic Signatures, §5.5 Time/LTV, §5.6 LTA. `pdftotext -layout` of the ETSI deliver-portal PDF. Governs chunk 17 baseline verification. |
 | `xml-1.0.html` | Extensible Markup Language (XML) 1.0, 5th ed. (W3C REC 2008-11-26) | §3.3.3 attribute-value normalization (the `internal/xmltree` preprocessor). |
 | `xmldsig-filter2.html` | XML-Signature XPath Filter 2.0 (W3C REC 2002-11-08) | The XPath Filter 2.0 transform (chunk 18). |
 | `xpath-1.0.html` | XML Path Language (XPath) 1.0 (W3C REC 1999-11-16) | The XPath 1.0 engine for the XPath transforms (chunk 18). |
@@ -35,7 +36,10 @@ for the full lineage and the baseline↔legacy mapping.
 Both ETSI texts were fetched from the deliver portal (no HTML edition) and extracted with
 `pdftotext -layout`:
 - EN 319 132-1: `etsi.org/deliver/etsi_en/319100_319199/31913201/01.03.01_60/en_31913201v010301p.pdf`
+- EN 319 102-1: `etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf`
 - TS 101 903:   `etsi.org/deliver/etsi_ts/101900_101999/101903/01.04.02_60/ts_101903v010402p.pdf`
+
+(The deliver portal returns 403 without a browser `User-Agent`; pass one to `curl`.)
 
 The `*V2` properties (`SigningCertificateV2`, `SigAndRefsTimeStampV2`, `CompleteCertificateRefsV2`,
 …) are **EN 319 132-1** elements (EN 319 132 §5.2.2 etc.), in the `…/v1.3.2#` namespace — they are

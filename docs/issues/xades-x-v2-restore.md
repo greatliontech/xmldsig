@@ -1,7 +1,11 @@
 # Restore the XAdES-X V2 timestamps (SigAndRefsTimeStampV2 / RefsOnlyTimeStampV2)
 
-**Lands:** with the chunk-14 (XAdES-X) follow-up, after the EN 319 132 re-target lands; or
-alongside chunk 17 (legacy building-block completeness).
+**Lands: 20**
+
+(Redeferred from "alongside 17" at the chunk-17 triage: the V2 X-timestamps are legacy C/X
+building-block work and have *nothing* to do with baseline verification — baseline B-B/B-T/B-LT/B-LTA
+omits the C/X refs model entirely. Folding them into chunk 17 would make it incoherent, so they get
+their own dedicated chunk 20.)
 
 ## Context
 
