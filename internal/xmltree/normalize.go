@@ -4,25 +4,26 @@ package xmltree
 
 import "bytes"
 
-// normalizeAttributeWhitespace applies XML 1.0 §3.3.3 attribute-value normalization to raw
-// XML source. Within every attribute value, each literal whitespace character — tab (#x9),
-// line feed (#xA), carriage return (#xD), and a CR-LF pair as one line break — is replaced
-// by a single space (#x20), while character and entity references are copied verbatim so
-// that reference-introduced whitespace (e.g. &#x9;) survives parsing and is later escaped by
-// canonicalization. Everything outside attribute values — element text, comments, CDATA
-// sections, processing instructions, and the document type declaration — is copied unchanged.
+// normalizeAttributeWhitespace runs the two corrections encoding/xml does not perform that the
+// canonicalization input model requires (XML 1.0 §2.11 + §3.3.3, Canonical XML 1.0 §2.1):
 //
-// encoding/xml (and thus etree) performs neither this normalization nor the
-// literal-vs-reference distinction it depends on, so this preprocessing runs before parsing.
-// Without it, a literal tab/newline in an attribute value would be over-escaped to &#x9;/&#xA;
-// in canonical output instead of normalized to a space, breaking interop with conformant
-// implementations (docs/spec/canonicalization.md §8.1).
+//  1. End-of-line normalization over the WHOLE source (XML 1.0 §2.11): the two-character
+//     sequence #xD#xA and any #xD not followed by #xA are translated to a single #xA, "before
+//     parsing". encoding/xml does this only for CharData, NOT for comments or processing
+//     instructions, so a #xD/CRLF inside a signed comment/PI would otherwise canonicalize with a
+//     raw #xD byte and mismatch every conformant implementation (Windows-authored XML breaks).
+//  2. Attribute-value normalization (XML 1.0 §3.3.3): within every attribute value, each literal
+//     whitespace character (now #x9 or #xA after step 1) is replaced by a single space (#x20),
+//     while character and entity references are copied verbatim so reference-introduced
+//     whitespace (e.g. &#x9;) survives and is later escaped by canonicalization. Everything
+//     outside attribute values is copied unchanged.
 //
 // hasDirective reports that the source contains a markup declaration (a DOCTYPE or other
 // <!…> that is not a comment or CDATA). Such documents are rejected by Parse: DTDs are an
 // XXE / entity-expansion attack surface, are omitted by canonicalization anyway, and do not
 // appear in conformant XML-DSig/XAdES documents (docs/spec/security.md §5).
 func normalizeAttributeWhitespace(src []byte) (out []byte, hasDirective bool) {
+	src = normalizeLineEndings(src)
 	out = make([]byte, 0, len(src))
 	i, n := 0, len(src)
 	for i < n {
@@ -48,6 +49,26 @@ func normalizeAttributeWhitespace(src []byte) (out []byte, hasDirective bool) {
 		}
 	}
 	return out, false
+}
+
+// normalizeLineEndings applies XML 1.0 §2.11 end-of-line normalization to the whole source:
+// #xD#xA and any lone #xD become a single #xA. Returns src unchanged when it contains no #xD.
+func normalizeLineEndings(src []byte) []byte {
+	if bytes.IndexByte(src, '\r') < 0 {
+		return src
+	}
+	out := make([]byte, 0, len(src))
+	for i := 0; i < len(src); i++ {
+		if src[i] == '\r' {
+			out = append(out, '\n')
+			if i+1 < len(src) && src[i+1] == '\n' {
+				i++ // consume the #xA of a #xD#xA pair
+			}
+			continue
+		}
+		out = append(out, src[i])
+	}
+	return out
 }
 
 // skipDelimited copies src[start:] up to and including the first close after the open

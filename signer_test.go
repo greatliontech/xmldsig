@@ -52,8 +52,8 @@ func verifySig(t *testing.T, doc *etree.Document, sigEl *etree.Element, pub cryp
 
 func parseDoc(t *testing.T, src string) *etree.Document {
 	t.Helper()
-	d := etree.NewDocument()
-	if err := d.ReadFromString(src); err != nil {
+	d, err := ParseString(src)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return d

@@ -42,8 +42,8 @@ const sampleSignature = `<doc>
 
 func mustParse(t *testing.T, src string) *etree.Document {
 	t.Helper()
-	d := etree.NewDocument()
-	if err := d.ReadFromString(src); err != nil {
+	d, err := ParseString(src)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return d
