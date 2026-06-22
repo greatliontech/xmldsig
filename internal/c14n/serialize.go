@@ -76,7 +76,10 @@ type c14nAttr struct {
 }
 
 func sortC14NAttrs(attrs []c14nAttr) {
-	sort.Slice(attrs, func(i, j int) bool {
+	// Stable sort so that duplicate attributes (same namespace URI and local name — malformed
+	// but preserved by the parser, see docs/spec/security.md §5) keep their source order and
+	// canonical output stays deterministic (INV-C14N-DETERMINISM).
+	sort.SliceStable(attrs, func(i, j int) bool {
 		if attrs[i].uri != attrs[j].uri {
 			return attrs[i].uri < attrs[j].uri
 		}

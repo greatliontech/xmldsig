@@ -82,6 +82,25 @@ func TestParseRejectsDirectives(t *testing.T) {
 	}
 }
 
+func TestParsePreservesDuplicateAttributes(t *testing.T) {
+	// security.md §5: duplicate attributes must stay visible (not collapse to the last value)
+	// so a duplicate-Id wrapping attempt is seen by ID resolution and canonicalization rather
+	// than silently hiding the genuine attribute.
+	doc, err := ParseString(`<a Id="real" Id="evil"/>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, attr := range doc.Root().Attr {
+		if attr.Key == "Id" {
+			ids = append(ids, attr.Value)
+		}
+	}
+	if len(ids) != 2 {
+		t.Fatalf("Id attributes preserved = %v, want both real and evil", ids)
+	}
+}
+
 // FuzzNormalizePreservesStructure is the safety net for the raw-byte scanner: for any input
 // that parses, the normalized form must still parse and yield an identical tree except that
 // attribute values may differ by whitespace normalization. This catches any scanner bug that

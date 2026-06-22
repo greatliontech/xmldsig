@@ -51,6 +51,10 @@ func Parse(data []byte, opts ...Option) (*etree.Document, error) {
 	}
 
 	doc := etree.NewDocument()
+	// Preserve duplicate attributes rather than silently collapsing them to the last value,
+	// so a duplicate-Id (or any duplicate-attribute) wrapping attempt stays visible to ID
+	// resolution and to canonicalization+digest, where it is caught (docs/spec/security.md §5).
+	doc.ReadSettings.PreserveDuplicateAttrs = true
 	if err := doc.ReadFromBytes(norm); err != nil {
 		return nil, err
 	}

@@ -23,9 +23,11 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
 - ☑ **4. Exclusive C14N 1.0 (±comments).** Visibly-utilized emission, `PrefixList`/`#default`,
   no `xml:*` import. Relocation-stability vectors + a differential test against `xmllint
   --exc-c14n`. *Lands INV-C14N-NS-MINIMAL.* **The three C14N families are now complete.**
-- ☐ **5. Signature data model.** Structs + etree (de)serialization for `Signature`, `SignedInfo`,
-  `Reference`, `Transforms`, `KeyInfo` (skeleton), `Object`, `Manifest`, `SignatureProperties`;
-  ID-attribute resolution with duplicate-ID hard error.
+- ☑ **5. Signature data model.** Typed views over etree (each retains its `*etree.Element` for
+  canonicalization) + parser for `Signature`/`SignedInfo`/`Reference`/`Transforms`/`KeyInfo`
+  (skeleton)/`Object`/`Manifest`/`SignatureProperties`; exactly-one cardinality enforced
+  (anti-wrapping); ID resolution with duplicate-ID hard error (INV-DUP-ID-REJECTED). Also fixed
+  adjacent: parser now sets `PreserveDuplicateAttrs` and c14n attribute sort is stable.
 - ☐ **6. Reference processing + transforms.** Transform pipeline (node-set ⇄ octets, implicit
   c14n), c14n transforms, base64 transform, enveloped-signature transform. *Lands
   INV-DIGEST-OVER-TRANSFORMED.* XPath/XPath-2/XSLT deferred to chunk 18 (issue-doc filed).
