@@ -17,11 +17,12 @@ conversational decisions not otherwise written down.
   the same XML namespaces. EN 319 132 mandates the **V2** forms (`SigningCertificateV2` etc.) and
   defines the **baseline** levels B-B / B-T / B-LT / B-LTA. See `spec/README.md` §2.1 for the full
   lineage + the baseline↔legacy mapping.
-- **Chunks 1–14 done and committed.** Core XML-DSig (1–9) + XAdES building blocks: BES/EPES (B-B),
-  SignatureTimeStamp (B-T), legacy C (refs) + X (SigAndRefs/RefsOnly). All four conformance audits
-  done and their findings fixed (see "This session" below).
-- **Next: chunk 15 — B-LT** (`CertificateValues` + `RevocationValues`, EN 319 132-1 §5.4), then 16
-  B-LTA (`ArchiveTimeStamp` §5.5.2), 17 baseline verification + profiles, 18 XPath, 19 countersig.
+- **Chunks 1–15 done and committed.** Core XML-DSig (1–9) + XAdES building blocks: BES/EPES (B-B),
+  SignatureTimeStamp (B-T), legacy C (refs) + X (SigAndRefs/RefsOnly), and **B-LT values**
+  (`CertificateValues`/`RevocationValues` via `Extend(LevelLT)`; INV-XADES-VALUE-WELLFORMED +
+  INV-XADES-REF-VALUE-MATCH; commit `8cddab7`). All four conformance audits done and fixed.
+- **Next: chunk 16 — B-LTA** (`xadesv141:ArchiveTimeStamp` §5.5.2 + `TimeStampValidationData`
+  §5.5.1), then 17 baseline verification + profiles, 18 XPath, 19 countersig.
 
 ## Spec / docs structure (changed this session)
 
@@ -90,14 +91,17 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Chunk 15 starting tasks (B-LT)
+## Chunk 16 starting tasks (B-LTA)
 
-1. Issue triage: `issues/README.md` — `xades-x-v2-restore` (Lands: chunk-14 follow-up / 17) and the
-   value-match invariant deferred from C (chunk 13) plausibly relate; disposition.
-2. **Spec-first against `../refs/en-319132-1-v131.txt` §5.4** (`CertificateValues` §5.4.2,
-   `RevocationValues` §5.4.3) + §6.3 (B-LT requirements). Embed the actual cert/CRL/OCSP **values**
-   (base64 `EncapsulatedX509Certificate` / `EncapsulatedCRLValue` / `EncapsulatedOCSPValue`).
-3. The **ref-vs-value** invariant deferred from chunk 13: each C `CertDigest`/`DigestAlgAndValue`
-   must match an embedded value — enforce it now (values are present). Offline path validation at
-   the historical (timestamp) time.
+1. Issue triage: `issues/README.md` — `xades-x-v2-restore` and `blt-ref-resolution-completeness`
+   both `Lands: 17` (not 16); no `Lands: 16` entries — confirm and disposition.
+2. **Spec-first against `../refs/en-319132-1-v131.txt`**: `ArchiveTimeStamp` §5.5.2 (NOTE it lives in
+   the **v1.4.1** namespace — `xadesv141:`, already wired as `NamespaceXAdES141`), with the message
+   digest computed over a *prescribed ordering of the whole signature* — §5.5.2.3 (not distributed)
+   / §5.5.2.4 (distributed). `TimeStampValidationData` §5.5.1 (v1.4.1) carries the validation data
+   for embedded timestamps. The imprint engine + `buildXAdESTimeStamp` container (chunk 12,
+   `timestamp.go`) and the B-LT value plumbing (chunk 15, `xades_lt.go` — reuse for
+   `TimeStampValidationData`'s CertificateValues/RevocationValues) are the building blocks to collapse
+   onto. This is the hardest imprint (full-signature ordering) — read §5.5.2.3 carefully.
+3. Governed by the enforced **INV-TS-IMPRINT**; archive-timestamp chaining (each protects all prior).
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
