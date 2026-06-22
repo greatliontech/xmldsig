@@ -178,6 +178,19 @@ func parseSignedInfo(el *etree.Element) (*SignedInfo, error) {
 	return si, nil
 }
 
+// parseTransformsElement parses the ds:Transform children of a ds:Transforms element.
+func parseTransformsElement(tsEl *etree.Element) []Transform {
+	var ts []Transform
+	for _, t := range childElems(tsEl, NamespaceDS, elemTransform) {
+		ts = append(ts, Transform{
+			El:                t,
+			Algorithm:         AlgorithmID(t.SelectAttrValue(attrAlgorithm, "")),
+			InclusivePrefixes: parseInclusiveNamespaces(t),
+		})
+	}
+	return ts
+}
+
 func parseReference(el *etree.Element) (*Reference, error) {
 	ref := &Reference{
 		El:   el,
@@ -190,13 +203,7 @@ func parseReference(el *etree.Element) (*Reference, error) {
 	}
 
 	if tsEl := childElem(el, NamespaceDS, elemTransforms); tsEl != nil {
-		for _, t := range childElems(tsEl, NamespaceDS, elemTransform) {
-			ref.Transforms = append(ref.Transforms, Transform{
-				El:                t,
-				Algorithm:         AlgorithmID(t.SelectAttrValue(attrAlgorithm, "")),
-				InclusivePrefixes: parseInclusiveNamespaces(t),
-			})
-		}
+		ref.Transforms = parseTransformsElement(tsEl)
 	}
 
 	dm, err := requireSingle(el, NamespaceDS, elemDigestMethod)

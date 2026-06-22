@@ -153,6 +153,61 @@ func TestXAdESDataObjectProperties(t *testing.T) {
 	}
 }
 
+func TestXAdESDataObjectFormatRequiresMimeType(t *testing.T) {
+	// MimeType is mandatory: a DataObjectFormat without one must error at signing.
+	signer, _ := epesSigner(t, &XAdESProperties{
+		DataObjectFormats: []DataObjectFormat{{ObjectReference: "#ref1", Description: "no mime"}},
+	})
+	doc := parseDoc(t, `<root><data Id="d1">payload</data></root>`)
+	if _, err := signer.SignDetached(doc, RefSpec{URI: "#d1", Id: "ref1"}); err == nil {
+		t.Error("DataObjectFormat without MimeType should error")
+	}
+}
+
+func TestXAdESSignaturePolicyTransforms(t *testing.T) {
+	// ds:Transforms in SignaturePolicyId round-trips: the verifier reports the transforms the
+	// signer declared for hashing the policy document.
+	pol := &SignaturePolicy{
+		Identifier:   "urn:example:policy:v1",
+		Transforms:   []TransformSpec{{Algorithm: AlgExcC14N}},
+		DigestMethod: AlgSHA256,
+		DigestValue:  []byte("0123456789abcdef0123456789abcdef"),
+	}
+	signer, roots := epesSigner(t, &XAdESProperties{SignaturePolicy: pol})
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := signer.SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ds:Transforms element must sit strictly between SigPolicyId and SigPolicyHash
+	// (XSD sequence order; a wrong position is schema-invalid).
+	qp := findQualifyingProperties(sigEl)
+	ssp := xadesChild(xadesChild(qp, "SignedProperties"), "SignedSignatureProperties")
+	id := xadesChild(xadesChild(ssp, "SignaturePolicyIdentifier"), "SignaturePolicyId")
+	var tags []string
+	for _, c := range id.ChildElements() {
+		tags = append(tags, c.Tag)
+	}
+	idx := func(tag string) int {
+		for i, t := range tags {
+			if t == tag {
+				return i
+			}
+		}
+		return -1
+	}
+	if !(idx("SigPolicyId") >= 0 && idx("SigPolicyId") < idx("Transforms") && idx("Transforms") < idx("SigPolicyHash")) {
+		t.Fatalf("SignaturePolicyId child order = %v, want SigPolicyId < Transforms < SigPolicyHash", tags)
+	}
+	res, err := (&Verifier{Roots: roots}).VerifyXAdES(doc, sigEl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.SignaturePolicy; got == nil || len(got.Transforms) != 1 || got.Transforms[0].Algorithm != AlgExcC14N {
+		t.Errorf("policy Transforms = %+v, want one exclusive-c14n transform", got)
+	}
+}
+
 func TestXAdESCommitmentAllSignedDataObjects(t *testing.T) {
 	signer, roots := epesSigner(t, &XAdESProperties{
 		CommitmentTypes: []CommitmentType{{Identifier: "urn:commitment:approval"}}, // no refs => AllSignedDataObjects

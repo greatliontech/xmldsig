@@ -14,11 +14,12 @@ import (
 type SignaturePolicy struct {
 	Implied bool // emit SignaturePolicyImplied; the explicit fields below are ignored
 
-	Identifier   string      // SigPolicyId/Identifier (an OID or URI); required when not Implied
-	Description  string      // optional SigPolicyId/Description
-	DigestMethod AlgorithmID // SigPolicyHash digest method; required when not Implied
-	DigestValue  []byte      // SigPolicyHash over the policy document; required when not Implied
-	SPURI        string      // optional SigPolicyQualifier/SPURI (where to obtain the policy)
+	Identifier   string          // SigPolicyId/Identifier (an OID or URI); required when not Implied
+	Description  string          // optional SigPolicyId/Description
+	Transforms   []TransformSpec // optional ds:Transforms applied to the policy document before hashing
+	DigestMethod AlgorithmID     // SigPolicyHash digest method; required when not Implied
+	DigestValue  []byte          // SigPolicyHash over the (transformed) policy document; required when not Implied
+	SPURI        string          // optional SigPolicyQualifier/SPURI (where to obtain the policy)
 }
 
 func (sp *SignaturePolicy) validate() error {
@@ -68,6 +69,11 @@ func buildSignaturePolicyIdentifier(sp *SignaturePolicy) (*etree.Element, error)
 	if sp.Description != "" {
 		sigPolID.CreateElement("xades:Description").SetText(sp.Description)
 	}
+	// ds:Transforms (optional) sit between SigPolicyId and SigPolicyHash: they describe how the
+	// policy document is transformed before being hashed into SigPolicyHash.
+	if len(sp.Transforms) > 0 {
+		id.AddChild(buildTransformsElement(sp.Transforms))
+	}
 	hash := id.CreateElement("xades:SigPolicyHash")
 	hash.CreateElement("ds:DigestMethod").CreateAttr(attrAlgorithm, string(sp.DigestMethod))
 	hash.CreateElement("ds:DigestValue").SetText(base64.StdEncoding.EncodeToString(sp.DigestValue))
@@ -78,11 +84,26 @@ func buildSignaturePolicyIdentifier(sp *SignaturePolicy) (*etree.Element, error)
 	return spi, nil
 }
 
+// buildTransformsElement constructs a ds:Transforms element from a transform-spec list.
+func buildTransformsElement(specs []TransformSpec) *etree.Element {
+	ts := etree.NewElement("ds:Transforms")
+	for _, t := range specs {
+		te := ts.CreateElement("ds:Transform")
+		te.CreateAttr(attrAlgorithm, string(t.Algorithm))
+		addInclusiveNamespaces(te, t.Algorithm, t.InclusivePrefixes)
+	}
+	return ts
+}
+
 // buildDataObjectFormat constructs a xades:DataObjectFormat element (XSD child order:
-// Description?, ObjectIdentifier?, MimeType?, Encoding?).
+// Description?, ObjectIdentifier?, MimeType, Encoding?). MimeType is required (ETSI baseline:
+// a DataObjectFormat must carry the data object's MIME type).
 func buildDataObjectFormat(d DataObjectFormat) (*etree.Element, error) {
 	if d.ObjectReference == "" {
 		return nil, errors.New("xmldsig: DataObjectFormat requires an ObjectReference")
+	}
+	if d.MimeType == "" {
+		return nil, errors.New("xmldsig: DataObjectFormat requires a MimeType")
 	}
 	dof := etree.NewElement("xades:DataObjectFormat")
 	dof.CreateAttr("ObjectReference", d.ObjectReference)
@@ -92,9 +113,7 @@ func buildDataObjectFormat(d DataObjectFormat) (*etree.Element, error) {
 	if d.ObjectIdentifier != "" {
 		dof.CreateElement("xades:ObjectIdentifier").CreateElement("xades:Identifier").SetText(d.ObjectIdentifier)
 	}
-	if d.MimeType != "" {
-		dof.CreateElement("xades:MimeType").SetText(d.MimeType)
-	}
+	dof.CreateElement("xades:MimeType").SetText(d.MimeType) // required (guarded above)
 	if d.Encoding != "" {
 		dof.CreateElement("xades:Encoding").SetText(d.Encoding)
 	}

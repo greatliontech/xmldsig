@@ -27,6 +27,7 @@ type XAdESResult struct {
 type ParsedSignaturePolicy struct {
 	Implied      bool
 	Identifier   string
+	Transforms   []Transform // ds:Transforms applied to the policy document before hashing
 	DigestMethod AlgorithmID
 	DigestValue  []byte
 	SPURI        string
@@ -109,6 +110,9 @@ func parseSignaturePolicy(ssp *etree.Element) (*ParsedSignaturePolicy, error) {
 		if ident := xadesChild(sigPolID, "Identifier"); ident != nil {
 			p.Identifier = strings.TrimSpace(ident.Text())
 		}
+	}
+	if tsEl := childElem(id, NamespaceDS, elemTransforms); tsEl != nil {
+		p.Transforms = parseTransformsElement(tsEl)
 	}
 	if hash := xadesChild(id, "SigPolicyHash"); hash != nil {
 		if dm := childElem(hash, NamespaceDS, elemDigestMethod); dm != nil {

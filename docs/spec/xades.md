@@ -51,7 +51,9 @@ ds:Signature (Id="Sig")
 
 ### SignedDataObjectProperties (sequence, all optional)
 - `DataObjectFormat` (0..*) — `@ObjectReference` (required) → a `ds:Reference`; children
-  `Description?`, `ObjectIdentifier?`, `MimeType?`, `Encoding?`.
+  `Description?`, `ObjectIdentifier?`, `MimeType`, `Encoding?`. **`MimeType` is required** (ETSI
+  baseline / EN 319 132: a `DataObjectFormat` that is present must carry the data object's MIME
+  type); the builder rejects an empty `MimeType`.
 - `CommitmentTypeIndication` (0..*) — `CommitmentTypeId`; `ObjectReference`+ or
   `AllSignedDataObjects`; `CommitmentTypeQualifiers?`.
 - `AllDataObjectsTimeStamp` (0..*), `IndividualDataObjectsTimeStamp` (0..*) —
