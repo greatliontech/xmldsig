@@ -55,12 +55,14 @@ business logic reads instead. Defenses:
   goxmldsig's `CheckLimit`), guarding against entity-expansion ("billion laughs") and pathological
   inputs. etree is read in strict mode with `PreserveDuplicateAttrs` so duplicate-attribute attacks
   are visible to the hashing layer, not silently collapsed.
-- **DTDs are rejected.** `internal/xmltree.Parse` refuses any document containing a DOCTYPE or
-  other markup declaration (`ErrDirectiveNotAllowed`). DTDs are the XXE / external-entity /
-  entity-expansion attack surface, are omitted by canonicalization regardless, and do not appear in
-  conformant XML-DSig/XAdES documents. Comments, CDATA, and processing instructions are unaffected.
-  (If a future need for DTD-bearing documents arises, it must be an explicit, separately-reviewed
-  opt-in — never the default.)
+- **DTDs are rejected by default.** `internal/xmltree.Parse` refuses any document containing a
+  DOCTYPE or other markup declaration (`ErrDirectiveNotAllowed`) unless the caller passes the
+  explicit `AllowDTD()` opt-in. DTDs are the XXE / external-entity / entity-expansion attack
+  surface, are omitted by canonicalization regardless, and do not appear in conformant
+  XML-DSig/XAdES documents. Comments, CDATA, and processing instructions are unaffected. The
+  opt-in path hands the source to the parser unmodified, so attribute-value normalization (§8.1)
+  is not applied to DTD-bearing documents — a documented limitation accepted by the caller who
+  enables it.
 - XSLT transforms are refused by default (core-signature.md §5.1) — arbitrary computation in a
   signed document is not executed implicitly.
 

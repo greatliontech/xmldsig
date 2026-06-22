@@ -65,6 +65,11 @@ func TestParseRejectsDirectives(t *testing.T) {
 			t.Errorf("ParseString(%q): err=%v, want ErrDirectiveNotAllowed", in, err)
 		}
 	}
+
+	// With AllowDTD, a DOCTYPE that does not reference DTD-defined entities parses.
+	if _, err := ParseString("<!DOCTYPE doc><doc a=\"x\"/>", AllowDTD()); err != nil {
+		t.Errorf("AllowDTD should accept a plain DOCTYPE: %v", err)
+	}
 	for _, in := range []string{
 		"<a x=\"y\tz\"/>",
 		"<!-- comment --><a/>",

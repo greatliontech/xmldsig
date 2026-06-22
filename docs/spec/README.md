@@ -48,8 +48,8 @@ Per the project convention "prefer stdlib / `golang.org/x/...`; ask before addin
 | Sign/verify (RSA, ECDSA, Ed25519, DSA-verify) | `crypto/*` stdlib | stdlib |
 | Cert / CRL parsing, `IssuerSerial` | `crypto/x509`, `crypto/x509/pkix` | stdlib |
 | OCSP request/response | `golang.org/x/crypto/ocsp` | x/ (Go-team) |
-| RFC 3161 timestamp request/parse (XAdES-T+) | `github.com/digitorus/timestamp` | **pending approval** at chunk 12 |
-| PKCS7 / CMS (timestamp & OCSP tokens) | `github.com/digitorus/pkcs7` | **pending approval** at chunk 12 (transitive of timestamp) |
+| RFC 3161 timestamp request/parse (XAdES-T+) | `github.com/digitorus/timestamp` | **approved + pinned**; wired at chunk 12 |
+| PKCS7 / CMS (timestamp & OCSP tokens) | `github.com/digitorus/pkcs7` | **approved + pinned**; wired at chunk 12 |
 
 The canonicalization engine is **hand-written** on top of etree. etree's `WriteSettings`
 "canonical" flags are *not* C14N and must not be used for canonical output.
