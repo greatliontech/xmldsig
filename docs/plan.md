@@ -62,10 +62,14 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   matching; `DataObjectFormat`, `CommitmentTypeIndication` with `ObjectReference` resolution.
   All signed (ride INV-XADES-SIGNEDPROPS-COVERED). The data-object *timestamps*
   (`AllDataObjects`/`IndividualDataObjects`) moved to **chunk 12** (need the RFC 3161 TSA client).
-- ☐ **12. XAdES-T (+ data-object timestamps).** RFC 3161 TSA client + PKCS7/CMS token
-  parse/verify (dep approval: `digitorus/timestamp` + `digitorus/pkcs7`); `SignatureTimeStamp`;
-  imprint over canonicalized `ds:SignatureValue`. Also the signed data-object timestamps deferred
-  from chunk 11 (`AllDataObjectsTimeStamp`, `IndividualDataObjectsTimeStamp`). *Lands INV-TS-IMPRINT.*
+- ☑ **12. XAdES-T (+ data-object timestamps).** `TSAClient` interface + `HTTPTSAClient` (RFC 3161
+  over HTTP) wiring `digitorus/timestamp` + `digitorus/pkcs7`; `Extend(doc, sig, LevelT, opts)`
+  adds the unsigned `SignatureTimeStamp` over the canonicalized `ds:SignatureValue`; signed
+  `AllDataObjectsTimeStamp`/`IndividualDataObjectsTimeStamp` built at signing time (`Signer.TSA`).
+  `VerifyXAdES` validates every token: CMS signature, imprint (INV-TS-IMPRINT), policy-gated hash,
+  TSA chain to `Verifier.TSARoots` with the timeStamping EKU, and signing-cert-valid-at-genTime.
+  *Enforced INV-TS-IMPRINT.* The `XAdESTimeStampType` container + imprint engine are generic so X/A
+  timestamps collapse onto them.
 - ☐ **13. XAdES-C.** `CompleteCertificateRefs`, `CompleteRevocationRefs` (CRL/OCSP refs);
   `Attribute*Refs`. CRL parse (`x509`), OCSP (`x/crypto/ocsp`).
 - ☐ **14. XAdES-X.** `SigAndRefsTimeStamp` (type 1), `RefsOnlyTimeStamp` (type 2) + V2 variants;

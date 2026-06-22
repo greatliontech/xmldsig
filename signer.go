@@ -50,6 +50,8 @@ type Signer struct {
 	// XAdES, when non-nil, produces a XAdES-BES/EPES signature: the signed qualifying
 	// properties are woven into the same SignedInfo. Requires Certs. Nil ⇒ plain XML-DSig.
 	XAdES *XAdESProperties
+	// TSA timestamps signed data objects (XAdES.DataObjectTimeStamps) at signing time.
+	TSA TSAClient
 }
 
 // RefSpec describes one data object to sign.
@@ -84,6 +86,7 @@ type config struct {
 	digestMethod      AlgorithmID
 	keyInfo           KeyInfoMode
 	xades             *XAdESProperties
+	tsa               TSAClient
 }
 
 func (s *Signer) config() (config, error) {
@@ -96,6 +99,7 @@ func (s *Signer) config() (config, error) {
 		digestMethod:      s.DigestMethod,
 		keyInfo:           s.KeyInfo,
 		xades:             s.XAdES,
+		tsa:               s.TSA,
 	}
 	if c.key == nil {
 		return c, errors.New("xmldsig: Signer.Key is nil")
@@ -318,6 +322,11 @@ const refTypeObject AlgorithmID = "http://www.w3.org/2000/09/xmldsig#Object"
 // signInPlace fills the digests of an already-placed Signature's references, then
 // canonicalizes its SignedInfo and signs it (INV-SIGNEDINFO-C14N-BEFORE-VERIFY).
 func (s *Signer) signInPlace(doc *etree.Document, sigEl *etree.Element, cfg config) error {
+	// Signed data-object timestamps must be inserted before digesting (they live inside the
+	// signed SignedProperties) and computed after the references are in the tree.
+	if err := addDataObjectTimeStamps(doc, sigEl, cfg); err != nil {
+		return err
+	}
 	if err := fillDigests(doc, sigEl); err != nil {
 		return err
 	}

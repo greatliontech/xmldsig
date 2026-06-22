@@ -45,6 +45,9 @@ type XAdESProperties struct {
 	// DataObjectFormats and CommitmentTypes populate xades:SignedDataObjectProperties.
 	DataObjectFormats []DataObjectFormat
 	CommitmentTypes   []CommitmentType
+	// DataObjectTimeStamps are signed timestamps over the data objects, built at signing time;
+	// they require the Signer's TSA client.
+	DataObjectTimeStamps []DataObjectTimeStamp
 }
 
 // augmentRequestForXAdES weaves the XAdES qualifying properties into a signing request: it
@@ -173,8 +176,11 @@ func essIssuerSerialDER(cert *x509.Certificate) ([]byte, error) {
 }
 
 // xadesChild returns the first child of el with the given local name in either XAdES namespace
-// (v1.3.2 or v1.4.1), or nil.
+// (v1.3.2 or v1.4.1), or nil. It is nil-safe so nested lookups can chain.
 func xadesChild(el *etree.Element, local string) *etree.Element {
+	if el == nil {
+		return nil
+	}
 	if c := childElem(el, NamespaceXAdES, local); c != nil {
 		return c
 	}
@@ -183,6 +189,9 @@ func xadesChild(el *etree.Element, local string) *etree.Element {
 
 // xadesChildren returns all children of el with the given local name in either XAdES namespace.
 func xadesChildren(el *etree.Element, local string) []*etree.Element {
+	if el == nil {
+		return nil
+	}
 	out := childElems(el, NamespaceXAdES, local)
 	return append(out, childElems(el, NamespaceXAdES141, local)...)
 }

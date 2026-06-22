@@ -79,6 +79,11 @@ type Verifier struct {
 	// SignaturePolicyIdentifier names this exact SigPolicyId/Identifier; VerifyXAdES fails if the
 	// policy is absent, implied, or different. Empty ⇒ no policy requirement.
 	RequiredSignaturePolicy string
+	// TSARoots, when set, are the trust anchors for timestamp (TSA) certificates: each timestamp
+	// token's TSA certificate is chain-validated against these at the token's genTime. When nil,
+	// timestamp tokens are still cryptographically verified (CMS) and their imprints checked, but
+	// the TSA certificate is not anchored to a configured root.
+	TSARoots *x509.CertPool
 	// Now supplies the time for certificate validity checks; defaults to time.Now.
 	Now func() time.Time
 }

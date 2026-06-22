@@ -20,6 +20,8 @@ type XAdESResult struct {
 	SigningTime          time.Time // parsed xades:SigningTime, if present
 	HasSigningTime       bool
 	SignaturePolicy      *ParsedSignaturePolicy // nil for BES (no SignaturePolicyIdentifier)
+	SignatureTimeStamps  []*TimeStampInfo       // validated SignatureTimeStamp tokens (XAdES-T)
+	DataObjectTimeStamps []*TimeStampInfo       // validated All/Individual data-object timestamps
 }
 
 // ParsedSignaturePolicy is the SignaturePolicyIdentifier extracted from an EPES signature. The
@@ -88,7 +90,93 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 	if err := validateDataObjectReferences(res.Signature, sp); err != nil {
 		return nil, err
 	}
+	if err := v.verifyTimeStamps(doc, sp, qp, out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// verifyTimeStamps validates the signed data-object timestamps (in SignedDataObjectProperties)
+// and the unsigned SignatureTimeStamps (in UnsignedSignatureProperties), checking each token's
+// CMS signature, message imprint (INV-TS-IMPRINT), and — for SignatureTimeStamps — that the
+// signing certificate was valid at the timestamp's genTime (docs/spec/xades.md §7).
+func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, out *XAdESResult) error {
+	res := out.Result
+	policy := v.policy()
+
+	if sdop := xadesChild(sp, "SignedDataObjectProperties"); sdop != nil {
+		for _, tsEl := range xadesChildren(sdop, "AllDataObjectsTimeStamp") {
+			info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil)
+			if err != nil {
+				return err
+			}
+			out.DataObjectTimeStamps = append(out.DataObjectTimeStamps, info)
+		}
+		for _, tsEl := range xadesChildren(sdop, "IndividualDataObjectsTimeStamp") {
+			includeIDs, err := timeStampIncludeIDs(tsEl)
+			if err != nil {
+				return err
+			}
+			info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, includeIDs)
+			if err != nil {
+				return err
+			}
+			out.DataObjectTimeStamps = append(out.DataObjectTimeStamps, info)
+		}
+	}
+
+	if usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties"); usp != nil {
+		for _, tsEl := range xadesChildren(usp, "SignatureTimeStamp") {
+			c14n, prefixes := timestampC14N(tsEl)
+			input, err := signatureTimeStampInput(doc, res.Signature, c14n, prefixes)
+			if err != nil {
+				return err
+			}
+			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+			if err != nil {
+				return fmt.Errorf("xmldsig: SignatureTimeStamp: %w", err)
+			}
+			// The signing certificate must have been valid when the signature was timestamped.
+			if res.SigningCert != nil {
+				if info.Time.Before(res.SigningCert.NotBefore) || info.Time.After(res.SigningCert.NotAfter) {
+					return fmt.Errorf("xmldsig: signing certificate not valid at SignatureTimeStamp time %s", info.Time)
+				}
+			}
+			out.SignatureTimeStamps = append(out.SignatureTimeStamps, info)
+		}
+	}
+	return nil
+}
+
+// verifyDataObjectTimeStamp validates one data-object timestamp over its covered references
+// (includeIDs nil ⇒ all non-SignedProperties references).
+func (v *Verifier) verifyDataObjectTimeStamp(doc *etree.Document, res *Result, tsEl *etree.Element, includeIDs map[string]bool) (*TimeStampInfo, error) {
+	input, err := dataObjectsTimeStampInput(doc, res.Signature, v.idAttrs(), includeIDs)
+	if err != nil {
+		return nil, err
+	}
+	info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots)
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: data-object timestamp: %w", err)
+	}
+	return info, nil
+}
+
+// timeStampIncludeIDs reads the ds:Reference Ids an IndividualDataObjectsTimeStamp's Include
+// elements point to.
+func timeStampIncludeIDs(tsEl *etree.Element) (map[string]bool, error) {
+	ids := map[string]bool{}
+	for _, inc := range xadesChildren(tsEl, "Include") {
+		id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+		if err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("xmldsig: IndividualDataObjectsTimeStamp has no Include")
+	}
+	return ids, nil
 }
 
 // parseSignaturePolicy extracts the SignaturePolicyIdentifier from SignedSignatureProperties,

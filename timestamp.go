@@ -1,0 +1,225 @@
+package xmldsig
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/subtle"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/beevik/etree"
+	"github.com/digitorus/pkcs7"
+	"github.com/digitorus/timestamp"
+)
+
+// ErrTimestampImprintMismatch is returned when a timestamp token's RFC 3161 message imprint does
+// not equal the digest of the octets the XAdES clause prescribes (INV-TS-IMPRINT).
+var ErrTimestampImprintMismatch = errors.New("xmldsig: timestamp message imprint mismatch")
+
+// TSAClient obtains an RFC 3161 timestamp token over the given input octets. Implementations
+// compute the message imprint (digest of input under hash) and return the DER-encoded
+// TimeStampToken (a CMS SignedData). A nil TSAClient disables timestamping.
+type TSAClient interface {
+	Timestamp(ctx context.Context, input []byte, hash crypto.Hash) (tokenDER []byte, err error)
+}
+
+// DataObjectTimeStamp configures a signed data-object timestamp built at signing time. An empty
+// ObjectReferences yields an AllDataObjectsTimeStamp (all data references); a non-empty list
+// yields an IndividualDataObjectsTimeStamp over those references ("#refId").
+type DataObjectTimeStamp struct {
+	ObjectReferences []string
+	Canonicalization AlgorithmID // imprint c14n; default exclusive c14n
+	ImprintDigest    AlgorithmID // digest the TSA imprints; default SHA-256
+}
+
+// TimeStampInfo reports a validated timestamp token.
+type TimeStampInfo struct {
+	Time            time.Time
+	HashAlgorithm   crypto.Hash
+	TSACertificates []*x509.Certificate
+	Element         *etree.Element // the XAdESTimeStamp element it came from
+}
+
+// algorithmIDForHash is the reverse of digestHashes (crypto.Hash → digest URI).
+func algorithmIDForHash(h crypto.Hash) AlgorithmID {
+	for id, hh := range digestHashes {
+		if hh == h {
+			return id
+		}
+	}
+	return ""
+}
+
+// signatureTimeStampInput canonicalizes the ds:SignatureValue element — the imprint input for a
+// SignatureTimeStamp (XAdES-T, docs/spec/xades.md §4).
+func signatureTimeStampInput(doc *etree.Document, sig *Signature, c14n AlgorithmID, prefixes []string) ([]byte, error) {
+	if sig.SigValueEl == nil {
+		return nil, errors.New("xmldsig: signature has no SignatureValue element")
+	}
+	return canonicalizeNodeSet(&nodeSet{doc: doc, apex: sig.SigValueEl}, c14n, prefixes)
+}
+
+// dataObjectsTimeStampInput builds the imprint input for an All/Individual DataObjectsTimeStamp:
+// the concatenation, in document order, of the processed octets of each ds:Reference that is not
+// the SignedProperties reference (docs/spec/xades.md §4). When includeIDs is non-nil only those
+// reference Ids are covered (IndividualDataObjectsTimeStamp); nil covers all (AllDataObjects).
+//
+// Each item is the reference's full processing result (referenceDigestInput), which is already
+// octets — so the timestamp's ds:CanonicalizationMethod (which §4 applies only to node-set
+// results) is informational for data-object timestamps and does not alter the imprint.
+func dataObjectsTimeStampInput(doc *etree.Document, sig *Signature, idAttrs []IDAttr, includeIDs map[string]bool) ([]byte, error) {
+	var buf []byte
+	covered := 0
+	for _, ref := range sig.SignedInfo.References {
+		if ref.Type == XAdESSignedPropertiesType {
+			continue
+		}
+		if includeIDs != nil && !includeIDs[ref.Id] {
+			continue
+		}
+		octets, err := referenceDigestInput(ref, doc, idAttrs)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: data-object timestamp reference %q: %w", ref.URI, err)
+		}
+		buf = append(buf, octets...)
+		covered++
+	}
+	if covered == 0 {
+		return nil, errors.New("xmldsig: data-object timestamp covers no references")
+	}
+	return buf, nil
+}
+
+// buildXAdESTimeStamp constructs a XAdESTimeStampType element (XSD order: Include*,
+// ds:CanonicalizationMethod, EncapsulatedTimeStamp).
+func buildXAdESTimeStamp(name string, includes []string, c14n AlgorithmID, tokenDER []byte) *etree.Element {
+	ts := etree.NewElement("xades:" + name)
+	for _, inc := range includes {
+		ts.CreateElement("xades:Include").CreateAttr(attrURI, inc)
+	}
+	ts.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(c14n))
+	ts.CreateElement("xades:EncapsulatedTimeStamp").SetText(base64.StdEncoding.EncodeToString(tokenDER))
+	return ts
+}
+
+// timestampC14N reads a XAdESTimeStamp's ds:CanonicalizationMethod, defaulting to Canonical XML
+// 1.0 when absent (the XMLDSIG default, docs/spec/xades.md §4).
+func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {
+	cm := childElem(tsEl, NamespaceDS, elemCanonicalizationMethod)
+	if cm == nil {
+		return AlgC14N10, nil
+	}
+	return AlgorithmID(cm.SelectAttrValue(attrAlgorithm, "")), parseInclusiveNamespaces(cm)
+}
+
+// verifyTimeStampToken parses and validates one XAdESTimeStamp element against expectedInput: it
+// checks the token's CMS signature, that its message imprint equals digest(expectedInput) under
+// the token's hash (INV-TS-IMPRINT), that the hash is policy-allowed, and — when tsaRoots is set
+// — that the TSA certificate chains to a trusted root at the token's genTime.
+func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy, tsaRoots *x509.CertPool) (*TimeStampInfo, error) {
+	enc := xadesChild(tsEl, "EncapsulatedTimeStamp")
+	if enc == nil {
+		return nil, errors.New("xmldsig: timestamp has no EncapsulatedTimeStamp")
+	}
+	tokenDER, err := decodeBase64(enc.Text())
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: EncapsulatedTimeStamp not valid base64: %w", err)
+	}
+	ts, err := timestamp.Parse(tokenDER) // verifies the CMS signature using the embedded certs
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: timestamp token: %w", err)
+	}
+	if len(ts.Certificates) == 0 {
+		return nil, errors.New("xmldsig: timestamp token carries no TSA certificate")
+	}
+	if algID := algorithmIDForHash(ts.HashAlgorithm); !policy.Digest[algID] {
+		return nil, fmt.Errorf("%w: timestamp imprint digest %v", ErrAlgorithmNotAllowed, ts.HashAlgorithm)
+	}
+	h := ts.HashAlgorithm.New()
+	h.Write(expectedInput)
+	if subtle.ConstantTimeCompare(ts.HashedMessage, h.Sum(nil)) != 1 {
+		return nil, ErrTimestampImprintMismatch
+	}
+	if tsaRoots != nil {
+		p7, err := pkcs7.Parse(tokenDER)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: timestamp token CMS: %w", err)
+		}
+		intermediates := x509.NewCertPool()
+		for _, c := range p7.Certificates {
+			intermediates.AddCert(c)
+		}
+		// RFC 3161 §2.3: the TSA certificate must carry the timeStamping extended key usage.
+		// pkcs7 defaults KeyUsages to ExtKeyUsageAny, so it MUST be set explicitly — otherwise
+		// any leaf chaining to a configured TSA root (e.g. a TLS cert from the same CA) is
+		// accepted as a timestamper.
+		opts := x509.VerifyOptions{
+			Roots:         tsaRoots,
+			Intermediates: intermediates,
+			CurrentTime:   ts.Time,
+			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
+		}
+		if err := p7.VerifyWithOpts(opts); err != nil {
+			return nil, fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
+		}
+	}
+	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: tsEl}, nil
+}
+
+// HTTPTSAClient is a TSAClient that POSTs RFC 3161 requests to an HTTP timestamp authority.
+type HTTPTSAClient struct {
+	URL        string
+	HTTPClient *http.Client      // defaults to http.DefaultClient
+	PolicyOID  []int             // optional requested TSA policy OID
+	Header     map[string]string // optional extra request headers
+}
+
+// NewHTTPTSAClient returns an HTTPTSAClient for the given TSA endpoint URL.
+func NewHTTPTSAClient(url string) *HTTPTSAClient { return &HTTPTSAClient{URL: url} }
+
+// Timestamp implements TSAClient over HTTP (Content-Type application/timestamp-query).
+func (c *HTTPTSAClient) Timestamp(ctx context.Context, input []byte, hash crypto.Hash) ([]byte, error) {
+	opts := &timestamp.RequestOptions{Hash: hash, Certificates: true}
+	if len(c.PolicyOID) > 0 {
+		opts.TSAPolicyOID = c.PolicyOID
+	}
+	reqDER, err := timestamp.CreateRequest(bytes.NewReader(input), opts)
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: build timestamp request: %w", err)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(reqDER))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/timestamp-query")
+	for k, v := range c.Header {
+		httpReq.Header.Set(k, v)
+	}
+	client := c.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: TSA request: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("xmldsig: TSA returned status %d", resp.StatusCode)
+	}
+	ts, err := timestamp.ParseResponse(body)
+	if err != nil {
+		return nil, fmt.Errorf("xmldsig: parse TSA response: %w", err)
+	}
+	return ts.RawToken, nil
+}

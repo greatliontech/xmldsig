@@ -133,6 +133,9 @@ from the relevant spec section and from the plan.
   same-key sibling, signature still "valid"). *Enforced:* chunk 10 — `VerifyXAdES`
   (`checkSigningCertificateBinding`); test `TestXAdESSigningCertBindingDetectsCertSwap`.
 - **INV-TS-IMPRINT** — Each timestamp's RFC 3161 message imprint equals the digest of the
-  canonicalized octet sequence the relevant XAdES clause prescribes (e.g. T = canonicalized
-  `ds:SignatureValue`). *Violation:* the timestamp proves nothing about the signature it claims to
-  cover. *Lands:* chunk 12.
+  canonicalized octet sequence the relevant XAdES clause prescribes (T = canonicalized
+  `ds:SignatureValue`; All/Individual data-object timestamps = the concatenated processed octets of
+  the covered non-SignedProperties references). *Violation:* the timestamp proves nothing about
+  what it claims to cover. *Enforced:* chunk 12 — `verifyTimeStampToken` (`timestamp.go`); tests
+  `TestXAdESSignatureTimeStampImprintMismatch`, `TestDataObjectsTimeStampExcludesSignedProperties`.
+  TSA trust additionally requires the timeStamping EKU (RFC 3161 §2.3).

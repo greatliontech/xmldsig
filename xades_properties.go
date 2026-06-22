@@ -145,7 +145,7 @@ func buildCommitmentTypeIndication(c CommitmentType) (*etree.Element, error) {
 // returns (nil, nil) when there is nothing to emit.
 func buildSignedDataObjectProperties(cfg config) (*etree.Element, error) {
 	xp := cfg.xades
-	if len(xp.DataObjectFormats) == 0 && len(xp.CommitmentTypes) == 0 {
+	if len(xp.DataObjectFormats) == 0 && len(xp.CommitmentTypes) == 0 && len(xp.DataObjectTimeStamps) == 0 {
 		return nil, nil
 	}
 	sdop := etree.NewElement("xades:SignedDataObjectProperties")
