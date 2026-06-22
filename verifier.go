@@ -75,6 +75,10 @@ type Verifier struct {
 	TrustedKeys []crypto.PublicKey
 	// IDAttributes augments the recognized ID attributes for "#id" resolution (e.g. SAML "ID").
 	IDAttributes []IDAttr
+	// RequiredSignaturePolicy, when non-empty, requires a XAdES-EPES signature whose
+	// SignaturePolicyIdentifier names this exact SigPolicyId/Identifier; VerifyXAdES fails if the
+	// policy is absent, implied, or different. Empty ⇒ no policy requirement.
+	RequiredSignaturePolicy string
 	// Now supplies the time for certificate validity checks; defaults to time.Now.
 	Now func() time.Time
 }

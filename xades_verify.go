@@ -19,6 +19,17 @@ type XAdESResult struct {
 	SignedProperties     *etree.Element
 	SigningTime          time.Time // parsed xades:SigningTime, if present
 	HasSigningTime       bool
+	SignaturePolicy      *ParsedSignaturePolicy // nil for BES (no SignaturePolicyIdentifier)
+}
+
+// ParsedSignaturePolicy is the SignaturePolicyIdentifier extracted from an EPES signature. The
+// properties are signed (inside SignedProperties), so these values are trusted content.
+type ParsedSignaturePolicy struct {
+	Implied      bool
+	Identifier   string
+	DigestMethod AlgorithmID
+	DigestValue  []byte
+	SPURI        string
 }
 
 // VerifyXAdES performs core XML-DSig validation and then the XAdES-BES/EPES obligations: it
@@ -60,8 +71,104 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 			}
 			out.SigningTime, out.HasSigningTime = t, true
 		}
+		policy, err := parseSignaturePolicy(ssp)
+		if err != nil {
+			return nil, err
+		}
+		out.SignaturePolicy = policy
+	}
+
+	if v.RequiredSignaturePolicy != "" {
+		p := out.SignaturePolicy
+		if p == nil || p.Implied || p.Identifier != v.RequiredSignaturePolicy {
+			return nil, fmt.Errorf("xmldsig: required signature policy %q not satisfied", v.RequiredSignaturePolicy)
+		}
+	}
+	if err := validateDataObjectReferences(res.Signature, sp); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// parseSignaturePolicy extracts the SignaturePolicyIdentifier from SignedSignatureProperties,
+// or returns (nil, nil) if absent (a BES signature).
+func parseSignaturePolicy(ssp *etree.Element) (*ParsedSignaturePolicy, error) {
+	spi := xadesChild(ssp, "SignaturePolicyIdentifier")
+	if spi == nil {
+		return nil, nil
+	}
+	if xadesChild(spi, "SignaturePolicyImplied") != nil {
+		return &ParsedSignaturePolicy{Implied: true}, nil
+	}
+	id := xadesChild(spi, "SignaturePolicyId")
+	if id == nil {
+		return nil, errors.New("xmldsig: SignaturePolicyIdentifier has neither SignaturePolicyId nor SignaturePolicyImplied")
+	}
+	p := &ParsedSignaturePolicy{}
+	if sigPolID := xadesChild(id, "SigPolicyId"); sigPolID != nil {
+		if ident := xadesChild(sigPolID, "Identifier"); ident != nil {
+			p.Identifier = strings.TrimSpace(ident.Text())
+		}
+	}
+	if hash := xadesChild(id, "SigPolicyHash"); hash != nil {
+		if dm := childElem(hash, NamespaceDS, elemDigestMethod); dm != nil {
+			p.DigestMethod = AlgorithmID(dm.SelectAttrValue(attrAlgorithm, ""))
+		}
+		if dv := childElem(hash, NamespaceDS, elemDigestValue); dv != nil {
+			val, err := decodeBase64(dv.Text())
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: SigPolicyHash value: %w", err)
+			}
+			p.DigestValue = val
+		}
+	}
+	if quals := xadesChild(id, "SigPolicyQualifiers"); quals != nil {
+		if q := xadesChild(quals, "SigPolicyQualifier"); q != nil {
+			if spuri := xadesChild(q, "SPURI"); spuri != nil {
+				p.SPURI = strings.TrimSpace(spuri.Text())
+			}
+		}
+	}
+	return p, nil
+}
+
+// validateDataObjectReferences confirms every DataObjectFormat/@ObjectReference and
+// CommitmentTypeIndication/ObjectReference resolves to a ds:Reference Id in this signature
+// (well-formedness: a XAdES property must annotate a real signed data object).
+func validateDataObjectReferences(sig *Signature, sp *etree.Element) error {
+	sdop := xadesChild(sp, "SignedDataObjectProperties")
+	if sdop == nil {
+		return nil
+	}
+	refIDs := map[string]bool{}
+	for _, r := range sig.SignedInfo.References {
+		if r.Id != "" {
+			refIDs[r.Id] = true
+		}
+	}
+	check := func(ref string) error {
+		target, err := objectReferenceTarget(ref)
+		if err != nil {
+			return err
+		}
+		if !refIDs[target] {
+			return fmt.Errorf("xmldsig: ObjectReference %q does not resolve to a signed ds:Reference", ref)
+		}
+		return nil
+	}
+	for _, dof := range xadesChildren(sdop, "DataObjectFormat") {
+		if err := check(dof.SelectAttrValue("ObjectReference", "")); err != nil {
+			return err
+		}
+	}
+	for _, cti := range xadesChildren(sdop, "CommitmentTypeIndication") {
+		for _, or := range xadesChildren(cti, "ObjectReference") {
+			if err := check(strings.TrimSpace(or.Text())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // signedPropertiesCovered reports whether one of the validated references both carries the

@@ -57,12 +57,15 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   ESS `IssuerSerialV2` DER); BES sign + verify (`VerifyXAdES`: Target match, SignedProps covered,
   signing-cert binding, CertDigest allow-listed). *Enforced INV-XADES-SIGNEDPROPS-COVERED,
   INV-XADES-SIGNINGCERT-BINDING.* XSD vendoring still pending (uri.etsi.org returns 403).
-- ☐ **11. EPES + SignedDataObjectProperties.** `SignaturePolicyIdentifier`; `DataObjectFormat`,
-  `CommitmentTypeIndication`, `AllDataObjects`/`IndividualDataObjects` timestamps (data-object
-  timestamp imprint).
-- ☐ **12. XAdES-T.** RFC 3161 TSA client + PKCS7/CMS token parse/verify (dep approval:
-  `digitorus/timestamp` + `digitorus/pkcs7`); `SignatureTimeStamp`; imprint over canonicalized
-  `ds:SignatureValue`. *Lands INV-TS-IMPRINT.*
+- ☑ **11. EPES + SignedDataObjectProperties.** `SignaturePolicyIdentifier` (explicit
+  `SignaturePolicyId`+`SigPolicyHash`+`SPURI` / implied); `Verifier.RequiredSignaturePolicy`
+  matching; `DataObjectFormat`, `CommitmentTypeIndication` with `ObjectReference` resolution.
+  All signed (ride INV-XADES-SIGNEDPROPS-COVERED). The data-object *timestamps*
+  (`AllDataObjects`/`IndividualDataObjects`) moved to **chunk 12** (need the RFC 3161 TSA client).
+- ☐ **12. XAdES-T (+ data-object timestamps).** RFC 3161 TSA client + PKCS7/CMS token
+  parse/verify (dep approval: `digitorus/timestamp` + `digitorus/pkcs7`); `SignatureTimeStamp`;
+  imprint over canonicalized `ds:SignatureValue`. Also the signed data-object timestamps deferred
+  from chunk 11 (`AllDataObjectsTimeStamp`, `IndividualDataObjectsTimeStamp`). *Lands INV-TS-IMPRINT.*
 - ☐ **13. XAdES-C.** `CompleteCertificateRefs`, `CompleteRevocationRefs` (CRL/OCSP refs);
   `Attribute*Refs`. CRL parse (`x509`), OCSP (`x/crypto/ocsp`).
 - ☐ **14. XAdES-X.** `SigAndRefsTimeStamp` (type 1), `RefsOnlyTimeStamp` (type 2) + V2 variants;

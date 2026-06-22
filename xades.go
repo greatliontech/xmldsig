@@ -38,6 +38,13 @@ type XAdESProperties struct {
 	// CertDigestMethod is the digest algorithm for the SigningCertificate CertDigest; defaults
 	// to the Signer's DigestMethod.
 	CertDigestMethod AlgorithmID
+
+	// SignaturePolicy, when non-nil, emits a xades:SignaturePolicyIdentifier, making the
+	// signature XAdES-EPES rather than -BES (docs/spec/xades.md §5).
+	SignaturePolicy *SignaturePolicy
+	// DataObjectFormats and CommitmentTypes populate xades:SignedDataObjectProperties.
+	DataObjectFormats []DataObjectFormat
+	CommitmentTypes   []CommitmentType
 }
 
 // augmentRequestForXAdES weaves the XAdES qualifying properties into a signing request: it
@@ -86,6 +93,22 @@ func buildQualifyingProperties(cfg config, sigID, signedPropsID string) (*etree.
 		return nil, err
 	}
 	ssp.AddChild(sc)
+	if cfg.xades.SignaturePolicy != nil {
+		spi, err := buildSignaturePolicyIdentifier(cfg.xades.SignaturePolicy)
+		if err != nil {
+			return nil, err
+		}
+		ssp.AddChild(spi)
+	}
+
+	// SignedDataObjectProperties is a sibling of SignedSignatureProperties, after it.
+	sdop, err := buildSignedDataObjectProperties(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if sdop != nil {
+		sp.AddChild(sdop)
+	}
 	return qp, nil
 }
 
@@ -156,6 +179,12 @@ func xadesChild(el *etree.Element, local string) *etree.Element {
 		return c
 	}
 	return childElem(el, NamespaceXAdES141, local)
+}
+
+// xadesChildren returns all children of el with the given local name in either XAdES namespace.
+func xadesChildren(el *etree.Element, local string) []*etree.Element {
+	out := childElems(el, NamespaceXAdES, local)
+	return append(out, childElems(el, NamespaceXAdES141, local)...)
 }
 
 // findQualifyingProperties returns the xades:QualifyingProperties carried in one of the
