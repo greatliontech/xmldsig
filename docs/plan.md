@@ -91,14 +91,28 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   INV-TS-IMPRINT; X requires prior C refs. Imprint matches EN 319 132 §5.1.4 / TS 101 903 §7.5.1.1.
   *Follow-up:* restore the V2 forms (`SigAndRefsTimeStampV2`/`RefsOnlyTimeStampV2`, EN 319 132 — the
   mandated forms) wrongly removed under the prior TS-101-903-only framing.
-- ☐ **15. B-LT (X-L) — validation-data values.** `CertificateValues`, `RevocationValues` (EN 319 132
-  §5.4.2/§5.4.3) (+ attr variants); embed the actual cert/CRL/OCSP values; ref-vs-value digest
-  validation (the value-match invariant deferred from C); OCSP/CRL fetching helpers.
+- ☑ **15. B-LT — validation-data values.** `Extend(LevelLT, {ValidationData})` embeds
+  `CertificateValues` (`EncapsulatedX509Certificate`) and `RevocationValues`
+  (`CRLValues`/`EncapsulatedCRLValue`, `OCSPValues`/`EncapsulatedOCSPValue`) — the actual DER
+  material, EN 319 132-1 §5.4.2/§5.4.3, §5.1.3. Standalone (skips the C/X refs model, the baseline
+  collapse). `VerifyXAdES` parses them into `XAdESResult.Embedded{Certificates,CRLs,OCSPs}`,
+  rejecting any value that is not DER of its declared type (*enforced INV-XADES-VALUE-WELLFORMED*),
+  and runs `validateRefValueConsistency`: where a C ref and an embedded value share an identity
+  (cert by IssuerSerial DER; CRL by issuer+number; OCSP by responder+producedAt) their digests must
+  agree (*enforced INV-XADES-REF-VALUE-MATCH* — the folded chunk-13 value-match deferral). Full
+  ref/value resolution + historical-time path/revocation validation → chunk 17
+  (`docs/issues/blt-ref-resolution-completeness.md`). B-LT embeds caller-supplied material, so
+  OCSP/CRL *fetching* helpers are not on its path — they relocate to chunk 17, where revocation
+  status is actually checked. Attribute-cert value variants (`AttrAuthoritiesCertValues`,
+  `AttributeRevocationValues`, §5.4.4/§5.4.5) ride the same `EncapsulatedPKIDataType` plumbing and
+  land with SignerRole/attribute-certificate support.
 - ☐ **16. B-LTA (A) — archive timestamps.** `xadesv141:ArchiveTimeStamp` (EN 319 132 §5.5.2) imprint
   (the full element ordering) + `TimeStampValidationData` (§5.5.1); timestamp chaining.
-- ☐ **17. Baseline verification + profiles.** Per-level validation orchestration (cert path,
-  revocation status, timestamp imprint + chain, policy matching, historical-time validation per
-  EN 319 132 / EN 319 102-1); the B-B/B-T/B-LT/B-LTA profile presets (`Signer`/`Policy` configs).
+- ☐ **17. Baseline verification + profiles.** Per-level validation orchestration (cert path from
+  the KeyInfo∪SigningCertificate∪CertificateValues union, ref/value resolution completeness per
+  `docs/issues/blt-ref-resolution-completeness.md`, revocation status + OCSP/CRL fetching helpers,
+  timestamp imprint + chain, policy matching, historical-time validation per EN 319 132 /
+  EN 319 102-1); the B-B/B-T/B-LT/B-LTA profile presets (`Signer`/`Policy` configs).
 
 ## Transforms & extras
 

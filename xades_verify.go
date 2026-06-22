@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"golang.org/x/crypto/ocsp"
 )
 
 // XAdESResult reports what a successful XAdES verification established, on top of the core
@@ -25,6 +26,9 @@ type XAdESResult struct {
 	CertificateRefs      []*CertificateRef      // CompleteCertificateRefs (XAdES-C)
 	RevocationRefs       []*RevocationRef       // CompleteRevocationRefs (XAdES-C)
 	XTimeStamps          []*TimeStampInfo       // SigAndRefs/RefsOnly timestamps (XAdES-X)
+	EmbeddedCertificates []*x509.Certificate    // CertificateValues (XAdES B-LT)
+	EmbeddedCRLs         []*x509.RevocationList // RevocationValues/CRLValues (XAdES B-LT)
+	EmbeddedOCSPs        []*ocsp.Response       // RevocationValues/OCSPValues (XAdES B-LT)
 }
 
 // ParsedSignaturePolicy is the SignaturePolicyIdentifier extracted from an EPES signature. The
@@ -102,6 +106,19 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 			return nil, err
 		}
 		out.CertificateRefs, out.RevocationRefs = certRefs, revRefs
+
+		certs, err := parseCertificateValues(usp)
+		if err != nil {
+			return nil, err
+		}
+		crls, ocsps, err := parseRevocationValues(usp)
+		if err != nil {
+			return nil, err
+		}
+		out.EmbeddedCertificates, out.EmbeddedCRLs, out.EmbeddedOCSPs = certs, crls, ocsps
+		if err := validateRefValueConsistency(out); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

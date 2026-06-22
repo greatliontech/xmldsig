@@ -23,6 +23,10 @@ const (
 	// LevelX adds a SigAndRefsTimeStamp or RefsOnlyTimeStamp over the references (and, for
 	// SigAndRefs, the signature value and signature timestamps). Requires a TSA client.
 	LevelX
+	// LevelLT adds the B-LT validation-data values (CertificateValues, RevocationValues): the
+	// actual cert/CRL/OCSP material embedded so the signature is self-contained. Requires
+	// ExtendOptions.ValidationData. Independent of LevelC/LevelX (B-LT skips the refs model).
+	LevelLT
 )
 
 // ExtendOptions configures Extend.
@@ -33,6 +37,7 @@ type ExtendOptions struct {
 	Context          context.Context // default context.Background()
 	CompleteRefs     *CompleteRefs   // required for LevelC (certificate/revocation references)
 	XTimeStamp       XTimeStamp      // LevelX variant: XSigAndRefs (default) or XRefsOnly
+	ValidationData   *ValidationData // required for LevelLT (embedded cert/CRL/OCSP values)
 }
 
 func (o ExtendOptions) c14n() AlgorithmID {
@@ -76,6 +81,8 @@ func Extend(doc *etree.Document, sigEl *etree.Element, level Level, opts ExtendO
 		return extendC(qp, opts)
 	case LevelX:
 		return extendX(doc, sigEl, qp, opts)
+	case LevelLT:
+		return extendLT(qp, opts)
 	default:
 		return fmt.Errorf("xmldsig: unsupported Extend level %d", level)
 	}
