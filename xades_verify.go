@@ -24,6 +24,7 @@ type XAdESResult struct {
 	DataObjectTimeStamps []*TimeStampInfo       // validated All/Individual data-object timestamps
 	CertificateRefs      []*CertificateRef      // CompleteCertificateRefs (XAdES-C)
 	RevocationRefs       []*RevocationRef       // CompleteRevocationRefs (XAdES-C)
+	XTimeStamps          []*TimeStampInfo       // SigAndRefs/RefsOnly timestamps (XAdES-X)
 }
 
 // ParsedSignaturePolicy is the SignaturePolicyIdentifier extracted from an EPES signature. The
@@ -152,6 +153,33 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 				}
 			}
 			out.SignatureTimeStamps = append(out.SignatureTimeStamps, info)
+		}
+
+		// XAdES-X: SigAndRefsTimeStamp / RefsOnlyTimeStamp, each over the references appearing
+		// before it in document order (TS 101 903 §7.5).
+		for _, tsEl := range xadesChildren(usp, "SigAndRefsTimeStamp") {
+			c14n, prefixes := timestampC14N(tsEl)
+			input, err := sigAndRefsTimeStampInput(doc, res.Signature, usp, tsEl, c14n, prefixes)
+			if err != nil {
+				return err
+			}
+			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+			if err != nil {
+				return fmt.Errorf("xmldsig: SigAndRefsTimeStamp: %w", err)
+			}
+			out.XTimeStamps = append(out.XTimeStamps, info)
+		}
+		for _, tsEl := range xadesChildren(usp, "RefsOnlyTimeStamp") {
+			c14n, prefixes := timestampC14N(tsEl)
+			input, err := refsOnlyTimeStampInput(doc, usp, tsEl, c14n, prefixes)
+			if err != nil {
+				return err
+			}
+			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+			if err != nil {
+				return fmt.Errorf("xmldsig: RefsOnlyTimeStamp: %w", err)
+			}
+			out.XTimeStamps = append(out.XTimeStamps, info)
 		}
 	}
 	return nil

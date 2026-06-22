@@ -77,8 +77,12 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   (`golang.org/x/crypto/ocsp`). Parsed into `XAdESResult.CertificateRefs`/`RevocationRefs`.
   Construction correctness (digest over the right DER) mutation-tested; `OCSPRef`'s optional
   `DigestAlgAndValue` handled. `Attribute*Refs`/`OtherRefs`/ref-vs-value validation → X-L (15).
-- ☐ **14. XAdES-X.** `SigAndRefsTimeStamp` (type 1), `RefsOnlyTimeStamp` (type 2) + V2 variants;
-  their imprint construction.
+- ☑ **14. XAdES-X.** `Extend(LevelX, opts)` adds `SigAndRefsTimeStamp` (type 1) / `RefsOnlyTimeStamp`
+  (type 2), binding the (unsigned) C references. Imprint per **TS 101 903 §7.5.1.1 / §7.5.2.1**
+  (Implicit/not-distributed: canonicalized `ds:SignatureValue` [SigAndRefs only] ++ the covered
+  unsigned properties before the timestamp, in document order). Governed by the enforced
+  INV-TS-IMPRINT; X requires prior C refs. **V2 timestamps are EN 319 132 (not TS 101 903) → out of
+  scope** (spec corrected). The authoritative spec is now vendored: `docs/refs/ts-101903-v142.txt`.
 - ☐ **15. XAdES-X-L.** `CertificateValues`, `RevocationValues` (+ attr variants); OCSP/CRL
   fetching + embedding; offline path validation at historical time.
 - ☐ **16. XAdES-A.** `xadesv141:ArchiveTimeStamp` imprint (the full §4 ordering),

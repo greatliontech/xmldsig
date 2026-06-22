@@ -20,15 +20,19 @@ const (
 	// LevelC adds CompleteCertificateRefs and CompleteRevocationRefs (references to the CA chain
 	// and revocation data). Requires ExtendOptions.CompleteRefs.
 	LevelC
+	// LevelX adds a SigAndRefsTimeStamp or RefsOnlyTimeStamp over the references (and, for
+	// SigAndRefs, the signature value and signature timestamps). Requires a TSA client.
+	LevelX
 )
 
 // ExtendOptions configures Extend.
 type ExtendOptions struct {
-	TSA              TSAClient       // required for timestamp levels (LevelT)
+	TSA              TSAClient       // required for timestamp levels (LevelT, LevelX)
 	Canonicalization AlgorithmID     // c14n for timestamp imprints; default exclusive c14n
 	ImprintDigest    AlgorithmID     // digest the TSA imprints; default SHA-256
 	Context          context.Context // default context.Background()
 	CompleteRefs     *CompleteRefs   // required for LevelC (certificate/revocation references)
+	XTimeStamp       XTimeStamp      // LevelX variant: XSigAndRefs (default) or XRefsOnly
 }
 
 func (o ExtendOptions) c14n() AlgorithmID {
@@ -70,6 +74,8 @@ func Extend(doc *etree.Document, sigEl *etree.Element, level Level, opts ExtendO
 		return extendT(doc, sigEl, qp, opts)
 	case LevelC:
 		return extendC(qp, opts)
+	case LevelX:
+		return extendX(doc, sigEl, qp, opts)
 	default:
 		return fmt.Errorf("xmldsig: unsupported Extend level %d", level)
 	}
