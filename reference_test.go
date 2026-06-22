@@ -28,7 +28,7 @@ func TestEnvelopedTransformExcludesSignature(t *testing.T) {
 	}
 	ref := sig.SignedInfo.References[0]
 
-	got, err := referenceDigestInput(ref, doc)
+	got, err := referenceDigestInput(ref, doc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestEnvelopedTransformExcludesSignature(t *testing.T) {
 	// Without the enveloped transform the Signature is included, so the digest input differs —
 	// proving the transform actually changes what is digested.
 	noEnv := &Reference{HasURI: true, URI: "", Transforms: []Transform{{Algorithm: AlgExcC14N}}}
-	incl, err := referenceDigestInput(noEnv, doc)
+	incl, err := referenceDigestInput(noEnv, doc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestImplicitCanonicalizationIsC14N10(t *testing.T) {
 	// xmlns:p onto the apex <a>, whereas exclusive would render it on <p:c> instead.
 	doc := mustParse(t, `<doc xmlns:p="urn:P"><a Id="x"><p:c/></a></doc>`)
 	ref := &Reference{HasURI: true, URI: "#x"} // no transforms => implicit c14n
-	got, err := referenceDigestInput(ref, doc)
+	got, err := referenceDigestInput(ref, doc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestCanonicalizationTransformOnOctetsErrors(t *testing.T) {
 	ref := &Reference{HasURI: true, URI: "#bd", Transforms: []Transform{
 		{Algorithm: AlgBase64}, {Algorithm: AlgExcC14N},
 	}}
-	if _, err := referenceDigestInput(ref, doc); err == nil {
+	if _, err := referenceDigestInput(ref, doc, nil); err == nil {
 		t.Error("canonicalization transform on octets should error")
 	}
 }
@@ -108,7 +108,7 @@ func TestEnvelopedExcludingApexEmptyNoPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := referenceDigestInput(sig.SignedInfo.References[0], doc)
+	got, err := referenceDigestInput(sig.SignedInfo.References[0], doc, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestEnvelopedExcludingApexEmptyNoPanic(t *testing.T) {
 func TestBase64Transform(t *testing.T) {
 	doc := mustParse(t, `<doc><data Id="bd">aGVsbG8=</data></doc>`)
 	ref := &Reference{HasURI: true, URI: "#bd", Transforms: []Transform{{Algorithm: AlgBase64}}}
-	got, err := referenceDigestInput(ref, doc)
+	got, err := referenceDigestInput(ref, doc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestSameDocumentReferenceExcludesComments(t *testing.T) {
 	// comments, so the comment must not appear in the digest input.
 	doc := mustParse(t, `<doc><!--secret--><content>hi</content></doc>`)
 	ref := &Reference{HasURI: true, URI: "", Transforms: []Transform{{Algorithm: AlgExcC14NWithComments}}}
-	got, err := referenceDigestInput(ref, doc)
+	got, err := referenceDigestInput(ref, doc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestReferenceDigestInputErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := referenceDigestInput(tc.ref, doc); err == nil {
+			if _, err := referenceDigestInput(tc.ref, doc, nil); err == nil {
 				t.Errorf("expected error for %s", tc.name)
 			}
 		})
@@ -175,7 +175,7 @@ func TestEnvelopedOnOctetsErrors(t *testing.T) {
 		{Algorithm: AlgBase64},
 		{Algorithm: AlgEnvelopedSignature},
 	}}
-	_, err := referenceDigestInput(ref, doc)
+	_, err := referenceDigestInput(ref, doc, nil)
 	if err == nil || !strings.Contains(err.Error(), "node-set") {
 		t.Errorf("enveloped on octets: err=%v, want a node-set type error", err)
 	}

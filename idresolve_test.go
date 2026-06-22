@@ -50,7 +50,7 @@ func TestResolveIDDuplicateIsHardError(t *testing.T) {
 func TestResolveIDCustomAttrs(t *testing.T) {
 	// A caller may register additional ID attribute names (e.g. SAML's "ID").
 	doc := mustParse(t, `<Assertion ID="a1"/>`)
-	attrs := []idAttr{{"", "ID"}}
+	attrs := []IDAttr{{"", "ID"}}
 	if el, err := resolveID(doc.Root(), "a1", attrs); err != nil || el == nil {
 		t.Errorf("custom ID attr: el=%v err=%v", el, err)
 	}

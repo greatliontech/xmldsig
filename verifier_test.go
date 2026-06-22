@@ -1,0 +1,290 @@
+package xmldsig
+
+import (
+	"crypto"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+)
+
+// pinnedKey returns a Verifier that trusts exactly the given public key (bypassing chain
+// validation), the simplest trust binding for round-trip tests.
+func pinnedKey(pub crypto.PublicKey) *Verifier {
+	return &Verifier{KeyFunc: func(*KeyInfo, AlgorithmID) (crypto.PublicKey, error) { return pub, nil }}
+}
+
+func TestVerifyRoundTripAllAlgorithms(t *testing.T) {
+	cases := []struct {
+		name string
+		key  func(*testing.T) keyPair
+	}{
+		{"RSA", rsaKey},
+		{"ECDSA-P256", func(t *testing.T) keyPair { return ecdsaKey(t, elliptic.P256()) }},
+		{"ECDSA-P384", func(t *testing.T) keyPair { return ecdsaKey(t, elliptic.P384()) }},
+		{"Ed25519", ed25519Key},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kp := tc.key(t)
+			doc := parseDoc(t, `<doc><content>verify me</content></doc>`)
+			sigEl, err := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := pinnedKey(kp.pub).Verify(doc, sigEl)
+			if err != nil {
+				t.Fatalf("verify: %v", err)
+			}
+			if len(res.References) != 1 {
+				t.Errorf("validated references = %d, want 1", len(res.References))
+			}
+		})
+	}
+}
+
+func TestVerifyTamperedContentFails(t *testing.T) {
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>original</content></doc>`)
+	sigEl, _ := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root())
+	doc.Root().FindElement("content").SetText("tampered")
+	if _, err := pinnedKey(kp.pub).Verify(doc, sigEl); err == nil {
+		t.Error("verification accepted tampered content")
+	}
+}
+
+func TestVerifyWrongKeyFails(t *testing.T) {
+	kp := rsaKey(t)
+	other := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, _ := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root())
+	if _, err := pinnedKey(other.pub).Verify(doc, sigEl); err == nil {
+		t.Error("verification accepted a signature under the wrong key")
+	}
+}
+
+func TestVerifyRejectsDisallowedDigest(t *testing.T) {
+	// SHA-1 digest with an ALLOWED (RSA-SHA256) signature method, so only the digest
+	// allow-list can reject it — isolating that check.
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: kp.priv, DigestMethod: AlgSHA1, SignatureMethod: AlgRSASHA256}).
+		SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pinnedKey(kp.pub).Verify(doc, sigEl); err == nil {
+		t.Error("default policy accepted a SHA-1 digest")
+	}
+	p := DefaultPolicy()
+	p.Digest[AlgSHA1] = true
+	if _, err := (&Verifier{Policy: p, KeyFunc: pinnedKey(kp.pub).KeyFunc}).Verify(doc, sigEl); err != nil {
+		t.Errorf("explicitly-allowed SHA-1 digest failed: %v", err)
+	}
+}
+
+func TestVerifyRejectsDisallowedSignatureMethod(t *testing.T) {
+	// SHA-256 digest (allowed) with an RSA-SHA1 signature method (disallowed), isolating the
+	// signature-method allow-list.
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: kp.priv, DigestMethod: AlgSHA256, SignatureMethod: AlgRSASHA1}).
+		SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pinnedKey(kp.pub).Verify(doc, sigEl); err == nil {
+		t.Error("default policy accepted an RSA-SHA1 signature method")
+	}
+}
+
+// --- certificate-chain trust ---
+
+func testCA(t *testing.T) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Test CA"},
+		NotBefore:             time.Unix(0, 0),
+		NotAfter:              time.Unix(1<<31, 0),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	cert, _ := x509.ParseCertificate(der)
+	return cert, key
+}
+
+func testLeafKU(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey, ku x509.KeyUsage) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "signer"},
+		NotBefore:    time.Unix(0, 0),
+		NotAfter:     time.Unix(1<<31, 0),
+		KeyUsage:     ku,
+	}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
+	cert, _ := x509.ParseCertificate(der)
+	return cert, key
+}
+
+func testLeaf(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey) (*x509.Certificate, *rsa.PrivateKey) {
+	return testLeafKU(t, ca, caKey, x509.KeyUsageDigitalSignature)
+}
+
+func TestVerifyCertificateChain(t *testing.T) {
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf, ca}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	res, err := (&Verifier{Roots: roots}).Verify(doc, sigEl)
+	if err != nil {
+		t.Fatalf("trusted chain failed: %v", err)
+	}
+	if res.SigningCert == nil || res.SigningCert.Subject.CommonName != "signer" {
+		t.Errorf("SigningCert = %v", res.SigningCert)
+	}
+}
+
+func TestVerifyUntrustedCertificateRejected(t *testing.T) {
+	// INV-KEYINFO-UNTRUSTED: a certificate in KeyInfo is not trusted without a matching root.
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, _ := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf, ca}}).SignEnveloped(doc, doc.Root())
+
+	// No roots configured: must fail with the explicit "no trust roots" error, NOT fall back
+	// to the system root pool (which would trust any publicly-CA-issued certificate).
+	_, err := (&Verifier{}).Verify(doc, sigEl)
+	if err == nil || !strings.Contains(err.Error(), "no trust roots") {
+		t.Errorf("no-roots verify: err=%v, want an explicit no-trust-roots error (never system roots)", err)
+	}
+	// A different, unrelated root: chain does not build.
+	otherCA, _ := testCA(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(otherCA)
+	if _, err := (&Verifier{Roots: roots}).Verify(doc, sigEl); err == nil {
+		t.Error("verification trusted a certificate under an unrelated root")
+	}
+}
+
+func TestVerifyExpiredCertificateRejected(t *testing.T) {
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	doc := parseDoc(t, `<doc>x</doc>`)
+	sigEl, _ := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf, ca}}).SignEnveloped(doc, doc.Root())
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	// Validate at a time after the certificate's NotAfter.
+	v := &Verifier{Roots: roots, Now: func() time.Time { return time.Unix(1<<32, 0) }}
+	if _, err := v.Verify(doc, sigEl); err == nil {
+		t.Error("verification accepted an expired certificate")
+	}
+}
+
+func TestVerifyDuplicateIDRejected(t *testing.T) {
+	// Signature wrapping: a same-document reference whose id resolves to two elements fails.
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<root><data Id="d1">real</data></root>`)
+	sigEl, _ := (&Signer{Key: kp.priv}).SignDetached(doc, RefSpec{URI: "#d1"})
+	// Inject a second element with the same Id (the wrapping attack).
+	evil := doc.Root().CreateElement("data")
+	evil.CreateAttr("Id", "d1")
+	evil.SetText("injected")
+	if _, err := pinnedKey(kp.pub).Verify(doc, sigEl); err == nil {
+		t.Error("verification accepted a document with a duplicate signed Id")
+	}
+}
+
+func TestVerifyValidatedReferenceIdentity(t *testing.T) {
+	// The result reports the exact element that was digested, so the caller acts on it.
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<root><data Id="d1">payload</data></root>`)
+	sigEl, _ := (&Signer{Key: kp.priv}).SignDetached(doc, RefSpec{URI: "#d1"})
+	res, err := pinnedKey(kp.pub).Verify(doc, sigEl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if el := res.References[0].Element; el == nil || el.Tag != "data" || el.Text() != "payload" {
+		t.Errorf("validated element = %v, want the <data> element", el)
+	}
+}
+
+func TestVerifyRequireKeyInfo(t *testing.T) {
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc>x</doc>`)
+	sigEl, _ := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root()) // no certs => no KeyInfo
+	p := DefaultPolicy()
+	p.RequireKeyInfo = true
+	v := &Verifier{Policy: p, KeyFunc: func(*KeyInfo, AlgorithmID) (crypto.PublicKey, error) { return kp.pub, nil }}
+	if _, err := v.Verify(doc, sigEl); err == nil {
+		t.Error("policy required KeyInfo but verification passed without it")
+	}
+}
+
+func TestVerifyCustomIDAttrWrappingRejected(t *testing.T) {
+	// H1 regression: with a custom ID attribute registered, the digest-resolution path and the
+	// duplicate-ID check must use the SAME attribute set. An attacker injecting an element with
+	// the same id under a DIFFERENT recognized attribute creates a duplicate that must be
+	// rejected (not silently validated against only the default-Id element).
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<root><signed Id="d1">SIGNED</signed></root>`)
+	sigEl, err := (&Signer{Key: kp.priv}).SignDetached(doc, RefSpec{URI: "#d1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := doc.Root().CreateElement("evil")
+	evil.CreateAttr("ID", "d1") // same id, but under the "ID" attribute the verifier also honors
+	evil.SetText("ATTACKER")
+	v := &Verifier{
+		IDAttributes: []IDAttr{{Space: "", Key: "ID"}},
+		KeyFunc:      func(*KeyInfo, AlgorithmID) (crypto.PublicKey, error) { return kp.pub, nil },
+	}
+	if _, err := v.Verify(doc, sigEl); err == nil {
+		t.Error("custom IDAttributes allowed a duplicate-id wrapping attack")
+	}
+}
+
+func TestVerifyRejectsCertWithoutSigningKeyUsage(t *testing.T) {
+	// M1 regression: a trusted, correctly-chained leaf whose KeyUsage forbids signing must be
+	// rejected (Go's x509.Verify does not check basic KeyUsage).
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeafKU(t, ca, caKey, x509.KeyUsageKeyEncipherment)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, _ := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf, ca}}).SignEnveloped(doc, doc.Root())
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	if _, err := (&Verifier{Roots: roots}).Verify(doc, sigEl); err == nil {
+		t.Error("accepted a certificate whose key usage does not permit signing")
+	}
+}
+
+func TestVerifyDocumentFindsSignature(t *testing.T) {
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	if _, err := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pinnedKey(kp.pub).VerifyDocument(doc); err != nil {
+		t.Errorf("VerifyDocument: %v", err)
+	}
+	if sigs := FindSignatures(doc.Root()); len(sigs) != 1 {
+		t.Errorf("FindSignatures = %d, want 1", len(sigs))
+	}
+}

@@ -28,7 +28,7 @@ func verifySig(t *testing.T, doc *etree.Document, sigEl *etree.Element, pub cryp
 		t.Fatalf("parse produced signature: %v", err)
 	}
 	for _, ref := range sig.SignedInfo.References {
-		input, err := referenceDigestInput(ref, doc)
+		input, err := referenceDigestInput(ref, doc, nil)
 		if err != nil {
 			t.Fatalf("reference %q digest input: %v", ref.URI, err)
 		}
@@ -118,7 +118,7 @@ func TestSignEnvelopedTamperDetected(t *testing.T) {
 	doc.Root().FindElement("content").SetText("tampered")
 	sig, _ := ParseSignature(sigEl)
 	ref := sig.SignedInfo.References[0]
-	input, _ := referenceDigestInput(ref, doc)
+	input, _ := referenceDigestInput(ref, doc, nil)
 	sum, _ := digest(ref.DigestMethod, input)
 	if bytes.Equal(sum, ref.DigestValue) {
 		t.Error("digest still matched after tampering with signed content")

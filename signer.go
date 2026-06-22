@@ -284,7 +284,7 @@ func fillDigests(doc *etree.Document, sigEl *etree.Element) error {
 		if err != nil {
 			return err
 		}
-		input, err := referenceDigestInput(ref, doc)
+		input, err := referenceDigestInput(ref, doc, defaultIDAttrs)
 		if err != nil {
 			return fmt.Errorf("xmldsig: reference %q: %w", ref.URI, err)
 		}

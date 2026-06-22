@@ -6,29 +6,30 @@ import (
 	"github.com/beevik/etree"
 )
 
-// defaultIDAttrs are the attribute names recognized as XML IDs for same-document "#id"
-// reference resolution: the schema-declared unprefixed "Id" used by the ds/XAdES elements,
-// and "xml:id" (etree represents the latter as Space=="xml", Key=="id"). Callers may extend
-// this set in the verifier configuration (chunk 8); ID resolution never matches arbitrary
-// attributes (docs/spec/core-signature.md §7, security.md §1).
-type idAttr struct {
-	space string // etree prefix; "xml" for xml:id, "" for unprefixed
-	key   string
+// IDAttr names an attribute recognized as an XML ID for same-document "#id" reference
+// resolution. Space is the etree prefix ("xml" for xml:id, "" for an unprefixed attribute).
+// ID resolution never matches arbitrary attributes (docs/spec/core-signature.md §7,
+// security.md §1).
+type IDAttr struct {
+	Space string
+	Key   string
 }
 
-var defaultIDAttrs = []idAttr{
+// defaultIDAttrs are the schema-declared unprefixed "Id" used by the ds/XAdES elements and
+// "xml:id". A verifier may register additional names (e.g. SAML's "ID").
+var defaultIDAttrs = []IDAttr{
 	{"", attrID},  // Id
 	{"xml", "id"}, // xml:id
 }
 
 // elementHasID reports whether el carries one of the recognized ID attributes equal to id.
-func elementHasID(el *etree.Element, id string, attrs []idAttr) bool {
+func elementHasID(el *etree.Element, id string, attrs []IDAttr) bool {
 	for _, a := range el.Attr {
 		if a.Value != id {
 			continue
 		}
 		for _, idA := range attrs {
-			if a.Space == idA.space && a.Key == idA.key {
+			if a.Space == idA.Space && a.Key == idA.Key {
 				return true
 			}
 		}
@@ -40,7 +41,7 @@ func elementHasID(el *etree.Element, id string, attrs []idAttr) bool {
 // attribute equals id. A match count other than one is reported precisely: more than one is a
 // hard error (a signature-wrapping vector — INV-DUP-ID-REJECTED), and zero returns
 // (nil, nil) so the caller can decide whether a missing target is fatal.
-func resolveID(root *etree.Element, id string, attrs []idAttr) (*etree.Element, error) {
+func resolveID(root *etree.Element, id string, attrs []IDAttr) (*etree.Element, error) {
 	if attrs == nil {
 		attrs = defaultIDAttrs
 	}

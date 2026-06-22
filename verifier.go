@@ -1,0 +1,338 @@
+package xmldsig
+
+import (
+	"crypto"
+	"crypto/subtle"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/beevik/etree"
+)
+
+// Policy is the verifier's allow-list and strength policy: which algorithms are acceptable,
+// minimum key strength, and whether external references are dereferenced. A document never
+// selects its own acceptable algorithm — anything outside the policy fails closed
+// (INV-ALG-ALLOWLIST, docs/spec/security.md §2).
+type Policy struct {
+	Canonicalization map[AlgorithmID]bool // acceptable CanonicalizationMethod / c14n transforms
+	Digest           map[AlgorithmID]bool // acceptable DigestMethod
+	Signature        map[AlgorithmID]bool // acceptable SignatureMethod
+	Transform        map[AlgorithmID]bool // acceptable transforms (besides canonicalization)
+	MinRSABits       int                  // minimum RSA modulus size; 0 disables the check
+
+	RequireKeyInfo          bool // require a ds:KeyInfo
+	AllowExternalReferences bool // permit dereferencing non-same-document references
+}
+
+// DefaultPolicy is the strict-secure default: SHA-2 digests only (no SHA-1), modern signature
+// methods (no DSA, no SHA-1 signatures, no HMAC — HMAC proves shared-key authentication, not
+// signer identity, docs/spec/security.md §4), RSA ≥ 2048 bits, and no external dereference.
+func DefaultPolicy() Policy {
+	allC14N := map[AlgorithmID]bool{
+		AlgC14N10: true, AlgC14N10WithComments: true,
+		AlgC14N11: true, AlgC14N11WithComments: true,
+		AlgExcC14N: true, AlgExcC14NWithComments: true,
+	}
+	transforms := map[AlgorithmID]bool{AlgEnvelopedSignature: true, AlgBase64: true}
+	for k := range allC14N {
+		transforms[k] = true
+	}
+	return Policy{
+		Canonicalization: allC14N,
+		Digest:           map[AlgorithmID]bool{AlgSHA256: true, AlgSHA384: true, AlgSHA512: true},
+		Signature: map[AlgorithmID]bool{
+			AlgRSASHA256: true, AlgRSASHA384: true, AlgRSASHA512: true,
+			AlgRSAPSSSHA256: true, AlgRSAPSSSHA384: true, AlgRSAPSSSHA512: true,
+			AlgECDSASHA256: true, AlgECDSASHA384: true, AlgECDSASHA512: true,
+			AlgEd25519: true,
+		},
+		Transform:               transforms,
+		MinRSABits:              2048,
+		RequireKeyInfo:          false,
+		AllowExternalReferences: false,
+	}
+}
+
+// Verifier validates signatures under a Policy and a trust configuration. The verification key
+// is established by binding KeyInfo to a trust anchor: either a configured certificate-chain
+// root set (Roots) or a caller-supplied KeyFunc. A key is never trusted merely because it
+// appears in KeyInfo (INV-KEYINFO-UNTRUSTED, docs/spec/security.md §4).
+type Verifier struct {
+	Policy        Policy
+	Roots         *x509.CertPool // trust anchors; KeyInfo certificates are chain-validated against these
+	Intermediates *x509.CertPool // optional additional intermediate certificates
+	// KeyFunc, if set, supplies the verification key directly (e.g. a pinned public key, or an
+	// HMAC secret as []byte), bypassing certificate-chain validation. It is the caller's
+	// responsibility to return only a trusted key.
+	KeyFunc func(ki *KeyInfo, method AlgorithmID) (crypto.PublicKey, error)
+	// IDAttributes augments the recognized ID attributes for "#id" resolution (e.g. SAML "ID").
+	IDAttributes []IDAttr
+	// Now supplies the time for certificate validity checks; defaults to time.Now.
+	Now func() time.Time
+}
+
+// Result reports what a successful verification established.
+type Result struct {
+	Signature   *Signature
+	References  []*ValidatedReference // the references whose digests were validated
+	SigningCert *x509.Certificate     // the leaf certificate, when verified via a chain
+	Chains      [][]*x509.Certificate
+}
+
+// ValidatedReference pairs a validated reference with the exact element it digested, so the
+// caller acts on that node rather than re-resolving by name (INV-REF-IS-WHAT-APP-READS,
+// docs/spec/security.md §1). Element is nil for the whole-document reference (URI="").
+type ValidatedReference struct {
+	Reference *Reference
+	Element   *etree.Element
+}
+
+func (v *Verifier) policy() Policy {
+	if v.Policy.Signature == nil {
+		return DefaultPolicy()
+	}
+	return v.Policy
+}
+
+func (v *Verifier) now() time.Time {
+	if v.Now != nil {
+		return v.Now()
+	}
+	return time.Now()
+}
+
+func (v *Verifier) idAttrs() []IDAttr {
+	if len(v.IDAttributes) == 0 {
+		return defaultIDAttrs
+	}
+	return append(append([]IDAttr{}, defaultIDAttrs...), v.IDAttributes...)
+}
+
+// FindSignatures returns every ds:Signature element in root's subtree (root included), in
+// document order.
+func FindSignatures(root *etree.Element) []*etree.Element {
+	var out []*etree.Element
+	var walk func(*etree.Element)
+	walk = func(el *etree.Element) {
+		if nsLocal(el, NamespaceDS, elemSignature) {
+			out = append(out, el)
+		}
+		for _, c := range el.ChildElements() {
+			walk(c)
+		}
+	}
+	walk(root)
+	return out
+}
+
+// VerifyDocument finds the single ds:Signature in doc and verifies it.
+func (v *Verifier) VerifyDocument(doc *etree.Document) (*Result, error) {
+	if doc.Root() == nil {
+		return nil, errors.New("xmldsig: document has no root element")
+	}
+	sigs := FindSignatures(doc.Root())
+	switch len(sigs) {
+	case 1:
+		return v.Verify(doc, sigs[0])
+	case 0:
+		return nil, errors.New("xmldsig: no signature found")
+	default:
+		return nil, fmt.Errorf("xmldsig: %d signatures found; verify one explicitly", len(sigs))
+	}
+}
+
+// Verify validates the ds:Signature element sigEl within doc: it enforces the algorithm
+// allow-list, validates every reference digest, binds the key to a trust anchor, and confirms
+// the signature over the canonicalized SignedInfo. All checks must pass.
+func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, error) {
+	policy := v.policy()
+	sig, err := ParseSignature(sigEl)
+	if err != nil {
+		return nil, err
+	}
+	si := sig.SignedInfo
+
+	if err := v.checkAlgorithms(si, policy); err != nil {
+		return nil, err
+	}
+
+	validated, err := v.validateReferences(doc, si)
+	if err != nil {
+		return nil, err
+	}
+
+	key, cert, chains, err := v.resolveKey(sig, si.SignatureMethod, policy)
+	if err != nil {
+		return nil, err
+	}
+
+	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.El}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyValue(si.SignatureMethod, key, c14n, sig.SignatureValue); err != nil {
+		return nil, err
+	}
+
+	return &Result{Signature: sig, References: validated, SigningCert: cert, Chains: chains}, nil
+}
+
+// checkAlgorithms enforces the policy allow-list over the declared algorithms before any
+// cryptographic work, so a hostile or downgraded algorithm fails closed.
+func (v *Verifier) checkAlgorithms(si *SignedInfo, policy Policy) error {
+	if !policy.Canonicalization[si.CanonicalizationMethod] {
+		return fmt.Errorf("%w: canonicalization %q", ErrAlgorithmNotAllowed, si.CanonicalizationMethod)
+	}
+	if !policy.Signature[si.SignatureMethod] {
+		return fmt.Errorf("%w: signature method %q", ErrAlgorithmNotAllowed, si.SignatureMethod)
+	}
+	for _, ref := range si.References {
+		if !policy.Digest[ref.DigestMethod] {
+			return fmt.Errorf("%w: digest %q", ErrAlgorithmNotAllowed, ref.DigestMethod)
+		}
+		for _, t := range ref.Transforms {
+			if !policy.Transform[t.Algorithm] {
+				return fmt.Errorf("%w: transform %q", ErrAlgorithmNotAllowed, t.Algorithm)
+			}
+		}
+		if !policy.AllowExternalReferences && ref.HasURI && !isSameDocumentURI(ref.URI) {
+			return fmt.Errorf("xmldsig: external reference %q not allowed by policy", ref.URI)
+		}
+	}
+	return nil
+}
+
+func isSameDocumentURI(uri string) bool {
+	return uri == "" || strings.HasPrefix(uri, "#")
+}
+
+// validateReferences recomputes each reference digest and compares it (in constant time) to
+// the stored DigestValue, recording the validated element identity.
+func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*ValidatedReference, error) {
+	idAttrs := v.idAttrs()
+	var out []*ValidatedReference
+	for _, ref := range si.References {
+		input, err := referenceDigestInput(ref, doc, idAttrs)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: reference %q: %w", ref.URI, err)
+		}
+		sum, err := digest(ref.DigestMethod, input)
+		if err != nil {
+			return nil, err
+		}
+		if subtle.ConstantTimeCompare(sum, ref.DigestValue) != 1 {
+			return nil, fmt.Errorf("%w: reference %q", ErrDigestMismatch, ref.URI)
+		}
+		out = append(out, &ValidatedReference{Reference: ref, Element: v.resolvedElement(doc, ref)})
+	}
+	return out, nil
+}
+
+// resolvedElement returns the element a same-document reference resolved to (the identity the
+// caller must act on), or nil for the whole-document reference / external references.
+func (v *Verifier) resolvedElement(doc *etree.Document, ref *Reference) *etree.Element {
+	if !ref.HasURI || ref.URI == "" || ref.URI[0] != '#' {
+		return nil
+	}
+	el, err := resolveID(doc.Root(), ref.URI[1:], v.idAttrs())
+	if err != nil {
+		return nil
+	}
+	return el
+}
+
+// resolveKey establishes the trusted verification key. With KeyFunc set, it is used directly;
+// otherwise the leaf certificate from KeyInfo/X509Data is validated against the configured
+// trust roots (INV-KEYINFO-UNTRUSTED).
+func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy) (crypto.PublicKey, *x509.Certificate, [][]*x509.Certificate, error) {
+	if policy.RequireKeyInfo && sig.KeyInfo == nil {
+		return nil, nil, nil, errors.New("xmldsig: policy requires KeyInfo but none present")
+	}
+	if v.KeyFunc != nil {
+		key, err := v.KeyFunc(sig.KeyInfo, method)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return key, nil, nil, nil
+	}
+	if sig.KeyInfo == nil {
+		return nil, nil, nil, errors.New("xmldsig: no KeyInfo and no KeyFunc to supply a trusted key")
+	}
+	certs, err := keyInfoCertificates(sig.KeyInfo)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if len(certs) == 0 {
+		return nil, nil, nil, errors.New("xmldsig: KeyInfo has no X509Certificate")
+	}
+	leaf := certs[0]
+	if err := checkKeyStrength(leaf.PublicKey, policy); err != nil {
+		return nil, nil, nil, err
+	}
+	if v.Roots == nil {
+		return nil, nil, nil, errors.New("xmldsig: no trust roots configured; KeyInfo certificate cannot be trusted")
+	}
+	// Intermediates: the configured pool plus any certificates the chain carried after the leaf.
+	var inter *x509.CertPool
+	if v.Intermediates != nil {
+		inter = v.Intermediates.Clone()
+	} else if len(certs) > 1 {
+		inter = x509.NewCertPool()
+	}
+	for _, c := range certs[1:] {
+		inter.AddCert(c)
+	}
+	chains, err := leaf.Verify(x509.VerifyOptions{
+		Roots:         v.Roots,
+		Intermediates: inter,
+		CurrentTime:   v.now(),
+		// XML-DSig signing certificates do not carry a server-auth EKU; do not require one.
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("xmldsig: certificate chain not trusted: %w", err)
+	}
+	// Basic key-usage check (Go's x509.Verify does not enforce it): a signing certificate that
+	// declares a KeyUsage extension must permit signing (digitalSignature or contentCommitment)
+	// — docs/spec/security.md §4.
+	if leaf.KeyUsage != 0 && leaf.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) == 0 {
+		return nil, nil, nil, errors.New("xmldsig: leaf certificate key usage does not permit signing")
+	}
+	return leaf.PublicKey, leaf, chains, nil
+}
+
+// keyInfoCertificates parses the X509Certificate elements (base64 DER) from a KeyInfo's
+// X509Data, leaf first.
+func keyInfoCertificates(ki *KeyInfo) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	for _, x509Data := range childElems(ki.El, NamespaceDS, "X509Data") {
+		for _, xc := range childElems(x509Data, NamespaceDS, "X509Certificate") {
+			der, err := decodeBase64(xc.Text())
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: X509Certificate not valid base64: %w", err)
+			}
+			cert, err := x509.ParseCertificate(der)
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: X509Certificate not parseable: %w", err)
+			}
+			certs = append(certs, cert)
+		}
+	}
+	return certs, nil
+}
+
+// checkKeyStrength enforces the policy minimum key strength.
+func checkKeyStrength(pub crypto.PublicKey, policy Policy) error {
+	if policy.MinRSABits <= 0 {
+		return nil
+	}
+	if rsaPub, ok := pub.(interface{ Size() int }); ok {
+		if bits := rsaPub.Size() * 8; bits < policy.MinRSABits {
+			return fmt.Errorf("xmldsig: RSA key %d bits below policy minimum %d", bits, policy.MinRSABits)
+		}
+	}
+	return nil
+}

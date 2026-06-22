@@ -1,6 +1,8 @@
 # DSA signature verification (verify-only)
 
-**Lands:** 8
+**Lands:** 9 _(redeferred from 8: DSA verification needs `ds:DSAKeyValue` parsing, which lands
+with the full KeyInfo content model in chunk 9; the chunk-8 verifier is algorithm-agnostic and
+will verify DSA once `verifyValue` supports it)._
 
 ## Context
 

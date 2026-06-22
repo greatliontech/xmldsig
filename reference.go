@@ -11,8 +11,11 @@ import (
 
 // dereferenceURI resolves a Reference's URI to the initial data object of its transform chain
 // (docs/spec/core-signature.md §4). Same-document references yield a node-set with comments
-// excluded; external dereference is disabled by default (docs/spec/security.md §5).
-func dereferenceURI(ref *Reference, doc *etree.Document) (*dataObject, error) {
+// excluded; external dereference is disabled by default (docs/spec/security.md §5). idAttrs is
+// the recognized ID-attribute set for "#id" resolution — it MUST be the same set the caller
+// uses elsewhere, so the digest is taken over the same element the duplicate-ID wrapping check
+// (resolveID) evaluates (INV-REF-IS-WHAT-APP-READS).
+func dereferenceURI(ref *Reference, doc *etree.Document, idAttrs []IDAttr) (*dataObject, error) {
 	if !ref.HasURI {
 		return nil, fmt.Errorf("xmldsig: reference without a URI requires an application resolver (unsupported)")
 	}
@@ -25,7 +28,7 @@ func dereferenceURI(ref *Reference, doc *etree.Document) (*dataObject, error) {
 		return nil, fmt.Errorf("%w: XPointer reference %q (chunk 18)", ErrUnsupportedTransform, uri)
 	case strings.HasPrefix(uri, "#"):
 		// Bare-name same-document reference: the identified element's subtree, comments excluded.
-		el, err := resolveID(doc.Root(), uri[1:], nil)
+		el, err := resolveID(doc.Root(), uri[1:], idAttrs)
 		if err != nil {
 			return nil, err
 		}
@@ -42,8 +45,8 @@ func dereferenceURI(ref *Reference, doc *etree.Document) (*dataObject, error) {
 // dereference the URI, run the transform chain in order, and — if the result is still a
 // node-set — apply the implicit Canonical XML conversion. The digest is always over the output
 // of the full chain, never the raw referent (INV-DIGEST-OVER-TRANSFORMED).
-func referenceDigestInput(ref *Reference, doc *etree.Document) ([]byte, error) {
-	obj, err := dereferenceURI(ref, doc)
+func referenceDigestInput(ref *Reference, doc *etree.Document, idAttrs []IDAttr) ([]byte, error) {
+	obj, err := dereferenceURI(ref, doc, idAttrs)
 	if err != nil {
 		return nil, err
 	}

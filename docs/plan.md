@@ -37,10 +37,13 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   canonicalize + sign; multiple references; RSA/ECDSA/Ed25519. **Signatures independently verified
   with openssl + from-scratch Go.** *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (sign), INV-ECDSA-P1363.*
   Decision: SignedInfo default c14n = **exclusive** (relocation-stable; spec §6 amended).
-- ☐ **8. Verification (core).** Reference + signature validation; algorithm allowlist; KeyInfo
-  extraction with trust binding; signature-wrapping defenses (duplicate-ID, node-set identity).
-  *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS, INV-ALG-ALLOWLIST,
-  INV-KEYINFO-UNTRUSTED.* Interop fixtures (sign↔verify, cross-check vs xmlsec where available).
+- ☑ **8. Verification (core).** `Verifier` + strict-secure `Policy` (allow-lists, MinRSABits,
+  external-deref off); reference + signature validation (constant-time); cert-chain trust binding
+  (never system roots; basic key-usage check); signature-wrapping defenses (duplicate-ID resolved
+  with the *same* attr set as the digest; validated-element identity). DSA redeferred to 9;
+  traversal-limit filed. *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS,
+  INV-ALG-ALLOWLIST, INV-KEYINFO-UNTRUSTED.* **Core XML-DSig round-trip complete.** External
+  interop vectors (xmlsec/ETSI) pending tool availability.
 - ☐ **9. KeyInfo (full).** `KeyValue` (RSA/DSA/EC), `X509Data` (cert/SKI/IssuerSerial/SubjectName/
   CRL/Digest), `RetrievalMethod` (guarded). Round-trip + verify wiring.
 
