@@ -135,6 +135,19 @@ This is the property that makes exclusive output stable under relocating a subtr
 - Parsed entities are expanded inline. Empty elements are always `<e></e>`.
 - A canonical form of a strict subset need not be well-formed XML (e.g. an apex `xmlns=""`).
 
+### 8.1 Attribute-value normalization (parse-time prerequisite)
+
+Canonical output of an attribute value depends on XML 1.0 §3.3.3 attribute-value
+normalization having been applied during parsing: within an attribute value each literal
+whitespace character (`#x9`, `#xA`, `#xD`, and a `#xD#xA` pair as one line break) is replaced
+by a single space `#x20`, while whitespace introduced by a character reference (`&#x9;`,
+`&#xA;`, `&#xD;`) is preserved and then escaped by §4. `encoding/xml` (hence etree) performs
+neither this normalization nor the literal-vs-reference distinction it needs, so this library
+applies it to the raw source before parsing (`internal/xmltree.Parse`). Callers that need
+canonical-correct trees (signing, verifying) MUST parse through `xmltree.Parse`, never etree
+directly. The scanner is fuzz-tested to preserve document structure exactly (only attribute-
+value whitespace changes).
+
 ## 9. Conformance fixtures (mandatory)
 
 The engine is validated against the **W3C C14N test vectors** (the 3.x series in each REC) and the

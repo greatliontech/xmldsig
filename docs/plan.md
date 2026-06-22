@@ -8,15 +8,16 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
 
 ## Foundation — core XML-DSig
 
-- ☐ **1. Scaffolding + algorithm registry.** `go.mod` + etree dep; package layout
-  (`xmldsig`, `internal/c14n`, `internal/etreeutils`); algorithm URI constants (all c14n, digest,
+- ☑ **1. Scaffolding + algorithm registry.** `go.mod` + etree dep; package layout
+  (`xmldsig`, `internal/c14n`, `internal/xmltree`); algorithm URI constants (all c14n, digest,
   signature, MAC URIs from the spec); `AlgorithmID` type; `Canonicalizer` interface; digest &
   signature algorithm registry (URI ↔ `crypto.Hash` / signer-verifier), incl. ECDSA P1363 codec
-  (INV-ECDSA-P1363) and its round-trip tests. No c14n bodies yet.
-- ☐ **2. Namespace context + C14N 1.0 (±comments).** NS-context model over etree (in-scope
-  prefix resolution, traversal limit); attribute/namespace C14N sort; escaping tables; document-
-  order serializer; inclusive superfluous-namespace rule. W3C c14n10 test vectors. *Lands
-  INV-C14N-DETERMINISM.*
+  (INV-ECDSA-P1363) and its round-trip tests. No c14n bodies yet. *(committed 0f0ac2a)*
+- ☑ **2. Namespace context + C14N 1.0 (±comments).** NS-context model over etree (in-scope
+  prefix resolution); attribute/namespace C14N sort; escaping tables; document-order serializer;
+  inclusive superfluous-namespace rule. W3C c14n10 §3.1 vector. *Lands INV-C14N-DETERMINISM.*
+  Also pulled forward (per user request): `internal/xmltree.Parse` with XML §3.3.3 attribute-value
+  normalization (fuzz-tested) and DTD rejection; vendored reference specs under `docs/refs/`.
 - ☐ **3. C14N 1.1 (±comments).** `xml:lang`/`xml:space` simple inheritance, `xml:id`
   non-inheritance, `xml:base` RFC-3986 join. W3C c14n11 vectors.
 - ☐ **4. Exclusive C14N 1.0 (±comments).** Visibly-utilized emission, `PrefixList`/`#default`,
