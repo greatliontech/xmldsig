@@ -121,13 +121,17 @@ from the relevant spec section and from the plan.
   *Violation:* attacker supplies their own key in `KeyInfo` and forges a "valid" signature.
   *Lands:* chunk 8.
 - **INV-XADES-SIGNEDPROPS-COVERED** — A XAdES signature is well-formed only if `SignedProperties`
-  is covered by a `ds:Reference` carrying `Type="http://uri.etsi.org/01903#SignedProperties"`.
-  *Violation:* the signing time / signing certificate are not actually signed ⇒ tamperable.
-  *Lands:* chunk 10.
-- **INV-XADES-SIGNINGCERT-BINDING** — XAdES-BES binds the signer's certificate: either via
-  `SigningCertificate(V2)` (digest of the DER cert) or via a signed `ds:KeyInfo` reference.
-  *Violation:* certificate-substitution (swap `KeyInfo` cert, signature still "valid").
-  *Lands:* chunk 10.
+  is covered by a *validated* `ds:Reference` carrying
+  `Type="http://uri.etsi.org/01903#SignedProperties"` that resolves to the exact
+  `SignedProperties` element (not a same-typed decoy). *Violation:* the signing time / signing
+  certificate are not actually signed ⇒ tamperable. *Enforced:* chunk 10 — `VerifyXAdES`
+  (`signedPropertiesCovered`); tests `TestXAdESSignedPropertiesMustBeCovered`,
+  `TestXAdESTypedReferenceMustResolveToSignedProperties`.
+- **INV-XADES-SIGNINGCERT-BINDING** — XAdES-BES binds the signer's certificate: the
+  `SigningCertificate(V2)` `CertDigest` must equal a digest of the certificate that actually
+  verified the signature. *Violation:* certificate-substitution (e.g. swap `KeyInfo` cert for a
+  same-key sibling, signature still "valid"). *Enforced:* chunk 10 — `VerifyXAdES`
+  (`checkSigningCertificateBinding`); test `TestXAdESSigningCertBindingDetectsCertSwap`.
 - **INV-TS-IMPRINT** — Each timestamp's RFC 3161 message imprint equals the digest of the
   canonicalized octet sequence the relevant XAdES clause prescribes (e.g. T = canonicalized
   `ds:SignatureValue`). *Violation:* the timestamp proves nothing about the signature it claims to

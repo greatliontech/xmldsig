@@ -51,10 +51,12 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
 
 ## XAdES
 
-- ☐ **10. XAdES core + BES.** `QualifyingProperties`/`SignedProperties`/`SignedSignatureProperties`
-  model; `SignedProperties` reference (`Type=…01903#SignedProperties`); `SigningTime`,
-  `SigningCertificate`/`V2`; BES sign + verify. *Lands INV-XADES-SIGNEDPROPS-COVERED,
-  INV-XADES-SIGNINGCERT-BINDING.*
+- ☑ **10. XAdES core + BES.** `QualifyingProperties`/`SignedProperties`/`SignedSignatureProperties`
+  built as a `ds:Object` woven into `SignedInfo` (`Signer.XAdES`); `SignedProperties` reference
+  (`Type=…01903#SignedProperties`); `SigningTime`, `SigningCertificateV2` (default; V1 optional,
+  ESS `IssuerSerialV2` DER); BES sign + verify (`VerifyXAdES`: Target match, SignedProps covered,
+  signing-cert binding, CertDigest allow-listed). *Enforced INV-XADES-SIGNEDPROPS-COVERED,
+  INV-XADES-SIGNINGCERT-BINDING.* XSD vendoring still pending (uri.etsi.org returns 403).
 - ☐ **11. EPES + SignedDataObjectProperties.** `SignaturePolicyIdentifier`; `DataObjectFormat`,
   `CommitmentTypeIndication`, `AllDataObjects`/`IndividualDataObjects` timestamps (data-object
   timestamp imprint).

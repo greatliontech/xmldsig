@@ -46,6 +46,10 @@ type Signer struct {
 	InclusivePrefixes []string    // PrefixList; applied only when Canonicalization is exclusive c14n
 	DigestMethod      AlgorithmID // default per-reference digest; default SHA-256
 	KeyInfo           KeyInfoMode // default KeyInfoAuto
+
+	// XAdES, when non-nil, produces a XAdES-BES/EPES signature: the signed qualifying
+	// properties are woven into the same SignedInfo. Requires Certs. Nil ⇒ plain XML-DSig.
+	XAdES *XAdESProperties
 }
 
 // RefSpec describes one data object to sign.
@@ -79,6 +83,7 @@ type config struct {
 	inclusivePrefixes []string
 	digestMethod      AlgorithmID
 	keyInfo           KeyInfoMode
+	xades             *XAdESProperties
 }
 
 func (s *Signer) config() (config, error) {
@@ -90,6 +95,7 @@ func (s *Signer) config() (config, error) {
 		inclusivePrefixes: s.InclusivePrefixes,
 		digestMethod:      s.DigestMethod,
 		keyInfo:           s.KeyInfo,
+		xades:             s.XAdES,
 	}
 	if c.key == nil {
 		return c, errors.New("xmldsig: Signer.Key is nil")
@@ -193,6 +199,16 @@ func (s *Signer) Sign(doc *etree.Document, req *Request) (*etree.Element, error)
 	if len(req.References) == 0 {
 		return nil, errors.New("xmldsig: request has no references")
 	}
+	if cfg.xades != nil {
+		// Augment a copy so the caller's Request is never mutated (it stays reusable).
+		working := *req
+		working.References = append([]RefSpec(nil), req.References...)
+		working.Objects = append([]*etree.Element(nil), req.Objects...)
+		if err := augmentRequestForXAdES(cfg, &working); err != nil {
+			return nil, err
+		}
+		req = &working
+	}
 	parent := req.Parent
 	if parent == nil {
 		parent = doc.Root()
@@ -282,7 +298,13 @@ func (s *Signer) SignEnveloping(data *etree.Element) (*etree.Element, error) {
 		DigestMethod: cfg.digestMethod,
 		Type:         string(refTypeObject),
 	}
-	sigEl := buildSignatureSkeleton(cfg, &Request{References: []RefSpec{ref}, Objects: []*etree.Element{obj}})
+	req := &Request{References: []RefSpec{ref}, Objects: []*etree.Element{obj}}
+	if cfg.xades != nil {
+		if err := augmentRequestForXAdES(cfg, req); err != nil {
+			return nil, err
+		}
+	}
+	sigEl := buildSignatureSkeleton(cfg, req)
 	doc := etree.NewDocument()
 	doc.SetRoot(sigEl)
 	if err := s.signInPlace(doc, sigEl, cfg); err != nil {
