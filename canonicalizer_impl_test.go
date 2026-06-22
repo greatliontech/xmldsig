@@ -77,12 +77,30 @@ func TestCanonicalizeAttributeValueNormalization(t *testing.T) {
 	}
 }
 
+func TestCanonicalizerC14N11Works(t *testing.T) {
+	c, err := NewCanonicalizer(AlgC14N11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := etree.NewDocument()
+	if err := doc.ReadFromString(`<e z="2" a="1"/>`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Canonicalize(doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<e a="1" z="2"></e>`; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestCanonicalizerUnimplementedVariantsErrorClearly(t *testing.T) {
-	// The factory recognizes all six URIs, but the 1.1 and exclusive engines land in
-	// chunks 3-4; until then they must error explicitly, never produce wrong octets.
+	// The factory recognizes all six URIs, but the exclusive engine lands in chunk 4; until
+	// then it must error explicitly, never produce wrong octets.
 	doc := etree.NewDocument()
 	_ = doc.ReadFromString(`<a/>`)
-	for _, id := range []AlgorithmID{AlgC14N11, AlgExcC14N, AlgExcC14NWithComments} {
+	for _, id := range []AlgorithmID{AlgExcC14N, AlgExcC14NWithComments} {
 		c, err := NewCanonicalizer(id)
 		if err != nil {
 			t.Fatalf("NewCanonicalizer(%q): %v", id, err)

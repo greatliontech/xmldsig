@@ -18,8 +18,8 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   inclusive superfluous-namespace rule. W3C c14n10 §3.1 vector. *Lands INV-C14N-DETERMINISM.*
   Also pulled forward (per user request): `internal/xmltree.Parse` with XML §3.3.3 attribute-value
   normalization (fuzz-tested) and DTD rejection; vendored reference specs under `docs/refs/`.
-- ☐ **3. C14N 1.1 (±comments).** `xml:lang`/`xml:space` simple inheritance, `xml:id`
-  non-inheritance, `xml:base` RFC-3986 join. W3C c14n11 vectors.
+- ☑ **3. C14N 1.1 (±comments).** `xml:lang`/`xml:space` simple inheritance, `xml:id`
+  non-inheritance, `xml:base` modified-RFC-3986 join (§2.4 vectors). V10/V11 equivalence pinned.
 - ☐ **4. Exclusive C14N 1.0 (±comments).** Visibly-utilized emission, `PrefixList`/`#default`,
   no `xml:*` import. Exclusive + relocation vectors. *Lands INV-C14N-NS-MINIMAL.*
 - ☐ **5. Signature data model.** Structs + etree (de)serialization for `Signature`, `SignedInfo`,

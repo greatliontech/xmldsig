@@ -168,13 +168,23 @@ func (s *serializer) renderNamespaces(elScope, rendered nsMap) nsMap {
 	return childRendered
 }
 
-// writeAttributes emits the (non-namespace) attribute axis in canonical order. At the
-// apex of a subset, inherited xml:* attributes are folded in per the version's rules.
+// writeAttributes emits the (non-namespace) attribute axis in canonical order. At the apex
+// of a subset, xml:* attributes inherited from out-of-set ancestors are folded in per the
+// version's rules (V10 simple-inherits all; V11 categorizes — see apexXMLFixup).
 func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bool) {
+	var add []etree.Attr
+	var suppress map[string]bool
+	if isApex {
+		add, suppress = s.apexXMLFixup(el)
+	}
+
 	var attrs []c14nAttr
 	for _, a := range el.Attr {
 		if _, _, ok := isNamespaceDecl(a); ok {
 			continue
+		}
+		if a.Space == "xml" && suppress[a.Key] {
+			continue // replaced by a fixed-up value in add
 		}
 		uri := ""
 		if a.Space != "" {
@@ -182,13 +192,10 @@ func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bo
 		}
 		attrs = append(attrs, c14nAttr{uri: uri, local: a.Key, qname: qname(a.Space, a.Key), value: a.Value})
 	}
-	if isApex {
-		for _, a := range s.inheritedXMLAttrs(el) {
-			attrs = append(attrs, c14nAttr{
-				uri: xmlNamespaceURI, local: a.Key, qname: qname("xml", a.Key), value: a.Value,
-			})
-		}
+	for _, a := range add {
+		attrs = append(attrs, c14nAttr{uri: xmlNamespaceURI, local: a.Key, qname: qname("xml", a.Key), value: a.Value})
 	}
+
 	sortC14NAttrs(attrs)
 	for _, a := range attrs {
 		s.writeByte(' ')
@@ -199,11 +206,45 @@ func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bo
 	}
 }
 
-// inheritedXMLAttrs returns the xml:* attributes inherited onto an apex element from its
-// out-of-set ancestors. Under Canonical XML 1.0 every xml:* attribute is simple-
-// inheritable: the nearest ancestor value of each name not already present on the apex is
-// supplied. (V11's categorized handling lands in chunk 3.)
-func (s *serializer) inheritedXMLAttrs(el *etree.Element) []etree.Attr {
+// apexXMLFixup computes the xml:* attribute fix-up applied at an apex element whose
+// ancestors are out of the node-set. It returns the attributes to add and the set of the
+// apex's own xml:* local names to suppress (replaced by an added value).
+//
+// V10 (legacy): every xml:* attribute is simple-inheritable — the nearest ancestor value of
+// each name not already on the apex is supplied; nothing is suppressed.
+//
+// V11: xml:lang and xml:space are simple-inheritable; xml:id is not inherited; xml:base is
+// joined from omitted-ancestor values and the apex's own via joinXMLBase (replacing the
+// apex's own); any other xml:* attribute is treated as ordinary (not inherited).
+func (s *serializer) apexXMLFixup(el *etree.Element) (add []etree.Attr, suppress map[string]bool) {
+	suppress = map[string]bool{}
+	if s.opts.Version != V11 {
+		return s.inheritedXMLAttrsV10(el), suppress
+	}
+	for _, name := range []string{"lang", "space"} {
+		if hasXMLAttr(el, name) {
+			continue
+		}
+		if v, ok := nearestAncestorXMLAttr(el, name); ok {
+			add = append(add, etree.Attr{Space: "xml", Key: name, Value: v})
+		}
+	}
+	// xml:base fix-up: only if at least one omitted ancestor carried xml:base.
+	if bases := ancestorXMLBases(el); len(bases) > 0 {
+		if own, ok := ownXMLAttr(el, "base"); ok {
+			bases = append(bases, own)
+		}
+		suppress["base"] = true // the apex's own xml:base is replaced (or dropped)
+		if joined := joinXMLBase(bases); joined != "" {
+			add = append(add, etree.Attr{Space: "xml", Key: "base", Value: joined})
+		}
+	}
+	return add, suppress
+}
+
+// inheritedXMLAttrsV10 returns every xml:* attribute (nearest wins) in scope from out-of-set
+// ancestors that is not already on el — the Canonical XML 1.0 simple-inheritable behavior.
+func (s *serializer) inheritedXMLAttrsV10(el *etree.Element) []etree.Attr {
 	present := map[string]bool{}
 	for _, a := range el.Attr {
 		if a.Space == "xml" {
@@ -220,6 +261,48 @@ func (s *serializer) inheritedXMLAttrs(el *etree.Element) []etree.Attr {
 		}
 	}
 	return out
+}
+
+// hasXMLAttr reports whether el has an xml:<local> attribute.
+func hasXMLAttr(el *etree.Element, local string) bool {
+	_, ok := ownXMLAttr(el, local)
+	return ok
+}
+
+// ownXMLAttr returns el's own xml:<local> attribute value.
+func ownXMLAttr(el *etree.Element, local string) (string, bool) {
+	for _, a := range el.Attr {
+		if a.Space == "xml" && a.Key == local {
+			return a.Value, true
+		}
+	}
+	return "", false
+}
+
+// nearestAncestorXMLAttr returns the nearest ancestor's xml:<local> attribute value.
+func nearestAncestorXMLAttr(el *etree.Element, local string) (string, bool) {
+	for e := el.Parent(); e != nil; e = e.Parent() {
+		if v, ok := ownXMLAttr(e, local); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// ancestorXMLBases returns the xml:base values of el's ancestors that carry one, in document
+// order (outermost first). In the full-subtree node-set these ancestors are all omitted.
+func ancestorXMLBases(el *etree.Element) []string {
+	var rev []string
+	for e := el.Parent(); e != nil; e = e.Parent() {
+		if v, ok := ownXMLAttr(e, "base"); ok {
+			rev = append(rev, v)
+		}
+	}
+	// rev is innermost-first; reverse to document order (outermost first).
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev
 }
 
 // writeProcInst emits a processing instruction: <?target?> or <?target data?>.
