@@ -231,7 +231,7 @@ func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*V
 	for _, ref := range si.References {
 		input, err := referenceDigestInput(ref, doc, idAttrs)
 		if err != nil {
-			return nil, fmt.Errorf("xmldsig: reference %q: %w", ref.URI, err)
+			return nil, fmt.Errorf("%w: reference %q: %w", ErrSignedDataNotFound, ref.URI, err)
 		}
 		sum, err := digest(ref.DigestMethod, input)
 		if err != nil {
@@ -273,7 +273,7 @@ func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy)
 		return key, nil, nil, nil
 	}
 	if sig.KeyInfo == nil {
-		return nil, nil, nil, errors.New("xmldsig: no KeyInfo and no KeyFunc to supply a trusted key")
+		return nil, nil, nil, fmt.Errorf("%w: no KeyInfo and no KeyFunc to supply a trusted key", ErrNoSigningCertificate)
 	}
 	certs := keyInfoCertificates(sig.KeyInfo)
 	if len(certs) == 0 {
@@ -285,7 +285,7 @@ func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy)
 			}
 			return pub, nil, nil, nil
 		}
-		return nil, nil, nil, errors.New("xmldsig: KeyInfo has no trusted key (no certificate, and KeyValue not pinned in TrustedKeys)")
+		return nil, nil, nil, fmt.Errorf("%w: KeyInfo has no certificate, and KeyValue not pinned in TrustedKeys", ErrNoSigningCertificate)
 	}
 	leaf := certs[0]
 	if err := checkKeyStrength(leaf.PublicKey, policy); err != nil {

@@ -117,11 +117,24 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   enforced INV-TS-IMPRINT.* Deferred with concrete triggers: the distributed case (§5.5.2.4,
   explicit-Include) → chunk 19 (countersignatures); RenewedDigestsV2 *generation* (§5.5.3) → blocked
   on signed detached `ds:Manifest` support (a present one is already imprint-covered).
-- ☐ **17. Baseline verification + profiles.** Per-level validation orchestration (cert path from
-  the KeyInfo∪SigningCertificate∪CertificateValues union, ref/value resolution completeness per
-  `docs/issues/blt-ref-resolution-completeness.md`, revocation status + OCSP/CRL fetching helpers,
-  timestamp imprint + chain, policy matching, historical-time validation per EN 319 132 /
-  EN 319 102-1); the B-B/B-T/B-LT/B-LTA profile presets (`Signer`/`Policy` configs).
+- **17. Baseline verification + the full EN 319 102-1 SVA** *(user-chosen: faithful status-indication
+  model — PASSED/FAILED/INDETERMINATE + sub-indications, the §5.3/§5.5/§5.6 processes, a structured
+  ValidationReport)*. Decomposed into sub-chunks, each its own commit + review:
+  - ☑ **17a. Status model + Basic Signature validation (§5.3).** `Indication`/`SubIndication` +
+    `ValidationReport` (§5.1.3); the building blocks Format Checking (§5.2.2), Identification of the
+    signing certificate (§5.2.3), Cryptographic verification (§5.2.7), SAV (§5.2.8) composed into the
+    §5.3 Basic process over the existing `Verify`; map outcomes to sub-indications (FORMAT_FAILURE,
+    HASH_FAILURE, SIG_CRYPTO_FAILURE, SIGNED_DATA_NOT_FOUND, NO_SIGNING_CERTIFICATE_FOUND,
+    CRYPTO_CONSTRAINTS_FAILURE_NO_POE).
+  - ☐ **17b. X.509 certificate validation (§5.2.6) + revocation freshness (§5.2.5).** Path from the
+    KeyInfo∪SigningCertificate∪CertificateValues union; revocation from embedded CRLs/OCSP;
+    REVOKED/EXPIRED/OUT_OF_BOUNDS(_NO_POE) sub-indications; ref/value resolution completeness (closes
+    `docs/issues/blt-ref-resolution-completeness.md`).
+  - ☐ **17c. Validation with Time / LTV (§5.5) + time-stamp validation (§5.4) + POE.** POE from
+    SignatureTimeStamps; past/historical-time validation; the §5.5 process.
+  - ☐ **17d. LTA validation (§5.6) + past-signature-validation (§5.6.2.4) + ArchiveTimeStamp POE chain.**
+  - ☐ **17e. Baseline profile conformance (EN 319 132-1 §6.3 Table 2).** Per-level present/absent/
+    conditioned rules as a Conformance Checker feeding SAV; the B-B/B-T/B-LT/B-LTA presets.
 
 ## Transforms & extras
 

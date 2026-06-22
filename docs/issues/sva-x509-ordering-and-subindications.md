@@ -1,0 +1,44 @@
+# SVA X.509 building block: crypto-before-chain ordering + richer sub-indications
+
+**Lands: 17b**
+
+Surfaced by the chunk-17a adversarial review (findings M2, L1, and the residual of H2). These all live
+in the **X.509 Certificate Validation building block (EN 319 102-1 §5.2.6)** and the §5.3 step-5(f)
+ordering, which 17b implements — so they are fixed there, faithfully, not patched into 17a.
+
+## M2 — report cryptographic verification result before X.509 status (§5.3.4 step 5(f), NOTE 2)
+
+The core `Verify` runs `resolveKey` (which calls `leaf.Verify`, the X.509 chain validation) **before**
+`verifyValue` (the signature-value crypto check). So a signature with **both** a bad SignatureValue
+**and** an untrusted chain currently reports `INDETERMINATE/NO_CERTIFICATE_CHAIN_FOUND` — but the
+faithful §5.3 outcome is `TOTAL-FAILED/SIG_CRYPTO_FAILURE` (cryptographic failure dominates and is
+TOTAL-FAILED; §5.3.4 NOTE 2: other blocks assume crypto validation succeeded when X.509 returns an
+INDETERMINATE sub-indication). This masks a TOTAL-FAILED as INDETERMINATE. Not a false-PASS, but a
+faithfulness defect.
+
+The fix needs the leaf public key available for `verifyValue` independent of chain trust: split
+`resolveKey` into (a) extract-and-strength-check the leaf key, (b) validate the chain. Then the §5.3
+process runs crypto verification with the leaf key first; only if it PASSES does it report the X.509
+status. This is exactly the X.509 building-block work 17b does.
+
+## L1 — richer X.509 sub-indications
+
+17a maps `x509.CertificateInvalidError` to the coarse `CERTIFICATE_CHAIN_GENERAL_FAILURE`. With the
+historical-time + revocation logic 17b adds, distinguish the spec's specific outcomes:
+`REVOKED` / `REVOKED_NO_POE`, `EXPIRED` / `OUT_OF_BOUNDS_NO_POE` (cert validity vs validation time),
+`TRY_LATER` (revocation data unavailable). `CertificateInvalidError.Reason == x509.Expired` is already
+detectable; the rest come with the §5.2.5/§5.2.6 + POE work.
+
+## H2 residual — scope `ErrSignedDataNotFound`
+
+`validateReferences` currently wraps **all** `referenceDigestInput` failures with
+`ErrSignedDataNotFound` (→ SIGNED_DATA_NOT_FOUND). That is correct for URI-dereference failures, and
+unknown/disallowed transforms are pre-filtered by `checkAlgorithms`, so the realistic reach is
+dereference failures. But a *permitted* transform that errors at runtime is a processing failure, not
+"data not found". When 17b/18 refine reference processing, scope the wrap to the dereference step so a
+runtime transform failure routes to FORMAT_FAILURE rather than SIGNED_DATA_NOT_FOUND.
+
+## Disposition
+
+All three are X.509-building-block / reference-processing concerns owned by 17b; no change needed in
+17a (whose mappings are conservative — INDETERMINATE/FAILED, never a false PASS).

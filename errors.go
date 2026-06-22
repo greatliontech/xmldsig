@@ -11,4 +11,10 @@ var (
 	ErrDigestMismatch = errors.New("xmldsig: reference digest mismatch")
 	// ErrAlgorithmNotAllowed indicates a declared algorithm is not on the verifier allowlist.
 	ErrAlgorithmNotAllowed = errors.New("xmldsig: algorithm not allowed")
+	// ErrSignedDataNotFound indicates a Reference's signed data could not be obtained or processed
+	// (e.g. an unresolvable URI). Maps to EN 319 102-1 SIGNED_DATA_NOT_FOUND.
+	ErrSignedDataNotFound = errors.New("xmldsig: signed data not found")
+	// ErrNoSigningCertificate indicates the signing certificate could not be identified (no
+	// certificate in KeyInfo and none supplied). Maps to EN 319 102-1 NO_SIGNING_CERTIFICATE_FOUND.
+	ErrNoSigningCertificate = errors.New("xmldsig: signing certificate not found")
 )
