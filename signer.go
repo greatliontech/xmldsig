@@ -1,0 +1,389 @@
+package xmldsig
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/beevik/etree"
+)
+
+// KeyInfoMode selects what a generated ds:KeyInfo contains.
+type KeyInfoMode int
+
+const (
+	// KeyInfoAuto includes the certificate chain as X509Data when Certs is set, else nothing.
+	KeyInfoAuto KeyInfoMode = iota
+	// KeyInfoNone omits ds:KeyInfo entirely.
+	KeyInfoNone
+	// KeyInfoX509Certificate includes the certificate chain as ds:X509Data/ds:X509Certificate.
+	KeyInfoX509Certificate
+)
+
+// Signer holds the key, certificate chain, and algorithm configuration for producing
+// signatures; it is reused across documents. Zero-valued algorithm fields take secure
+// defaults (exclusive c14n for SignedInfo, SHA-256 digests, a signature method derived from
+// the key). The XAdES surface (signed properties, levels) lands in chunks 10+.
+type Signer struct {
+	Key   crypto.PrivateKey   // RSA, ECDSA, or Ed25519 private key
+	Certs []*x509.Certificate // leaf certificate first; optional for plain XML-DSig
+
+	SignatureMethod   AlgorithmID // default derived from Key
+	Canonicalization  AlgorithmID // SignedInfo c14n; default exclusive c14n
+	InclusivePrefixes []string    // PrefixList; applied only when Canonicalization is exclusive c14n
+	DigestMethod      AlgorithmID // default per-reference digest; default SHA-256
+	KeyInfo           KeyInfoMode // default KeyInfoAuto
+}
+
+// RefSpec describes one data object to sign.
+type RefSpec struct {
+	URI          string          // "" whole document, "#id" same-document
+	Transforms   []TransformSpec // ordered transform chain
+	DigestMethod AlgorithmID     // default = Signer.DigestMethod
+	Type         string          // optional ds:Reference/@Type
+	Id           string          // optional ds:Reference/@Id
+}
+
+// TransformSpec is one transform in a reference's chain.
+type TransformSpec struct {
+	Algorithm         AlgorithmID
+	InclusivePrefixes []string // PrefixList for the exclusive-c14n transform
+}
+
+// Request fully describes a signature for the general Sign entry point.
+type Request struct {
+	Id         string           // ds:Signature/@Id (optional)
+	References []RefSpec        // at least one
+	Objects    []*etree.Element // ds:Object payloads to embed (e.g. enveloping data, XAdES props)
+	Parent     *etree.Element   // element to append the Signature to; nil => document root
+}
+
+type config struct {
+	key               crypto.PrivateKey
+	certs             []*x509.Certificate
+	signatureMethod   AlgorithmID
+	canonicalization  AlgorithmID
+	inclusivePrefixes []string
+	digestMethod      AlgorithmID
+	keyInfo           KeyInfoMode
+}
+
+func (s *Signer) config() (config, error) {
+	c := config{
+		key:               s.Key,
+		certs:             s.Certs,
+		signatureMethod:   s.SignatureMethod,
+		canonicalization:  s.Canonicalization,
+		inclusivePrefixes: s.InclusivePrefixes,
+		digestMethod:      s.DigestMethod,
+		keyInfo:           s.KeyInfo,
+	}
+	if c.key == nil {
+		return c, errors.New("xmldsig: Signer.Key is nil")
+	}
+	if c.signatureMethod == "" {
+		m, err := defaultSignatureMethod(c.key)
+		if err != nil {
+			return c, err
+		}
+		c.signatureMethod = m
+	}
+	if c.canonicalization == "" {
+		c.canonicalization = AlgExcC14N
+	}
+	if c.digestMethod == "" {
+		c.digestMethod = AlgSHA256
+	}
+	if len(c.certs) > 0 {
+		if err := checkCertKeyMatch(c.certs[0], c.key); err != nil {
+			return c, err
+		}
+	}
+	if c.keyInfo == KeyInfoAuto {
+		if len(c.certs) > 0 {
+			c.keyInfo = KeyInfoX509Certificate
+		} else {
+			c.keyInfo = KeyInfoNone
+		}
+	}
+	return c, nil
+}
+
+// checkCertKeyMatch verifies that the leaf certificate's public key corresponds to the
+// signing key, so the produced signature actually verifies against the embedded certificate.
+func checkCertKeyMatch(cert *x509.Certificate, key crypto.PrivateKey) error {
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return fmt.Errorf("xmldsig: signing key %T does not implement crypto.Signer", key)
+	}
+	pub, ok := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok {
+		return fmt.Errorf("xmldsig: certificate public key %T cannot be compared to the signing key", cert.PublicKey)
+	}
+	if !pub.Equal(signer.Public()) {
+		return errors.New("xmldsig: leaf certificate public key does not match the signing key")
+	}
+	return nil
+}
+
+// defaultSignatureMethod derives a signature method URI from the private key type, pairing
+// ECDSA curves with a matching SHA-2 digest.
+func defaultSignatureMethod(key crypto.PrivateKey) (AlgorithmID, error) {
+	switch k := key.(type) {
+	case *rsa.PrivateKey:
+		return AlgRSASHA256, nil
+	case *ecdsa.PrivateKey:
+		switch k.Curve {
+		case elliptic.P384():
+			return AlgECDSASHA384, nil
+		case elliptic.P521():
+			return AlgECDSASHA512, nil
+		default:
+			return AlgECDSASHA256, nil
+		}
+	case ed25519.PrivateKey:
+		return AlgEd25519, nil
+	default:
+		return "", fmt.Errorf("xmldsig: unsupported private key type %T", key)
+	}
+}
+
+// Sign builds a ds:Signature for req, appends it under req.Parent (or the document root),
+// fills every reference digest and the signature value, and returns the Signature element.
+// The document is mutated in place; serialize it to emit the signed XML.
+func (s *Signer) Sign(doc *etree.Document, req *Request) (*etree.Element, error) {
+	cfg, err := s.config()
+	if err != nil {
+		return nil, err
+	}
+	if len(req.References) == 0 {
+		return nil, errors.New("xmldsig: request has no references")
+	}
+	parent := req.Parent
+	if parent == nil {
+		parent = doc.Root()
+		if parent == nil {
+			return nil, errors.New("xmldsig: document has no root element")
+		}
+	}
+	sigEl := buildSignatureSkeleton(cfg, req)
+	parent.AddChild(sigEl)
+	if err := s.signInPlace(doc, sigEl, cfg); err != nil {
+		parent.RemoveChild(sigEl)
+		return nil, err
+	}
+	return sigEl, nil
+}
+
+// SignEnveloped signs target (or, when target is the document root, the whole document) and
+// appends the Signature as the last child of target, using the enveloped-signature transform
+// plus the signer's canonicalization.
+//
+// Note: a whole-document enveloped signature (URI="") digests everything except its own
+// Signature. Adding a second whole-document enveloped signature afterwards therefore changes
+// the first signature's digest input and invalidates it. For multiple signatures, sign
+// distinct elements by Id or use detached signatures.
+func (s *Signer) SignEnveloped(doc *etree.Document, target *etree.Element) (*etree.Element, error) {
+	cfg, err := s.config()
+	if err != nil {
+		return nil, err
+	}
+	uri := ""
+	if target != doc.Root() {
+		id := target.SelectAttrValue(attrID, "")
+		if id == "" {
+			return nil, errors.New("xmldsig: enveloped target needs an Id, or sign the document root with URI=\"\"")
+		}
+		uri = "#" + id
+	}
+	ref := RefSpec{
+		URI: uri,
+		Transforms: []TransformSpec{
+			{Algorithm: AlgEnvelopedSignature},
+			{Algorithm: cfg.canonicalization, InclusivePrefixes: cfg.inclusivePrefixes},
+		},
+		DigestMethod: cfg.digestMethod,
+	}
+	return s.Sign(doc, &Request{References: []RefSpec{ref}, Parent: target})
+}
+
+// SignDetached signs the given references (typically same-document "#id" siblings) and places
+// the Signature at the document root. Each reference defaults to the signer's canonicalization
+// transform and digest method when unset.
+func (s *Signer) SignDetached(doc *etree.Document, refs ...RefSpec) (*etree.Element, error) {
+	cfg, err := s.config()
+	if err != nil {
+		return nil, err
+	}
+	if len(refs) == 0 {
+		return nil, errors.New("xmldsig: SignDetached requires at least one reference")
+	}
+	for i := range refs {
+		if refs[i].DigestMethod == "" {
+			refs[i].DigestMethod = cfg.digestMethod
+		}
+		if len(refs[i].Transforms) == 0 {
+			refs[i].Transforms = []TransformSpec{{Algorithm: cfg.canonicalization, InclusivePrefixes: cfg.inclusivePrefixes}}
+		}
+	}
+	return s.Sign(doc, &Request{References: refs, Parent: doc.Root()})
+}
+
+// SignEnveloping wraps data in a ds:Object inside a new enveloping Signature (the Signature is
+// the root), signs the Object, and returns the Signature element.
+func (s *Signer) SignEnveloping(data *etree.Element) (*etree.Element, error) {
+	cfg, err := s.config()
+	if err != nil {
+		return nil, err
+	}
+	objID := genID("object")
+	obj := etree.NewElement("Object")
+	obj.Space = "ds"
+	obj.CreateAttr(attrID, objID)
+	obj.AddChild(data.Copy())
+
+	ref := RefSpec{
+		URI:          "#" + objID,
+		Transforms:   []TransformSpec{{Algorithm: cfg.canonicalization, InclusivePrefixes: cfg.inclusivePrefixes}},
+		DigestMethod: cfg.digestMethod,
+		Type:         string(refTypeObject),
+	}
+	sigEl := buildSignatureSkeleton(cfg, &Request{References: []RefSpec{ref}, Objects: []*etree.Element{obj}})
+	doc := etree.NewDocument()
+	doc.SetRoot(sigEl)
+	if err := s.signInPlace(doc, sigEl, cfg); err != nil {
+		return nil, err
+	}
+	return sigEl, nil
+}
+
+const refTypeObject AlgorithmID = "http://www.w3.org/2000/09/xmldsig#Object"
+
+// signInPlace fills the digests of an already-placed Signature's references, then
+// canonicalizes its SignedInfo and signs it (INV-SIGNEDINFO-C14N-BEFORE-VERIFY).
+func (s *Signer) signInPlace(doc *etree.Document, sigEl *etree.Element, cfg config) error {
+	if err := fillDigests(doc, sigEl); err != nil {
+		return err
+	}
+	return fillSignatureValue(doc, sigEl, cfg)
+}
+
+func fillDigests(doc *etree.Document, sigEl *etree.Element) error {
+	si := childElem(sigEl, NamespaceDS, elemSignedInfo)
+	for _, refEl := range childElems(si, NamespaceDS, elemReference) {
+		ref, err := parseReference(refEl)
+		if err != nil {
+			return err
+		}
+		input, err := referenceDigestInput(ref, doc)
+		if err != nil {
+			return fmt.Errorf("xmldsig: reference %q: %w", ref.URI, err)
+		}
+		sum, err := digest(ref.DigestMethod, input)
+		if err != nil {
+			return err
+		}
+		childElem(refEl, NamespaceDS, elemDigestValue).SetText(base64.StdEncoding.EncodeToString(sum))
+	}
+	return nil
+}
+
+func fillSignatureValue(doc *etree.Document, sigEl *etree.Element, cfg config) error {
+	si := childElem(sigEl, NamespaceDS, elemSignedInfo)
+	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si}, cfg.canonicalization, cfg.inclusivePrefixes)
+	if err != nil {
+		return err
+	}
+	sigValue, err := signValue(cfg.signatureMethod, cfg.key, c14n)
+	if err != nil {
+		return err
+	}
+	childElem(sigEl, NamespaceDS, elemSignatureValue).SetText(base64.StdEncoding.EncodeToString(sigValue))
+	return nil
+}
+
+// buildSignatureSkeleton constructs the ds:Signature element with placeholder DigestValue and
+// SignatureValue, ready for signInPlace to fill once it is positioned in the tree.
+func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
+	sig := etree.NewElement("Signature")
+	sig.Space = "ds"
+	sig.CreateAttr("xmlns:ds", NamespaceDS)
+	if req.Id != "" {
+		sig.CreateAttr(attrID, req.Id)
+	}
+
+	si := sig.CreateElement("ds:SignedInfo")
+	cm := si.CreateElement("ds:CanonicalizationMethod")
+	cm.CreateAttr(attrAlgorithm, string(cfg.canonicalization))
+	addInclusiveNamespaces(cm, cfg.canonicalization, cfg.inclusivePrefixes)
+	sm := si.CreateElement("ds:SignatureMethod")
+	sm.CreateAttr(attrAlgorithm, string(cfg.signatureMethod))
+
+	for _, r := range req.References {
+		refEl := si.CreateElement("ds:Reference")
+		if r.Id != "" {
+			refEl.CreateAttr(attrID, r.Id)
+		}
+		refEl.CreateAttr(attrURI, r.URI)
+		if r.Type != "" {
+			refEl.CreateAttr(attrType, r.Type)
+		}
+		if len(r.Transforms) > 0 {
+			ts := refEl.CreateElement("ds:Transforms")
+			for _, t := range r.Transforms {
+				te := ts.CreateElement("ds:Transform")
+				te.CreateAttr(attrAlgorithm, string(t.Algorithm))
+				addInclusiveNamespaces(te, t.Algorithm, t.InclusivePrefixes)
+			}
+		}
+		dm := refEl.CreateElement("ds:DigestMethod")
+		digestMethod := r.DigestMethod
+		if digestMethod == "" {
+			digestMethod = cfg.digestMethod
+		}
+		dm.CreateAttr(attrAlgorithm, string(digestMethod))
+		refEl.CreateElement("ds:DigestValue")
+	}
+
+	sig.CreateElement("ds:SignatureValue")
+
+	if cfg.keyInfo == KeyInfoX509Certificate && len(cfg.certs) > 0 {
+		ki := sig.CreateElement("ds:KeyInfo")
+		x509Data := ki.CreateElement("ds:X509Data")
+		for _, cert := range cfg.certs {
+			x509Data.CreateElement("ds:X509Certificate").SetText(base64.StdEncoding.EncodeToString(cert.Raw))
+		}
+	}
+
+	for _, obj := range req.Objects {
+		sig.AddChild(obj)
+	}
+	return sig
+}
+
+// addInclusiveNamespaces appends an exclusive-c14n InclusiveNamespaces PrefixList element when
+// the algorithm is exclusive c14n and a prefix list is given.
+func addInclusiveNamespaces(parent *etree.Element, alg AlgorithmID, prefixes []string) {
+	if len(prefixes) == 0 || (alg != AlgExcC14N && alg != AlgExcC14NWithComments) {
+		return
+	}
+	in := parent.CreateElement("ec:InclusiveNamespaces")
+	in.CreateAttr("xmlns:ec", namespaceExcC14N)
+	in.CreateAttr(attrPrefixList, strings.Join(prefixes, " "))
+}
+
+// genID returns a short unique identifier with the given prefix.
+func genID(prefix string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "-" + hex.EncodeToString(b[:])
+}

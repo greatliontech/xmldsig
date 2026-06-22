@@ -107,8 +107,13 @@ silent gap.
 Supported, but the verifier treats an HMAC result as *message authentication only*, never signer
 identity (see security.md).
 
-**Canonicalization methods:** all six URIs from canonicalization.md §1. Default for `SignedInfo`
-when the caller does not choose: **C14N 1.1** (the core1 default).
+**Canonicalization methods:** all six URIs from canonicalization.md §1. **Default for
+`SignedInfo` when the caller does not choose: Exclusive C14N 1.0.** xmldsig-core1 names C14N 1.1
+as its baseline, but this library defaults `SignedInfo` (and the per-reference data transform)
+to exclusive c14n deliberately: exclusive canonicalization is relocation-stable
+(INV-C14N-NS-MINIMAL), so a signature survives being moved into a different XML context, and it
+is the canonicalization XAdES, SAML, and the e-invoicing profiles use in practice. Any of the
+six methods may be selected explicitly; this is only the default.
 
 ## 7. KeyInfo content model
 

@@ -32,9 +32,11 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   octets, explicit kind; implicit Canonical XML 1.0), c14n transforms, base64, enveloped-signature
   (c14n subtree exclusion). *Lands INV-DIGEST-OVER-TRANSFORMED.* XPath/XPath-2/XSLT deferred to
   chunk 18 (`docs/issues/transforms-xpath-xslt.md`).
-- ☐ **7. Signing (core).** Build `SignedInfo`, per-reference digest, canonicalize + sign;
-  enveloped / enveloping / detached packaging; multiple references; all sign algorithms. *Lands
-  INV-SIGNEDINFO-C14N-BEFORE-VERIFY (sign side), INV-ECDSA-P1363 enforcement.*
+- ☑ **7. Signing (core).** etree-native `Signer` (+ defaults, cert/key consistency check);
+  general `Sign` + `SignEnveloped`/`SignEnveloping`/`SignDetached`; per-reference digest,
+  canonicalize + sign; multiple references; RSA/ECDSA/Ed25519. **Signatures independently verified
+  with openssl + from-scratch Go.** *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (sign), INV-ECDSA-P1363.*
+  Decision: SignedInfo default c14n = **exclusive** (relocation-stable; spec §6 amended).
 - ☐ **8. Verification (core).** Reference + signature validation; algorithm allowlist; KeyInfo
   extraction with trust binding; signature-wrapping defenses (duplicate-ID, node-set identity).
   *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS, INV-ALG-ALLOWLIST,
