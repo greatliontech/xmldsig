@@ -131,7 +131,10 @@ This is the property that makes exclusive output stable under relocating a subtr
 
 - XML declaration, DOCTYPE, and the internal/external subset are omitted.
 - Whitespace outside the document element is discarded except the `#xA` separators in §2.
-- DTD-default attributes (`ATTLIST`) are added as a validating processor would (appear in output).
+- DTD-default attributes (`ATTLIST`) and attribute-type-aware normalization (NMTOKENS/ID vs
+  CDATA) are **not** applied — `encoding/xml` does not process the DTD, and DTDs are rejected by
+  default anyway (docs/issues/dtd-default-attributes.md). A validating processor would add them;
+  this library does not.
 - Parsed entities are expanded inline. Empty elements are always `<e></e>`.
 - A canonical form of a strict subset need not be well-formed XML (e.g. an apex `xmlns=""`).
 

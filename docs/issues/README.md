@@ -6,3 +6,4 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 | Issue | Lands | Summary |
 |---|---|---|
 | [dsa-verify](dsa-verify.md) | 8 | DSA verify-only signature method, deferred to the verification chunk |
+| [dtd-default-attributes](dtd-default-attributes.md) | when DTD parsing added | DTD ATTLIST defaults & type-aware normalization not applied (encoding/xml limit) |
