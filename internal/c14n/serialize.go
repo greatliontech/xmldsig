@@ -112,6 +112,9 @@ func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isA
 	for _, child := range el.Child {
 		switch c := child.(type) {
 		case *etree.Element:
+			if s.opts.Excluded[c] {
+				continue // excluded subtree (e.g. the enveloped ds:Signature)
+			}
 			s.element(c, elScope, childRendered, false)
 		case *etree.CharData:
 			s.writeEscapedText(c.Data)

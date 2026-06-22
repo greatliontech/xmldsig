@@ -57,8 +57,9 @@ the signature is checked (INV-SIGNEDINFO-C14N-BEFORE-VERIFY).
 - Transforms form an ordered pipeline; output of step *n* feeds step *n+1*; each step consumes/
   produces a node-set or octets.
 - **Node-set → octets** conversion (when the next step or the digest needs octets and no explicit
-  c14n transform is present) uses **Canonical XML** (implicit c14n). The digest is over the final
-  octets; `DigestValue` is always base64.
+  c14n transform is present) uses **Canonical XML 1.0** (implicit c14n) — the default mandated by
+  xmldsig-core1 §4.3.3.2, not exclusive c14n. The digest is over the final octets; `DigestValue`
+  is always base64.
 
 ## 5. Transforms (URIs)
 

@@ -32,6 +32,11 @@ type Options struct {
 	// (and the token "#default" for the default namespace) given inclusive treatment.
 	// Ignored for V10/V11.
 	InclusivePrefixes []string
+	// Excluded removes element subtrees from the node-set: an element in this set, and its
+	// descendants, produce no output (their context still does not propagate to siblings).
+	// Used by the enveloped-signature transform to remove the ds:Signature. A nil map
+	// excludes nothing.
+	Excluded map[*etree.Element]bool
 }
 
 // nsMap maps a namespace prefix to its bound URI. The empty-string key is the default

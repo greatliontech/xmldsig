@@ -33,6 +33,9 @@ func Canonicalize(opts Options, nodes ...*etree.Element) ([]byte, error) {
 		if n == nil {
 			return nil, errors.New("c14n: nil element in node-set")
 		}
+		if opts.Excluded[n] {
+			continue
+		}
 		s.element(n, inheritedScope(n), nsMap{}, true)
 	}
 	return s.buf, nil
@@ -53,8 +56,11 @@ func CanonicalizeDocument(opts Options, doc *etree.Document) ([]byte, error) {
 	for _, tok := range doc.Child {
 		switch t := tok.(type) {
 		case *etree.Element:
-			s.element(t, nsMap{}, nsMap{}, true)
 			passedRoot = true
+			if opts.Excluded[t] {
+				continue
+			}
+			s.element(t, nsMap{}, nsMap{}, true)
 		case *etree.ProcInst:
 			if t.Target == "xml" {
 				continue // the XML declaration is omitted from canonical output

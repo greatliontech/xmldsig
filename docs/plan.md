@@ -28,9 +28,10 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   (skeleton)/`Object`/`Manifest`/`SignatureProperties`; exactly-one cardinality enforced
   (anti-wrapping); ID resolution with duplicate-ID hard error (INV-DUP-ID-REJECTED). Also fixed
   adjacent: parser now sets `PreserveDuplicateAttrs` and c14n attribute sort is stable.
-- ☐ **6. Reference processing + transforms.** Transform pipeline (node-set ⇄ octets, implicit
-  c14n), c14n transforms, base64 transform, enveloped-signature transform. *Lands
-  INV-DIGEST-OVER-TRANSFORMED.* XPath/XPath-2/XSLT deferred to chunk 18 (issue-doc filed).
+- ☑ **6. Reference processing + transforms.** Transform pipeline (`dataObject` = node-set XOR
+  octets, explicit kind; implicit Canonical XML 1.0), c14n transforms, base64, enveloped-signature
+  (c14n subtree exclusion). *Lands INV-DIGEST-OVER-TRANSFORMED.* XPath/XPath-2/XSLT deferred to
+  chunk 18 (`docs/issues/transforms-xpath-xslt.md`).
 - ☐ **7. Signing (core).** Build `SignedInfo`, per-reference digest, canonicalize + sign;
   enveloped / enveloping / detached packaging; multiple references; all sign algorithms. *Lands
   INV-SIGNEDINFO-C14N-BEFORE-VERIFY (sign side), INV-ECDSA-P1363 enforcement.*

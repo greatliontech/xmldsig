@@ -7,3 +7,4 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 |---|---|---|
 | [dsa-verify](dsa-verify.md) | 8 | DSA verify-only signature method, deferred to the verification chunk |
 | [dtd-default-attributes](dtd-default-attributes.md) | when DTD parsing added | DTD ATTLIST defaults & type-aware normalization not applied (encoding/xml limit) |
+| [transforms-xpath-xslt](transforms-xpath-xslt.md) | 18 | XPath / XPath Filter 2.0 deferred; XSLT refused by default |
