@@ -97,6 +97,11 @@ type Verifier struct {
 	// signature INDETERMINATE/TRY_LATER. When false (default), a known revocation still fails, but
 	// absent/stale data does not (lenient, suitable for signatures without embedded revocation data).
 	RequireRevocation bool
+	// RequireBaseline, when non-nil, requires the signature to structurally conform to the given
+	// EN 319 132-1 baseline level (Table 2); a non-conforming signature makes ValidateSignature return
+	// INDETERMINATE/SIG_CONSTRAINTS_FAILURE (§5.2.8 Signature Acceptance Validation). Nil ⇒ no
+	// baseline-conformance requirement.
+	RequireBaseline *BaselineLevel
 }
 
 // Result reports what a successful verification established.

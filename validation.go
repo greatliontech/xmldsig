@@ -161,6 +161,13 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		if sub := v.checkChainRevocation(res, v.now()); sub != NoSubIndication {
 			rep.Indication, rep.SubIndication = Indeterminate, sub
 		}
+		// §5.2.8 Signature Acceptance Validation: a configured baseline-level constraint is a
+		// signature-element constraint, so a non-conforming signature is INDETERMINATE/SIG_CONSTRAINTS_FAILURE.
+		if rep.Indication == Passed && v.RequireBaseline != nil {
+			if err := CheckBaseline(sigEl, *v.RequireBaseline); err != nil {
+				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, err.Error()
+			}
+		}
 		return rep
 	}
 	ind, sub := classifyValidation(err, signingLeaf(sig))

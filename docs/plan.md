@@ -149,8 +149,15 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
     where applicable. Deferred (filed `sva-56-lta-refinements.md`): crypto-constraints sliding, the other
     §5.6.2.4 branches, the multi-archive POE chain, external revocation data, chain model, Evidence
     Records, time-stamp delay.
-  - ☐ **17e. Baseline profile conformance (EN 319 132-1 §6.3 Table 2).** Per-level present/absent/
-    conditioned rules as a Conformance Checker feeding SAV; the B-B/B-T/B-LT/B-LTA presets.
+  - ☑ **17e. Baseline profile conformance (EN 319 132-1 §6.3 Table 2).** `CheckBaseline(sigEl, level)`
+    + `DetectBaseline` (`baseline.go`): a table-driven structural conformance checker over Table 2's
+    presence/cardinality rules (shall-be-present, shall-not-be-present incl. the forbidden V1 forms and
+    v1.3.2 ArchiveTimeStamp, level-dependent forbidding of the refs/X-ts at B-LT/B-LTA, bounded
+    cardinalities). `BaselineLevel` presets B-B/B-T/B-LT/B-LTA; `Verifier.RequireBaseline` feeds SAV
+    (§5.2.8 → SIG_CONSTRAINTS_FAILURE). B-LT validation-material *completeness* (conditioned presence,
+    reqs p/t/x) is semantic — verified by the §5.6 SVA, not structurally required; `DetectBaseline` uses
+    a values-presence proxy for the B-T/B-LT distinction. Deep content rules (a–cc) are enforced by
+    other steps (SigningCertificateV2 binding) or non-structural.
 
 ## Transforms & extras
 

@@ -46,10 +46,15 @@ conversational decisions not otherwise written down.
   cert (OUT_OF_BOUNDS_NO_POE → PASSED) via the archive-timestamp POE chain + historical revocation;
   REVOCATION_OUT_OF_BOUNDS_NO_POE / NOT_YET_VALID where applicable. Deferred §5.6 cases in
   `sva-56-lta-refinements.md`. Timestamps validated independently of the (expired) signing chain.
-- **Next: 17e** (Table 2 baseline profile conformance B-B/B-T/B-LT/B-LTA), then 18 XPath; 19 countersig;
+- **17e done** (Table 2 baseline conformance): `CheckBaseline`/`DetectBaseline` (`baseline.go`) +
+  `BaselineLevel` presets + `Verifier.RequireBaseline` feeding SAV. Structural Table 2 checker;
+  B-LT material completeness stays semantic (§5.6). Note: the signer omits `SigningTime` by default —
+  a baseline-conformant signature must set `XAdESProperties.SigningTime` (the checker flags its absence).
+- **Next: 18** (XPath / XPath Filter 2.0 transforms — `transforms-xpath-xslt.md`), then 19 countersig;
   20 V2 X-timestamps. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production) and
   time-parameterized crypto constraints are the two cross-cutting blockers gating the remaining filed
-  SVA refinements (`sva-x509-ordering`, `sva-55`, `sva-56`).
+  SVA refinements (`sva-x509-ordering`, `sva-55`, `sva-56`). The full EN 319 102-1 SVA (§5.3/§5.5/§5.6)
+  + EN 319 132-1 Table 2 conformance are now landed (17a-17e).
 
 ## Spec / docs structure (changed this session)
 
