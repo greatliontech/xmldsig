@@ -3,6 +3,7 @@ package xmldsig
 import (
 	"crypto/x509"
 	"errors"
+	"time"
 
 	"github.com/beevik/etree"
 )
@@ -107,6 +108,12 @@ type ValidationReport struct {
 	XAdES *XAdESResult
 	// Chain is the validated certificate chain (leaf first) when one was established.
 	Chain []*x509.Certificate
+	// BestSignatureTime is the earliest time the signature is proven to have existed (EN 319 102-1
+	// §5.5.3 / §5.5.4): the earliest trusted SignatureTimeStamp generation time, else the current
+	// time. Set only by the §5.5 process (ValidateSignatureLTV); HasBestSignatureTime reports whether
+	// it was populated.
+	BestSignatureTime    time.Time
+	HasBestSignatureTime bool
 	// Detail is a human-readable explanation. It never carries cryptographic secrets (the
 	// underlying errors are deliberately coarse — see errors.go).
 	Detail string
@@ -151,6 +158,92 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 	}
 	ind, sub := classifyValidation(err, signingLeaf(sig))
 	return &ValidationReport{Indication: ind, SubIndication: sub, Detail: err.Error()}
+}
+
+// ValidateSignatureLTV runs the EN 319 102-1 §5.5 validation process for Signatures with Time and
+// Signatures with Long-Term Validation Material. It starts from the Basic Signature result
+// (ValidateSignature, §5.3 = step 2) and, for the recoverable INDETERMINATE outcomes, uses
+// best-signature-time — the earliest time the signature is *proven* to have existed, established by
+// the signature's trusted SignatureTimeStamp tokens — to re-judge the certificate's revocation
+// status: a revocation (or suspension) effective only AFTER best-signature-time did not apply when
+// the signature is proven to have existed, so the outcome recovers to TOTAL-PASSED (§5.5.4 step 4)a)
+// for REVOKED_*; steps 6/7 for TRY_LATER). It never turns a TOTAL-FAILED, or a non-recoverable
+// INDETERMINATE, into TOTAL-PASSED, and it recovers only when a TSA-trusted timestamp moves
+// best-signature-time before the disqualifying event.
+//
+// Scope (the rest of §5.5 is filed in docs/issues/sva-55-time-process-refinements.md, each
+// conservative — never a false PASS): NOT_YET_VALID precision (step 4)a)i/4)b), currently surfaced
+// upstream as SIG_CONSTRAINTS_FAILURE by VerifyXAdES's Annex G.2.2 timestamp-within-validity check),
+// OUT_OF_BOUNDS_NOT_REVOKED (steps 4)b/4)d, needs the §5.2.6 production), CRYPTO_CONSTRAINTS recovery
+// (step 4)c, needs time-parameterized cryptographic constraints), timestamp coherence (step 4)e),
+// time-stamp delay (step 5), and the re-run of SAV at best-signature-time (steps 8-10, a no-op under
+// the current time-independent Policy).
+func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
+	rep := v.ValidateSignature(doc, sigEl)
+	// §5.5.4 step 2: only the outcomes a proof of existence can improve are processed further. A
+	// revoked or suspended certificate can recover if the signing is proven to predate the event;
+	// everything else (TOTAL-FAILED, PASSED, the other INDETERMINATE sub-indications) is returned as
+	// the Basic process reported it.
+	recoverable := rep.Indication == Indeterminate &&
+		(rep.SubIndication == RevokedNoPOE || rep.SubIndication == RevokedCANoPOE || rep.SubIndication == TryLater)
+	if rep.Indication != Passed && !recoverable {
+		return rep
+	}
+
+	// §5.5.4 steps 1, 3: best-signature-time is the earliest trusted SignatureTimeStamp generation
+	// time, or current time when none is trusted.
+	bst := v.bestSignatureTime(doc, sigEl)
+	rep.BestSignatureTime, rep.HasBestSignatureTime = bst, true
+
+	// §5.5.4 step 4)a) / 6 / 7: re-judge the chain's revocation status at best-signature-time. With
+	// the time-aware revocation check (17c.1), a revocation/suspension effective only after
+	// best-signature-time no longer applies, so the chain clears. When it clears, recovery is to
+	// TOTAL-PASSED: the signing certificate was within its validity window at best-signature-time
+	// (VerifyXAdES's Annex G.2.2 check already required every trusted SignatureTimeStamp to fall
+	// within it, and best-signature-time is one of those times, or current time at which the Basic
+	// process validated the chain), so the NOT_YET_VALID / OUT_OF_BOUNDS sub-cases are upstream-
+	// excluded here (see the scope note).
+	if recoverable && rep.XAdES != nil && v.checkChainRevocation(rep.XAdES, bst) == NoSubIndication {
+		rep.Indication, rep.SubIndication = Passed, NoSubIndication
+	}
+	return rep
+}
+
+// bestSignatureTime returns the earliest generation time among the signature's trusted
+// SignatureTimeStamp tokens (EN 319 102-1 §5.5.4 steps 1, 3), or the current time when none is
+// trusted. The tokens are validated independently of the signing certificate's chain — a timestamp's
+// trust derives from the TSA, not the signer — so a best-signature-time is available even when the
+// signing chain has expired or been revoked. A timestamp can only LOWER best-signature-time below the
+// current time (step 3b); a future-dated token never raises it. Without configured TSA trust anchors
+// no timestamp is a trusted proof of existence (§5.4), so the current time is returned unchanged.
+func (v *Verifier) bestSignatureTime(doc *etree.Document, sigEl *etree.Element) time.Time {
+	best := v.now()
+	if v.TSARoots == nil {
+		return best
+	}
+	sig, err := ParseSignature(sigEl)
+	if err != nil {
+		return best
+	}
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	if usp == nil {
+		return best
+	}
+	for _, tsEl := range xadesChildren(usp, "SignatureTimeStamp") {
+		c14n, prefixes := timestampC14N(tsEl)
+		input, err := signatureTimeStampInput(doc, sig, c14n, prefixes)
+		if err != nil {
+			continue // §5.5.4 step 3a: imprint cannot be computed — token removed from the set
+		}
+		info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots)
+		if err != nil {
+			continue // §5.5.4 step 3b: token does not validate — removed from the set
+		}
+		if info.Time.Before(best) {
+			best = info.Time
+		}
+	}
+	return best
 }
 
 // signingLeaf returns the leaf certificate the signature presents (the first KeyInfo X509

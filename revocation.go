@@ -114,15 +114,22 @@ func hasOCSPSigningEKU(cert *x509.Certificate) bool {
 	return false
 }
 
-// isFresh implements the §5.2.5 Revocation Freshness Checker with the default maximum freshness
-// (the thisUpdate..nextUpdate interval): with that default, the data is fresh iff the validation
-// time is in [thisUpdate, nextUpdate). Without a nextUpdate the freshness cannot be determined, and
-// data not yet issued (thisUpdate in the future) is not treated as fresh.
-func isFresh(thisUpdate, nextUpdate, now time.Time) bool {
-	if nextUpdate.IsZero() || now.Before(thisUpdate) {
+// isFresh implements the §5.2.5 Revocation Freshness Checker with the default maximum freshness.
+// Step 1: with no configured maximum, the default maximum freshness is the thisUpdate..nextUpdate
+// interval; without a nextUpdate the freshness cannot be determined (→ not fresh). Step 2: the data
+// is fresh iff its issuance time (thisUpdate) is after validationTime − maxFreshness.
+//
+// The §5.2.5 predicate has NO lower bound on validationTime: with the default maximum freshness it
+// reduces to validationTime < nextUpdate. That matters for the §5.5 process, which re-checks
+// freshness at best-signature-time (§5.5.4 step 6): revocation data collected AFTER signing (the
+// normal B-LT case, thisUpdate later than best-signature-time) is still fresh with respect to
+// best-signature-time, and must not be rejected as "not yet issued".
+func isFresh(thisUpdate, nextUpdate, validationTime time.Time) bool {
+	if nextUpdate.IsZero() {
 		return false
 	}
-	return now.Before(nextUpdate)
+	maxFreshness := nextUpdate.Sub(thisUpdate)
+	return thisUpdate.After(validationTime.Add(-maxFreshness))
 }
 
 // checkChainRevocation runs the §5.2.6 step-4 revocation check over the validated chain (leaf to

@@ -1,0 +1,322 @@
+package xmldsig
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/beevik/etree"
+	"golang.org/x/crypto/ocsp"
+)
+
+// revokedOCSPAt mints an OCSP response (signed by the issuer itself) revoking serial at revokedAt,
+// fresh through revFuture.
+func revokedOCSPAt(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKey, serial *big.Int, revokedAt time.Time) []byte {
+	t.Helper()
+	tmpl := ocsp.Response{
+		Status: ocsp.Revoked, SerialNumber: serial,
+		RevokedAt: revokedAt, RevocationReason: ocsp.Unspecified,
+		ThisUpdate: revokedAt, NextUpdate: time.Unix(revFuture, 0), ProducedAt: revokedAt,
+	}
+	der, err := ocsp.CreateResponse(issuer, issuer, tmpl, issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
+// holdingCRL mints a CRL signed by issuer that suspends serial (certificateHold) at the given time.
+func holdingCRL(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKey, at time.Time, serial *big.Int) []byte {
+	t.Helper()
+	tmpl := &x509.RevocationList{
+		Number: big.NewInt(13), ThisUpdate: at, NextUpdate: time.Unix(revFuture, 0),
+		RevokedCertificateEntries: []x509.RevocationListEntry{
+			{SerialNumber: serial, RevocationTime: at, ReasonCode: crlReasonCertificateHold},
+		},
+	}
+	der, err := x509.CreateRevocationList(rand.Reader, tmpl, issuer, issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
+// btLtRevoked builds a B-T (SignatureTimeStamp at tsTime) signature over a leaf issued by a fresh CA,
+// then embeds a CRL revoking that leaf at revTime (XAdES B-LT). It returns the document, the
+// signature element, the CA roots and the TSA roots. The leaf has a wide-open validity window, so the
+// only time-sensitive factor is the revocation.
+func btLtRevoked(t *testing.T, tsTime, revTime time.Time) (*etree.Document, *etree.Element, *x509.CertPool, *x509.CertPool) {
+	t.Helper()
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
+		SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := newTestTSA(t)
+	tsa.now = tsTime
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatalf("extend T: %v", err)
+	}
+	crl := revokingCRL(t, ca, caKey, revTime, time.Unix(revFuture, 0), leaf.SerialNumber)
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	return doc, sigEl, rootsOf(ca), tsa.roots
+}
+
+// fixedNow returns a Now func pinned to t (so certificate/revocation time checks are deterministic).
+func fixedNow(sec int64) func() time.Time {
+	return func() time.Time { return time.Unix(sec, 0) }
+}
+
+const (
+	tEarly = 1600000000 // 2020-09
+	tMid   = 1660000000 // 2022-08
+	tNow   = 1690000000 // 2023-07
+	tLate  = 1730000000 // 2024-10 (after tNow)
+	// A CRL issued before best-signature-time whose nextUpdate falls between best-signature-time
+	// (tEarly) and current time (tNow): stale at tNow, fresh at tEarly.
+	tStaleThis = 1500000000 // 2017-07 (thisUpdate, before tEarly)
+	tStaleNext = 1650000000 // 2022-04 (nextUpdate, in (tEarly, tNow))
+)
+
+func TestLTVRecoversRevokedAfterTimestamp(t *testing.T) {
+	// The signature was timestamped (tEarly) BEFORE the certificate was revoked (tMid): the §5.5
+	// process recovers the INDETERMINATE/REVOKED_NO_POE to TOTAL-PASSED (EN 319 102-1 §5.5.4 step 4)a).
+	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tEarly, 0), time.Unix(tMid, 0))
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
+
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("basic: got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	rep := v.ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication != Passed {
+		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	if !rep.HasBestSignatureTime || !rep.BestSignatureTime.Equal(time.Unix(tEarly, 0)) {
+		t.Errorf("best-signature-time: got %v (set=%v), want %v", rep.BestSignatureTime, rep.HasBestSignatureTime, time.Unix(tEarly, 0))
+	}
+}
+
+func TestLTVRecoversRevokedAfterTimestampRequireRevocation(t *testing.T) {
+	// Same recovery, but with RequireRevocation: this exercises the §5.2.5 freshness re-check at
+	// best-signature-time (§5.5.4 step 6). The revoking CRL's thisUpdate (tMid) is AFTER
+	// best-signature-time (tEarly); the freshness predicate has no lower bound, so the data is fresh
+	// with respect to best-signature-time and the signature recovers to TOTAL-PASSED. (With the old
+	// future-thisUpdate guard this returned INDETERMINATE/TRY_LATER.)
+	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tEarly, 0), time.Unix(tMid, 0))
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, RequireRevocation: true, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTV+RequireRevocation: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTVKeepsRevokedBeforeTimestamp(t *testing.T) {
+	// The certificate was revoked (tEarly) BEFORE the signature was timestamped (tMid): the signature
+	// was made with an already-revoked certificate, so the §5.5 process keeps INDETERMINATE/REVOKED
+	// (§5.5.4 step 4)a)b).
+	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tMid, 0), time.Unix(tEarly, 0))
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
+	rep := v.ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTVNoRecoveryWithoutTrustedTimestamp(t *testing.T) {
+	doc, sigEl, roots, _ := btLtRevoked(t, time.Unix(tEarly, 0), time.Unix(tMid, 0))
+	// A trusted SignatureTimeStamp exists, but the verifier has no TSA trust anchors: the timestamp is
+	// not a trusted proof of existence, so best-signature-time stays at current time and the
+	// revocation is not cleared.
+	v := &Verifier{Roots: roots, TSARoots: nil, Now: fixedNow(tNow)}
+	rep := v.ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("no TSA roots: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
+	}
+	if !rep.BestSignatureTime.Equal(time.Unix(tNow, 0)) {
+		t.Errorf("best-signature-time without trusted timestamp: got %v, want current time %v", rep.BestSignatureTime, time.Unix(tNow, 0))
+	}
+}
+
+func TestLTVRevokedSignatureWithoutTimestampNotRecovered(t *testing.T) {
+	// A revoked signature carrying no SignatureTimeStamp at all: best-signature-time is the current
+	// time, so there is no proof the signing predates the revocation — stays REVOKED.
+	doc, sigEl, ca, caKey, leaf := besWithCA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(tEarly, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	tsa := newTestTSA(t)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("no timestamp: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestLTVFutureTimestampDoesNotRecover(t *testing.T) {
+	// A SignatureTimeStamp dated AFTER current time must not raise best-signature-time above current
+	// time (§5.5.4 step 3b — a token only lowers it). The certificate was revoked (tMid) before
+	// current time (tNow), so the future token cannot mask the revocation: stays REVOKED.
+	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tLate, 0), time.Unix(tMid, 0))
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
+	rep := v.ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("future timestamp: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
+	}
+	if !rep.BestSignatureTime.Equal(time.Unix(tNow, 0)) {
+		t.Errorf("future timestamp must not lower best-signature-time below now: got %v, want %v", rep.BestSignatureTime, time.Unix(tNow, 0))
+	}
+}
+
+func TestLTVPassedReportsBestSignatureTime(t *testing.T) {
+	// A clean B-T signature (no revocation issue): the §5.5 process stays TOTAL-PASSED and reports
+	// best-signature-time = the SignatureTimeStamp generation time (§5.5.3 output).
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(tEarly, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	rep := v.ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication != Passed {
+		t.Fatalf("clean B-T: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	if !rep.HasBestSignatureTime || !rep.BestSignatureTime.Equal(time.Unix(tEarly, 0)) {
+		t.Errorf("best-signature-time: got %v (set=%v), want %v", rep.BestSignatureTime, rep.HasBestSignatureTime, time.Unix(tEarly, 0))
+	}
+}
+
+func TestLTVNonRecoverableReturnedUnchanged(t *testing.T) {
+	// A cryptographic failure (TOTAL-FAILED/HASH_FAILURE) is never improved by the §5.5 process.
+	doc, sigEl, ca, caKey, leaf := besWithCA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(tEarly, 0), time.Unix(revFuture, 0)) // covers issuer, revokes nothing
+	_ = leaf
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	// Tamper with the signed content so the reference digest no longer matches.
+	doc.Root().SelectElement("content").SetText("tampered")
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	rep := v.ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication != Failed || rep.SubIndication != HashFailure {
+		t.Fatalf("tampered: got %s/%s, want TOTAL-FAILED/HASH_FAILURE", rep.Indication, rep.SubIndication)
+	}
+	if rep.HasBestSignatureTime {
+		t.Errorf("a non-recoverable failure must not compute best-signature-time")
+	}
+}
+
+func TestLTVRecoversRevokedIntermediateAfterTimestamp(t *testing.T) {
+	// REVOKED_CA_NO_POE: an intermediate CA revoked AFTER the signature was timestamped recovers, just
+	// like a revoked leaf (§5.5.4 step 4)a) checks "the returned revocation time", whichever cert it
+	// belongs to). A three-certificate chain (root → intermediate → leaf) exercises the i>0 branch of
+	// checkChainRevocation that a direct leaf-from-CA chain never reaches.
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "Intermediate", 40, true, root, rootKey, time.Time{}, time.Time{})
+	leaf, leafKey := issuedCert(t, "Leaf", 41, false, inter, interKey, time.Time{}, time.Time{})
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(tEarly, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	crl := revokingCRL(t, root, rootKey, time.Unix(tMid, 0), time.Unix(revFuture, 0), inter.SerialNumber)
+	extendLTWith(t, doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}, CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(root), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedCANoPOE {
+		t.Fatalf("basic: got %s/%s, want INDETERMINATE/REVOKED_CA_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTVRecoversRevokedByOCSPAfterTimestamp(t *testing.T) {
+	// The OCSP analogue of TestLTVRecoversRevokedAfterTimestamp: the leaf is revoked by an OCSP
+	// response with RevokedAt AFTER best-signature-time, so it recovers (exercises the OCSP branch of
+	// certRevocationStatus, structurally separate from the CRL branch).
+	doc, sigEl, ca, caKey, leaf := besWithCA(t)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(tEarly, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{revokedOCSPAt(t, ca, caKey, leaf.SerialNumber, time.Unix(tMid, 0))}})
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("basic: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
+	}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTVRecoversSuspendedAfterTimestamp(t *testing.T) {
+	// §5.5.4 step 7: a certificate suspended (certificateHold) AFTER best-signature-time recovers — the
+	// suspension was not in force when the signature is proven to have existed.
+	doc, sigEl, ca, caKey, leaf := besWithCA(t)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(tEarly, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{holdingCRL(t, ca, caKey, time.Unix(tMid, 0), leaf.SerialNumber)}})
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
+		t.Fatalf("basic: got %s/%s, want INDETERMINATE/TRY_LATER (suspended)", rep.Indication, rep.SubIndication)
+	}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTVRecoversStaleThenFreshRequireRevocation(t *testing.T) {
+	// §5.5.4 step 6: under RequireRevocation a CRL that is stale at current time (TRY_LATER) but fresh
+	// at best-signature-time recovers — the Revocation Freshness Checker is re-run at
+	// best-signature-time. Pins the revStale→revGood transition (distinct from the revoked-cert path).
+	doc, sigEl, ca, caKey, _ := besWithCA(t)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(tEarly, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	crl := revokingCRL(t, ca, caKey, time.Unix(tStaleThis, 0), time.Unix(tStaleNext, 0)) // covers issuer, revokes nothing
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, RequireRevocation: true, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
+		t.Fatalf("basic: got %s/%s, want INDETERMINATE/TRY_LATER (stale)", rep.Indication, rep.SubIndication)
+	}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestFreshnessNoLowerBound(t *testing.T) {
+	// §5.2.5 step 2 with default maximum freshness reduces to validationTime < nextUpdate, with NO
+	// lower bound: revocation data whose thisUpdate is AFTER the validation time (data issued after the
+	// proven signing time, the normal B-LT case) is still fresh.
+	thisUpdate := time.Unix(tMid, 0)
+	nextUpdate := time.Unix(revFuture, 0)
+	if !isFresh(thisUpdate, nextUpdate, time.Unix(tEarly, 0)) {
+		t.Errorf("data issued at %v must be fresh at the earlier validation time %v (no lower bound)", thisUpdate, time.Unix(tEarly, 0))
+	}
+	// At or after nextUpdate it is not fresh.
+	if isFresh(thisUpdate, nextUpdate, time.Unix(revFuture, 0)) {
+		t.Errorf("data must not be fresh at/after nextUpdate")
+	}
+	// No nextUpdate ⇒ freshness undeterminable ⇒ not fresh.
+	if isFresh(thisUpdate, time.Time{}, time.Unix(tMid, 0)) {
+		t.Errorf("data without nextUpdate must not be fresh")
+	}
+}

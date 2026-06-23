@@ -1,6 +1,15 @@
 # SVA X.509 building block: crypto-before-chain ordering + richer sub-indications
 
-**Lands: 17c**
+**Lands: 17d**
+
+> **17c progress.** 17c.1 time-parameterized the chain + revocation checks (`validateChain`,
+> `certRevocationStatus`, `checkChainRevocation` take a `validationTime`; revocation is time-aware).
+> 17c.2 consumed that in the §5.5 process (`ValidateSignatureLTV`): REVOKED_* / TRY_LATER now recover
+> at best-signature-time. So the **"Historical / POE validation time"** item below is **resolved**.
+> The remaining items (REVOCATION_OUT_OF_BOUNDS step 8, indirect CRLs, H2 `ErrSignedDataNotFound`
+> scoping, and OUT_OF_BOUNDS_NOT_REVOKED production) are **redeferred to 17d** with the §5.2.6
+> validity/revocation-ordering refinement. The OUT_OF_BOUNDS_NOT_REVOKED production is also tracked in
+> `sva-55-time-process-refinements.md` (its §5.5 recovery side).
 
 Surfaced by the chunk-17a adversarial review (findings M2, L1, and the residual of H2). These all live
 in the **X.509 Certificate Validation building block (EN 319 102-1 §5.2.6)** and the §5.3 step-5(f)
