@@ -214,7 +214,7 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 	// Chain validation runs only after the cryptographic checks succeed (§5.3.4 step 5(f)).
 	var chains [][]*x509.Certificate
 	if leaf != nil {
-		chains, err = v.validateChain(leaf, sig.KeyInfo, extraIntermediates)
+		chains, err = v.validateChain(leaf, sig.KeyInfo, extraIntermediates, v.now())
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +332,7 @@ func (v *Verifier) extractSigningKey(sig *Signature, method AlgorithmID, policy 
 // validateChain validates the leaf certificate's chain to the configured trust roots, using the
 // KeyInfo certificates after the leaf plus extraIntermediates (e.g. embedded CertificateValues —
 // the EN 319 102-1 §5.2.6 "Other Certificates") as intermediate candidates.
-func (v *Verifier) validateChain(leaf *x509.Certificate, keyInfo *KeyInfo, extraIntermediates []*x509.Certificate) ([][]*x509.Certificate, error) {
+func (v *Verifier) validateChain(leaf *x509.Certificate, keyInfo *KeyInfo, extraIntermediates []*x509.Certificate, validationTime time.Time) ([][]*x509.Certificate, error) {
 	if v.Roots == nil {
 		return nil, errors.New("xmldsig: no trust roots configured; KeyInfo certificate cannot be trusted")
 	}
@@ -351,7 +351,7 @@ func (v *Verifier) validateChain(leaf *x509.Certificate, keyInfo *KeyInfo, extra
 	chains, err := leaf.Verify(x509.VerifyOptions{
 		Roots:         v.Roots,
 		Intermediates: inter,
-		CurrentTime:   v.now(),
+		CurrentTime:   validationTime,
 		// XML-DSig signing certificates do not carry a server-auth EKU; do not require one.
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	})

@@ -223,6 +223,33 @@ func TestRevocationLatestInstanceWins(t *testing.T) {
 	}
 }
 
+func TestRevocationTimeAware(t *testing.T) {
+	// §5.5.4 step 4: a revocation effective AFTER the validation time does not apply at that time —
+	// the foundation of the best-signature-time POE flow (a cert revoked after the signature was
+	// timestamped is not revoked at signing time).
+	ca, caKey := testCA(t)
+	leaf, _ := testLeaf(t, ca, caKey)
+	revoked := time.Unix(1700000000, 0) // revocation effective 2023
+	entries := []x509.RevocationListEntry{{SerialNumber: leaf.SerialNumber, RevocationTime: revoked}}
+	tmpl := &x509.RevocationList{Number: big.NewInt(11), ThisUpdate: time.Unix(revPast, 0), NextUpdate: time.Unix(revFuture, 0), RevokedCertificateEntries: entries}
+	der, err := x509.CreateRevocationList(rand.Reader, tmpl, ca, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crl, err := x509.ParseRevocationList(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crls := []*x509.RevocationList{crl}
+
+	if st := certRevocationStatus(leaf, ca, crls, nil, time.Unix(1650000000, 0)); st == revRevoked { // 2022, before revocation
+		t.Error("cert revoked in 2023 must NOT be revoked at a 2022 validation time")
+	}
+	if st := certRevocationStatus(leaf, ca, crls, nil, time.Unix(1760000000, 0)); st != revRevoked { // 2025, after revocation
+		t.Error("cert revoked in 2023 must be revoked at a 2025 validation time")
+	}
+}
+
 func TestRevocationRequireNoData(t *testing.T) {
 	doc, sigEl, ca, _, _ := besWithCA(t)
 	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).ValidateSignature(doc, sigEl)

@@ -142,8 +142,9 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		if len(res.Chains) > 0 {
 			rep.Chain = res.Chains[0]
 		}
-		// §5.2.6 step 4: revocation status of the validated chain.
-		if sub := v.checkChainRevocation(res); sub != NoSubIndication {
+		// §5.2.6 step 4: revocation status of the validated chain, at the verifier's current time
+		// (the Basic process; the §5.5 process re-checks at best-signature-time).
+		if sub := v.checkChainRevocation(res, v.now()); sub != NoSubIndication {
 			rep.Indication, rep.SubIndication = Indeterminate, sub
 		}
 		return rep

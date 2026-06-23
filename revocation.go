@@ -29,7 +29,7 @@ const crlReasonCertificateHold = 6
 // ignored (INV-REVOCATION-AUTHENTIC). When several instances cover the certificate, the latest
 // issued one wins (§5.2.6 NOTE 4) so a fresh pre-revocation instance cannot override a newer
 // revocation.
-func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, now time.Time) revStatus {
+func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, validationTime time.Time) revStatus {
 	var latest time.Time
 	status := revNoData
 	use := func(thisUpdate time.Time, st revStatus) {
@@ -47,7 +47,9 @@ func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.Revocatio
 		}
 		st := revGood
 		for _, e := range crl.RevokedCertificateEntries {
-			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 {
+			// A revocation effective AFTER the validation time does not apply at that time (the cert
+			// was not yet revoked when the signature is being judged to have existed) — §5.5.4 step 4.
+			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 && !e.RevocationTime.After(validationTime) {
 				st = revRevoked
 				if e.ReasonCode == crlReasonCertificateHold {
 					st = revOnHold
@@ -55,7 +57,7 @@ func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.Revocatio
 				break
 			}
 		}
-		if st == revGood && !isFresh(crl.ThisUpdate, crl.NextUpdate, now) {
+		if st == revGood && !isFresh(crl.ThisUpdate, crl.NextUpdate, validationTime) {
 			st = revStale
 		}
 		use(crl.ThisUpdate, st)
@@ -82,15 +84,16 @@ func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.Revocatio
 			continue
 		}
 		var st revStatus
-		switch v.Status {
-		case ocsp.Revoked:
+		switch {
+		case v.Status == ocsp.Revoked && !v.RevokedAt.After(validationTime):
 			st = revRevoked
 			if v.RevocationReason == ocsp.CertificateHold {
 				st = revOnHold
 			}
-		case ocsp.Good:
+		case v.Status == ocsp.Revoked || v.Status == ocsp.Good:
+			// Good, or revoked only AFTER the validation time ⇒ not revoked at that time.
 			st = revGood
-			if !isFresh(v.ThisUpdate, v.NextUpdate, now) {
+			if !isFresh(v.ThisUpdate, v.NextUpdate, validationTime) {
 				st = revStale
 			}
 		default: // ocsp.Unknown
@@ -130,16 +133,15 @@ func isFresh(thisUpdate, nextUpdate, now time.Time) bool {
 // A definitive revocation always fails (regardless of RequireRevocation). Absent or stale data
 // fails only when RequireRevocation is set, so a signature without embedded revocation data is not
 // downgraded by default.
-func (v *Verifier) checkChainRevocation(res *XAdESResult) SubIndication {
+func (v *Verifier) checkChainRevocation(res *XAdESResult, validationTime time.Time) SubIndication {
 	if len(res.Chains) == 0 {
 		return NoSubIndication
 	}
 	chain := res.Chains[0]
 	crls := append(append([]*x509.RevocationList(nil), res.EmbeddedCRLs...), v.CRLs...)
 	ocsps := append(append([]*ocsp.Response(nil), res.EmbeddedOCSPs...), v.OCSPResponses...)
-	now := v.now()
 	for i := 0; i < len(chain)-1; i++ { // chain[len-1] is the trust anchor — not revocation-checked
-		switch certRevocationStatus(chain[i], chain[i+1], crls, ocsps, now) {
+		switch certRevocationStatus(chain[i], chain[i+1], crls, ocsps, validationTime) {
 		case revRevoked:
 			if i == 0 {
 				return RevokedNoPOE
