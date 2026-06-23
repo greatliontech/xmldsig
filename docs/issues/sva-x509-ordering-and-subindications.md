@@ -43,7 +43,24 @@ dereference failures. But a *permitted* transform that errors at runtime is a pr
 "data not found". When 17b/18 refine reference processing, scope the wrap to the dereference step so a
 runtime transform failure routes to FORMAT_FAILURE rather than SIGNED_DATA_NOT_FOUND.
 
+## Revocation refinements deferred from the 17b.2 review (Lands: 17c / later)
+
+17b.2 landed CRL+OCSP revocation (`ca58d9f`'s successor) with REVOKED_NO_POE / REVOKED_CA_NO_POE /
+TRY_LATER, freshness (§5.2.5), and OCSP delegated-responder OCSPSigning-EKU enforcement
+(INV-REVOCATION-AUTHENTIC). Remaining refinements:
+
+- **Historical / POE validation time (17c).** Revocation and X.509 validity currently use *current*
+  time (`v.now()`). The §5.5/§5.6 processes establish a proof-of-existence (timestamp) time at which
+  to validate. With a POE, REVOKED_NO_POE / OUT_OF_BOUNDS_NO_POE split into the *with-POE* outcomes
+  (revoked-after-best-signature-time vs before; OUT_OF_BOUNDS_NOT_REVOKED, §5.2.6 step 7).
+- **REVOCATION_OUT_OF_BOUNDS_NO_POE (§5.2.6 step 8).** Verify the validation time is within the
+  validity of the revocation-data issuer's certificate.
+- **Indirect CRLs / IDP scoping.** CRLs are matched by issuer DN + signature-from-the-chain-issuer;
+  indirect CRLs (issuingDistributionPoint `indirectCRL`, per-entry `certificateIssuer`) and
+  distribution-point scoping are not honoured. Rare; revisit if a use case needs it.
+
 ## Disposition
 
-All three are X.509-building-block / reference-processing concerns owned by 17b; no change needed in
-17a (whose mappings are conservative — INDETERMINATE/FAILED, never a false PASS).
+H2 + the X.509-ordering items were owned by 17b (M2 resolved in 17b.1). The revocation refinements
+above are 17c/later; 17b.2's mappings are conservative (INDETERMINATE, never a false PASS) and the
+authenticity invariant is enforced + mutation-tested.

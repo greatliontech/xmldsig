@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"golang.org/x/crypto/ocsp"
 )
 
 // Policy is the verifier's allow-list and strength policy: which algorithms are acceptable,
@@ -86,6 +87,16 @@ type Verifier struct {
 	TSARoots *x509.CertPool
 	// Now supplies the time for certificate validity checks; defaults to time.Now.
 	Now func() time.Time
+	// CRLs and OCSPResponses supply revocation data for the EN 319 102-1 §5.2.6 revocation check,
+	// in addition to any embedded in the signature (XAdES RevocationValues). Each is honoured only
+	// when its signature verifies against the chain-validated issuer (INV-REVOCATION-AUTHENTIC).
+	CRLs          []*x509.RevocationList
+	OCSPResponses []*ocsp.Response
+	// RequireRevocation, when true, requires a fresh non-revoked status for every certificate in the
+	// chain (the trust anchor excepted): a certificate with no fresh revocation data makes the
+	// signature INDETERMINATE/TRY_LATER. When false (default), a known revocation still fails, but
+	// absent/stale data does not (lenient, suitable for signatures without embedded revocation data).
+	RequireRevocation bool
 }
 
 // Result reports what a successful verification established.

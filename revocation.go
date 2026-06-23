@@ -1,0 +1,157 @@
+package xmldsig
+
+import (
+	"bytes"
+	"crypto/x509"
+	"time"
+
+	"golang.org/x/crypto/ocsp"
+)
+
+// revStatus is a certificate's revocation status, derived only from authenticated revocation data.
+type revStatus int
+
+const (
+	revNoData  revStatus = iota // no verified revocation data covers the certificate
+	revStale                    // a good status, but the data is not fresh (§5.2.5)
+	revGood                     // a fresh good status
+	revOnHold                   // certificateHold — suspended (→ TRY_LATER)
+	revRevoked                  // definitively revoked
+)
+
+// crlReasonCertificateHold is the RFC 5280 CRLReason value for a suspended certificate.
+const crlReasonCertificateHold = 6
+
+// certRevocationStatus determines cert's revocation status (EN 319 102-1 §5.2.6 step 4) from the
+// CRLs and OCSP responses. Only data whose signature verifies against the (chain-validated) issuer
+// is used — embedded RevocationValues are an attacker-controllable XAdES property, so a forged
+// "revoked" CRL (denial of a valid signature) or forged "good" CRL (masking a real revocation) is
+// ignored (INV-REVOCATION-AUTHENTIC). When several instances cover the certificate, the latest
+// issued one wins (§5.2.6 NOTE 4) so a fresh pre-revocation instance cannot override a newer
+// revocation.
+func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, now time.Time) revStatus {
+	var latest time.Time
+	status := revNoData
+	use := func(thisUpdate time.Time, st revStatus) {
+		if status == revNoData || thisUpdate.After(latest) {
+			latest, status = thisUpdate, st
+		}
+	}
+
+	for _, crl := range crls {
+		if !bytes.Equal(crl.RawIssuer, cert.RawIssuer) {
+			continue
+		}
+		if crl.CheckSignatureFrom(issuer) != nil {
+			continue // unauthenticated CRL — ignore
+		}
+		st := revGood
+		for _, e := range crl.RevokedCertificateEntries {
+			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 {
+				st = revRevoked
+				if e.ReasonCode == crlReasonCertificateHold {
+					st = revOnHold
+				}
+				break
+			}
+		}
+		if st == revGood && !isFresh(crl.ThisUpdate, crl.NextUpdate, now) {
+			st = revStale
+		}
+		use(crl.ThisUpdate, st)
+	}
+
+	for _, resp := range ocsps {
+		if len(resp.Raw) == 0 {
+			continue
+		}
+		// Re-parse to verify the signature against the issuer (the originally-parsed response may
+		// have been parsed without an issuer and is therefore unauthenticated).
+		v, err := ocsp.ParseResponse(resp.Raw, issuer)
+		if err != nil {
+			continue // unauthenticated / not issued under this issuer
+		}
+		// A delegated responder (an embedded certificate other than the issuer itself) must carry
+		// id-kp-OCSPSigning — ParseResponse only checks it was issued by the CA, not that the CA
+		// authorized it to sign OCSP (RFC 6960 §4.2.2.2). Otherwise any end-entity certificate the
+		// CA issued could sign a forged response.
+		if v.Certificate != nil && !v.Certificate.Equal(issuer) && !hasOCSPSigningEKU(v.Certificate) {
+			continue
+		}
+		if v.SerialNumber == nil || v.SerialNumber.Cmp(cert.SerialNumber) != 0 {
+			continue
+		}
+		var st revStatus
+		switch v.Status {
+		case ocsp.Revoked:
+			st = revRevoked
+			if v.RevocationReason == ocsp.CertificateHold {
+				st = revOnHold
+			}
+		case ocsp.Good:
+			st = revGood
+			if !isFresh(v.ThisUpdate, v.NextUpdate, now) {
+				st = revStale
+			}
+		default: // ocsp.Unknown
+			continue
+		}
+		use(v.ThisUpdate, st)
+	}
+	return status
+}
+
+// hasOCSPSigningEKU reports whether cert is authorized to sign OCSP responses (RFC 6960 §4.2.2.2).
+func hasOCSPSigningEKU(cert *x509.Certificate) bool {
+	for _, eku := range cert.ExtKeyUsage {
+		if eku == x509.ExtKeyUsageOCSPSigning {
+			return true
+		}
+	}
+	return false
+}
+
+// isFresh implements the §5.2.5 Revocation Freshness Checker with the default maximum freshness
+// (the thisUpdate..nextUpdate interval): with that default, the data is fresh iff the validation
+// time is in [thisUpdate, nextUpdate). Without a nextUpdate the freshness cannot be determined, and
+// data not yet issued (thisUpdate in the future) is not treated as fresh.
+func isFresh(thisUpdate, nextUpdate, now time.Time) bool {
+	if nextUpdate.IsZero() || now.Before(thisUpdate) {
+		return false
+	}
+	return now.Before(nextUpdate)
+}
+
+// checkChainRevocation runs the §5.2.6 step-4 revocation check over the validated chain (leaf to
+// root), using the embedded RevocationValues plus any verifier-supplied data. It returns the
+// EN 319 102-1 sub-indication for the first problem found, or NoSubIndication when every checked
+// certificate is acceptable. The trust anchor (the chain's last certificate) is not checked.
+//
+// A definitive revocation always fails (regardless of RequireRevocation). Absent or stale data
+// fails only when RequireRevocation is set, so a signature without embedded revocation data is not
+// downgraded by default.
+func (v *Verifier) checkChainRevocation(res *XAdESResult) SubIndication {
+	if len(res.Chains) == 0 {
+		return NoSubIndication
+	}
+	chain := res.Chains[0]
+	crls := append(append([]*x509.RevocationList(nil), res.EmbeddedCRLs...), v.CRLs...)
+	ocsps := append(append([]*ocsp.Response(nil), res.EmbeddedOCSPs...), v.OCSPResponses...)
+	now := v.now()
+	for i := 0; i < len(chain)-1; i++ { // chain[len-1] is the trust anchor — not revocation-checked
+		switch certRevocationStatus(chain[i], chain[i+1], crls, ocsps, now) {
+		case revRevoked:
+			if i == 0 {
+				return RevokedNoPOE
+			}
+			return RevokedCANoPOE
+		case revOnHold:
+			return TryLater
+		case revStale, revNoData:
+			if v.RequireRevocation {
+				return TryLater
+			}
+		}
+	}
+	return NoSubIndication
+}

@@ -51,6 +51,9 @@ const (
 	NoCertificateChainFound        // no certificate chain to a trust anchor was found (§5.2.6)
 	CertificateChainGeneralFailure // chain validation failed for an otherwise unclassified reason (§5.2.6)
 	OutOfBoundsNoPOE               // validation time is outside the signing certificate's validity, no proof it was once within (§5.2.6 step 7)
+	RevokedNoPOE                   // the signing certificate is revoked, no proof the signature predates revocation (§5.2.6 step 4-b)
+	RevokedCANoPOE                 // a CA certificate in the chain is revoked (§5.2.6 step 4-d)
+	TryLater                       // revocation status could not be established freshly; retry with fresher data (§5.2.6 step 4-a/4-c)
 	// SigConstraintsFailure: a signature-element / XAdES-profile constraint was not met (§5.2.8 SAV;
 	// §5.2.2 NOTE assigns profile/level conformance here, not to Format Checking). This bucket
 	// carries signature-WRAPPING defences (SignedProperties-not-covered, SigningCertificate binding,
@@ -80,6 +83,12 @@ func (s SubIndication) String() string {
 		return "CERTIFICATE_CHAIN_GENERAL_FAILURE"
 	case OutOfBoundsNoPOE:
 		return "OUT_OF_BOUNDS_NO_POE"
+	case RevokedNoPOE:
+		return "REVOKED_NO_POE"
+	case RevokedCANoPOE:
+		return "REVOKED_CA_NO_POE"
+	case TryLater:
+		return "TRY_LATER"
 	case SigConstraintsFailure:
 		return "SIG_CONSTRAINTS_FAILURE"
 	case CryptoConstraintsFailureNoPOE:
@@ -132,6 +141,10 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		rep := &ValidationReport{Indication: Passed, XAdES: res}
 		if len(res.Chains) > 0 {
 			rep.Chain = res.Chains[0]
+		}
+		// §5.2.6 step 4: revocation status of the validated chain.
+		if sub := v.checkChainRevocation(res); sub != NoSubIndication {
+			rep.Indication, rep.SubIndication = Indeterminate, sub
 		}
 		return rep
 	}
