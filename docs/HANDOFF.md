@@ -25,19 +25,21 @@ conversational decisions not otherwise written down.
   (`validation.go`) + `ValidateSignature` = the §5.3 Basic Signature validation process over the
   existing verify path, mapping outcomes to sub-indications. EN 319 102-1 V1.4.1 vendored at
   `docs/refs/en-319102-1-v141.txt`.
-- **17b — X.509 validation (§5.2.6) + revocation (§5.2.5), split into 17b.1 / 17b.2.**
+- **17b — X.509 validation (§5.2.6) + revocation (§5.2.5).**
   - **17b.1 done** (`ca58d9f`): split `resolveKey` → `extractSigningKey` + `validateChain`; `verify`
-    now runs crypto BEFORE chain (fixes M2 §5.3.4 step-5(f)); `VerifyXAdES` feeds the
-    `CertificateValues` union into chain building (`certificateValueUnion`); `OutOfBoundsNoPOE`
-    sub-indication (gated on the expired cert being the signing leaf).
-  - **Next: 17b.2** — revocation checking from embedded CRLs/OCSP, freshness (§5.2.5), the
-    REVOKED_NO_POE / REVOKED_CA_NO_POE / TRY_LATER / OUT_OF_BOUNDS_NOT_REVOKED sub-indications, and
-    ref/value **resolution completeness** (close `blt-ref-resolution-completeness`). Also the
-    remaining items in `docs/issues/sva-x509-ordering-and-subindications.md` (H2: scope
-    `ErrSignedDataNotFound` to deref-only; richer chain sub-indications). The new X.509 building
-    block likely wants to become explicit (currently `validateChain` + `classifyValidation` mapping).
-- Then 17c (Time/LTV §5.5 + POE), 17d (LTA §5.6), 17e (Table 2 profiles); 18 XPath; 19 countersig;
-  20 V2 X-timestamps.
+    runs crypto BEFORE chain (fixes M2 §5.3.4 step-5(f)); `CertificateValues` union into chain
+    building; `OutOfBoundsNoPOE` (gated on the signing leaf).
+  - **17b.2 done** (`d847fa6`): CRL+OCSP revocation (`revocation.go`) + §5.2.5 freshness; sub-indications
+    REVOKED_NO_POE / REVOKED_CA_NO_POE / TRY_LATER; **INV-REVOCATION-AUTHENTIC** (CheckSignatureFrom /
+    ocsp ParseResponse-with-issuer + delegated-responder OCSPSigning EKU). `Verifier.{CRLs,
+    OCSPResponses,RequireRevocation}`. Default lenient (known revocation fails; absent/stale tolerated).
+- **Next: 17b.3 / re-scope** — `blt-ref-resolution-completeness` (every C/X ref resolves to union
+  material). NOTE: this only bites LEGACY C/X signatures (baseline omits refs), and 17b.1's
+  chain-via-union already cryptographically validates the signing path — so consider re-targeting it
+  to legacy-path validation (chunk 20) rather than a standalone 17b.3. Decide at 17b.3.1.
+- Then **17c** (Time/LTV §5.5 + POE — gives the historical validation time the revocation/validity
+  checks need; refinements filed in `sva-x509-ordering-and-subindications.md`), 17d (LTA §5.6), 17e
+  (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
 
 ## Spec / docs structure (changed this session)
 
@@ -106,26 +108,24 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Chunk 17b.2 starting tasks (revocation + freshness + resolution completeness)
+## Next: 17b.3 (resolution-completeness — decide scope) then 17c (Time/LTV + POE)
 
-17b.1 landed the M2 ordering fix + cert-value union + OUT_OF_BOUNDS (`ca58d9f`). 17b.2 adds the
-revocation half of EN 319 102-1 §5.2.6.
+17b.1 + 17b.2 done. The X.509 building block lives in `verifier.go` (`extractSigningKey`/`validateChain`)
++ `revocation.go` + `classifyValidation` (`validation.go`) + `checkChainRevocation`. The SVA entry is
+`ValidateSignature` (`validation.go`).
 
-1. **Spec-first**: `../refs/en-319102-1-v141.txt` §5.2.6 step 4 (revocation per cert in the chain;
-   use the LATEST instance with status info) + §5.2.5 (Revocation Freshness Checker: revocation data
-   fresh iff issuance time > validation_time − maxFreshness; default maxFreshness = thisUpdate..
-   nextUpdate, FAIL if no nextUpdate). The material to *use*: `XAdESResult.Embedded{CRLs,OCSPs}`.
-2. Revocation checking against the validated chain (Go x509 has no built-in revocation — match CRL
-   by issuer, check `RevocationList.RevokedCertificateEntries`; OCSP via `ocsp.ParseResponse(_, issuer)`
-   and `resp.Status`). Map: signing cert revoked → REVOKED_NO_POE; intermediate CA revoked →
-   REVOKED_CA_NO_POE; on-hold/stale → TRY_LATER; both validity+not-revoked-known → OUT_OF_BOUNDS_NOT_REVOKED.
-3. **Resolution completeness** (close `blt-ref-resolution-completeness`): every CompleteCertificateRefs/
-   CompleteRevocationRefs reference must resolve to material in the union (KeyInfo∪SigningCert∪
-   CertificateValues / RevocationValues) — the "drop-the-ref" residual.
-4. Remaining `issues/sva-x509-ordering-and-subindications.md`: H2 (scope `ErrSignedDataNotFound` to
-   deref-only — needs `referenceDigestInput` to distinguish resolve vs transform failure).
-5. Consider making the X.509 building block explicit (today: `validateChain` + `classifyValidation`
-   error-mapping). New sub-indications plug into `classifyValidation` (`validation.go`); revocation
-   likely a dedicated step in `VerifyXAdES`/a new `validateRevocation` over `res.Chains`.
-4. Then 17c (Time/LTV §5.5 + POE), 17d (LTA §5.6), 17e (Table 2 profiles).
+**17b.3 decision (at 17b.3.1):** `blt-ref-resolution-completeness` (every C/X ref resolves to union
+material). Re-evaluate whether it's still owed: baseline B-LT/B-LTA carry NO refs, and 17b.1's
+chain-via-union already validates the signing path cryptographically — so the residual only affects
+legacy C/X signatures. Likely re-target to legacy-path validation (chunk 20) rather than a standalone
+chunk; disposition explicitly.
+
+**17c — Validation with Time / LTV (§5.5) + POE (§5.4 time-stamp validation):** the big one. Extract
+a proof-of-existence (best-signature-time) from the validated SignatureTimeStamp(s), then RE-RUN the
+revocation + validity checks at that historical time instead of `v.now()`. This splits REVOKED_NO_POE
+→ revoked-after-POE (acceptable) vs revoked-before; OUT_OF_BOUNDS_NO_POE → OUT_OF_BOUNDS_NOT_REVOKED;
+etc. `checkChainRevocation`/`validateChain` currently hardcode `v.now()` — thread a validation-time
+parameter through. Refinements (REVOCATION_OUT_OF_BOUNDS, indirect CRLs) filed in
+`sva-x509-ordering-and-subindications.md`. Then 17d (LTA §5.6), 17e (Table 2 profiles); 18 XPath;
+19 countersig; 20 V2 X-timestamps.
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
