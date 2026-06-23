@@ -50,6 +50,7 @@ const (
 	NoSigningCertificateFound      // the signing certificate could not be identified (§5.2.3)
 	NoCertificateChainFound        // no certificate chain to a trust anchor was found (§5.2.6)
 	CertificateChainGeneralFailure // chain validation failed for an otherwise unclassified reason (§5.2.6)
+	OutOfBoundsNoPOE               // validation time is outside the signing certificate's validity, no proof it was once within (§5.2.6 step 7)
 	// SigConstraintsFailure: a signature-element / XAdES-profile constraint was not met (§5.2.8 SAV;
 	// §5.2.2 NOTE assigns profile/level conformance here, not to Format Checking). This bucket
 	// carries signature-WRAPPING defences (SignedProperties-not-covered, SigningCertificate binding,
@@ -77,6 +78,8 @@ func (s SubIndication) String() string {
 		return "NO_CERTIFICATE_CHAIN_FOUND"
 	case CertificateChainGeneralFailure:
 		return "CERTIFICATE_CHAIN_GENERAL_FAILURE"
+	case OutOfBoundsNoPOE:
+		return "OUT_OF_BOUNDS_NO_POE"
 	case SigConstraintsFailure:
 		return "SIG_CONSTRAINTS_FAILURE"
 	case CryptoConstraintsFailureNoPOE:
@@ -116,7 +119,8 @@ type ValidationReport struct {
 func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
 	// §5.2.2 Format Checking: the signature must parse into the (XAdES) AdES structure well enough
 	// for the cryptographic block to process it.
-	if _, err := ParseSignature(sigEl); err != nil {
+	sig, err := ParseSignature(sigEl)
+	if err != nil {
 		return &ValidationReport{Indication: Failed, SubIndication: FormatFailure, Detail: err.Error()}
 	}
 	if findQualifyingProperties(sigEl) == nil {
@@ -131,15 +135,28 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		}
 		return rep
 	}
-	ind, sub := classifyValidation(err)
+	ind, sub := classifyValidation(err, signingLeaf(sig))
 	return &ValidationReport{Indication: ind, SubIndication: sub, Detail: err.Error()}
+}
+
+// signingLeaf returns the leaf certificate the signature presents (the first KeyInfo X509
+// certificate), or nil. Used to decide whether an x509 "expired" error is about the signing
+// certificate (OUT_OF_BOUNDS, §5.2.6 step 7) or another certificate in the chain.
+func signingLeaf(sig *Signature) *x509.Certificate {
+	if sig == nil || sig.KeyInfo == nil {
+		return nil
+	}
+	if certs := keyInfoCertificates(sig.KeyInfo); len(certs) > 0 {
+		return certs[0]
+	}
+	return nil
 }
 
 // classifyValidation maps a verification error to the EN 319 102-1 (Indication, SubIndication) of
 // the Basic Signature validation process. Cryptographic outcomes are precise (via sentinels);
 // everything that passed parsing but failed a XAdES/signature-element obligation defaults to the
 // SAV constraint failure (§5.2.8).
-func classifyValidation(err error) (Indication, SubIndication) {
+func classifyValidation(err error, leaf *x509.Certificate) (Indication, SubIndication) {
 	switch {
 	case errors.Is(err, ErrDigestMismatch):
 		return Failed, HashFailure // §5.2.7
@@ -160,6 +177,13 @@ func classifyValidation(err error) (Indication, SubIndication) {
 	}
 	var certInvalid x509.CertificateInvalidError
 	if errors.As(err, &certInvalid) {
+		// §5.2.6 step 7's OUT_OF_BOUNDS is specifically the SIGNING certificate's validity range; an
+		// expired intermediate/root is an ordinary chain failure (step e). At Basic-signature time
+		// (no POE) the signing-cert case is OUT_OF_BOUNDS_NO_POE; a B-T+ timestamp can later move the
+		// validation time within the validity window (the §5.5 process, 17c).
+		if certInvalid.Reason == x509.Expired && leaf != nil && certInvalid.Cert != nil && certInvalid.Cert.Equal(leaf) {
+			return Indeterminate, OutOfBoundsNoPOE
+		}
 		return Indeterminate, CertificateChainGeneralFailure // §5.2.6
 	}
 	// Passed parsing but failed a signature-element / XAdES obligation (e.g. SignedProperties not

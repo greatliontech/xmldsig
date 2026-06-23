@@ -3,12 +3,131 @@ package xmldsig
 import (
 	"context"
 	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/beevik/etree"
 )
+
+// issuedCert creates a certificate signed by (parent, parentKey). isCA sets BasicConstraints; a
+// zero notAfter means a wide-open validity period.
+func issuedCert(t *testing.T, cn string, serial int64, isCA bool, parent *x509.Certificate, parentKey *rsa.PrivateKey, notBefore, notAfter time.Time) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notAfter.IsZero() {
+		notBefore, notAfter = time.Unix(0, 0), time.Unix(1<<31, 0)
+	}
+	ku := x509.KeyUsageDigitalSignature
+	if isCA {
+		ku |= x509.KeyUsageCertSign
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},
+		NotBefore: notBefore, NotAfter: notAfter, KeyUsage: ku,
+		BasicConstraintsValid: isCA, IsCA: isCA,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
+}
+
+func TestValidateCryptoFailureDominatesChain(t *testing.T) {
+	// EN 319 102-1 §5.3.4 step 5(f): a cryptographic failure (TOTAL-FAILED) dominates an
+	// untrusted-chain INDETERMINATE. A signature with BOTH a bad SignatureValue and untrusted roots
+	// must read TOTAL-FAILED/SIG_CRYPTO_FAILURE, not INDETERMINATE/NO_CERTIFICATE_CHAIN_FOUND.
+	doc, sigEl, _ := validBES(t)
+	sv := childElem(sigEl, NamespaceDS, elemSignatureValue)
+	raw, err := decodeBase64(sv.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[0] ^= 0xFF
+	sv.SetText(base64.StdEncoding.EncodeToString(raw))
+
+	rep := (&Verifier{Roots: x509.NewCertPool()}).ValidateSignature(doc, sigEl) // untrusted (empty) roots
+	if rep.Indication != Failed || rep.SubIndication != SigCryptoFailure {
+		t.Errorf("got %s/%s, want TOTAL-FAILED/SIG_CRYPTO_FAILURE", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestValidateCertValueUnion(t *testing.T) {
+	// EN 319 132-1 §5.2.6 "Other Certificates": a B-LT signature whose intermediate CA is present
+	// ONLY in CertificateValues (not ds:KeyInfo) must still chain to the root.
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "Intermediate", 10, true, root, rootKey, time.Time{}, time.Time{})
+	leaf, leafKey := issuedCert(t, "Leaf", 11, false, inter, interKey, time.Time{}, time.Time{})
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}). // only the leaf in KeyInfo
+														SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{inter}}}); err != nil {
+		t.Fatal(err)
+	}
+	roots := rootsOf(root)
+	// Core Verify lacks the intermediate (it is not in KeyInfo) → no chain.
+	if _, err := (&Verifier{Roots: roots}).Verify(doc, sigEl); err == nil {
+		t.Fatal("core Verify should fail: the intermediate is only in CertificateValues")
+	}
+	// VerifyXAdES feeds CertificateValues into chain building → chains.
+	if rep := (&Verifier{Roots: roots}).ValidateSignature(doc, sigEl); rep.Indication != Passed {
+		t.Errorf("with CertificateValues union: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestValidateOutOfBounds(t *testing.T) {
+	// EN 319 102-1 §5.2.6 step 7: an expired signing certificate, validated at current time with no
+	// proof of earlier existence, is INDETERMINATE/OUT_OF_BOUNDS_NO_POE (not a chain failure).
+	root, rootKey := testCA(t)
+	leaf, leafKey := issuedCert(t, "Expired Leaf", 12, false, root, rootKey, time.Unix(1000, 0), time.Unix(2000, 0))
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
+		SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := (&Verifier{Roots: rootsOf(root)}).ValidateSignature(doc, sigEl)
+	if rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Errorf("expired leaf: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestValidateExpiredIntermediateIsChainFailure(t *testing.T) {
+	// §5.2.6: OUT_OF_BOUNDS (step 7) is the SIGNING cert's validity only. An expired INTERMEDIATE
+	// (signing leaf still valid) is an ordinary chain failure (step e), not OUT_OF_BOUNDS.
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "Expired Intermediate", 20, true, root, rootKey, time.Unix(1000, 0), time.Unix(2000, 0))
+	leaf, leafKey := issuedCert(t, "Leaf", 21, false, inter, interKey, time.Time{}, time.Time{}) // wide-open leaf
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
+		SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{inter}}}); err != nil {
+		t.Fatal(err)
+	}
+	rep := (&Verifier{Roots: rootsOf(root)}).ValidateSignature(doc, sigEl)
+	if rep.Indication != Indeterminate || rep.SubIndication != CertificateChainGeneralFailure {
+		t.Errorf("expired intermediate: got %s/%s, want INDETERMINATE/CERTIFICATE_CHAIN_GENERAL_FAILURE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
 
 // validBES builds a verifiable B-B XAdES signature and its trust roots.
 func validBES(t *testing.T) (*etree.Document, *etree.Element, *x509.CertPool) {

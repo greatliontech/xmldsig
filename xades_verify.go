@@ -52,7 +52,14 @@ type ParsedSignaturePolicy struct {
 // (INV-XADES-SIGNINGCERT-BINDING). It requires certificate-chain trust so a signing certificate
 // is established (EN 319 132-1 Annex G.2.2).
 func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdESResult, error) {
-	res, err := v.Verify(doc, sigEl)
+	// The signing certificate's chain is validated against the union of KeyInfo, SigningCertificate
+	// and the embedded CertificateValues (EN 319 102-1 §5.2.6 "Other Certificates") — a B-LT
+	// signature may carry CA certificates only in CertificateValues, not in ds:KeyInfo.
+	union, err := certificateValueUnion(sigEl)
+	if err != nil {
+		return nil, err
+	}
+	res, err := v.verify(doc, sigEl, union)
 	if err != nil {
 		return nil, err
 	}

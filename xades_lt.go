@@ -111,6 +111,17 @@ func parseCertificateValues(usp *etree.Element) ([]*x509.Certificate, error) {
 	return certs, nil
 }
 
+// certificateValueUnion returns the certificates embedded in the signature's CertificateValues
+// (XAdES B-LT) — the EN 319 102-1 §5.2.6 "Other Certificates" offered as intermediate candidates
+// when validating the signing certificate's chain. Returns nil for a non-XAdES signature.
+func certificateValueUnion(sigEl *etree.Element) ([]*x509.Certificate, error) {
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	if usp == nil {
+		return nil, nil
+	}
+	return parseCertificateValues(usp)
+}
+
 // parseRevocationValues parses xades:RevocationValues into the embedded CRLs and OCSP responses.
 // Each value must decode to a DER object of its declared type (INV-XADES-VALUE-WELLFORMED);
 // OtherValues (a future-format placeholder) is ignored.

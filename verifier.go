@@ -162,6 +162,15 @@ func (v *Verifier) VerifyDocument(doc *etree.Document) (*Result, error) {
 // allow-list, validates every reference digest, binds the key to a trust anchor, and confirms
 // the signature over the canonicalized SignedInfo. All checks must pass.
 func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, error) {
+	return v.verify(doc, sigEl, nil)
+}
+
+// verify is the core validation, taking extra intermediate-certificate candidates (the cert-value
+// union the XAdES layer assembles from CertificateValues). The order follows EN 319 102-1 §5.3.4:
+// algorithm constraints, reference (hash) verification and the cryptographic signature check all
+// run BEFORE the X.509 chain is validated, so a cryptographic failure (TOTAL-FAILED) is reported in
+// preference to an INDETERMINATE chain status (step 5(f) / NOTE 2).
+func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraIntermediates []*x509.Certificate) (*Result, error) {
 	policy := v.policy()
 	sig, err := ParseSignature(sigEl)
 	if err != nil {
@@ -178,7 +187,7 @@ func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, e
 		return nil, err
 	}
 
-	key, cert, chains, err := v.resolveKey(sig, si.SignatureMethod, policy)
+	key, leaf, err := v.extractSigningKey(sig, si.SignatureMethod, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +200,16 @@ func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, e
 		return nil, err
 	}
 
-	return &Result{Signature: sig, References: validated, SigningCert: cert, Chains: chains}, nil
+	// Chain validation runs only after the cryptographic checks succeed (§5.3.4 step 5(f)).
+	var chains [][]*x509.Certificate
+	if leaf != nil {
+		chains, err = v.validateChain(leaf, sig.KeyInfo, extraIntermediates)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &Result{Signature: sig, References: validated, SigningCert: leaf, Chains: chains}, nil
 }
 
 // checkAlgorithms enforces the policy allow-list over the declared algorithms before any
@@ -258,22 +276,28 @@ func (v *Verifier) resolvedElement(doc *etree.Document, ref *Reference) *etree.E
 	return el
 }
 
-// resolveKey establishes the trusted verification key. With KeyFunc set, it is used directly;
-// otherwise the leaf certificate from KeyInfo/X509Data is validated against the configured
-// trust roots (INV-KEYINFO-UNTRUSTED).
-func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy) (crypto.PublicKey, *x509.Certificate, [][]*x509.Certificate, error) {
+// extractSigningKey establishes the verification key WITHOUT validating a certificate chain. With
+// KeyFunc set, it is used directly; otherwise the leaf certificate / pinned KeyValue from
+// KeyInfo/X509Data supplies the key (INV-KEYINFO-UNTRUSTED). The returned leaf is non-nil exactly
+// when a chain must subsequently be validated (i.e. KeyInfo carried a certificate); it is nil for
+// KeyFunc and pinned-KeyValue trust, which have no chain.
+//
+// Separating key extraction from chain validation lets the cryptographic signature check run
+// BEFORE the X.509 status is reported, per EN 319 102-1 §5.3.4 step 5(f) / NOTE 2 — a cryptographic
+// failure (TOTAL-FAILED) must dominate an INDETERMINATE chain sub-indication.
+func (v *Verifier) extractSigningKey(sig *Signature, method AlgorithmID, policy Policy) (crypto.PublicKey, *x509.Certificate, error) {
 	if policy.RequireKeyInfo && sig.KeyInfo == nil {
-		return nil, nil, nil, errors.New("xmldsig: policy requires KeyInfo but none present")
+		return nil, nil, errors.New("xmldsig: policy requires KeyInfo but none present")
 	}
 	if v.KeyFunc != nil {
 		key, err := v.KeyFunc(sig.KeyInfo, method)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
-		return key, nil, nil, nil
+		return key, nil, nil
 	}
 	if sig.KeyInfo == nil {
-		return nil, nil, nil, fmt.Errorf("%w: no KeyInfo and no KeyFunc to supply a trusted key", ErrNoSigningCertificate)
+		return nil, nil, fmt.Errorf("%w: no KeyInfo and no KeyFunc to supply a trusted key", ErrNoSigningCertificate)
 	}
 	certs := keyInfoCertificates(sig.KeyInfo)
 	if len(certs) == 0 {
@@ -281,27 +305,36 @@ func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy)
 		// against TrustedKeys (there is no chain to validate) — INV-KEYINFO-UNTRUSTED.
 		if pub := matchTrustedKey(sig.KeyInfo.KeyValue, v.TrustedKeys); pub != nil {
 			if err := checkKeyStrength(pub, policy); err != nil {
-				return nil, nil, nil, err
+				return nil, nil, err
 			}
-			return pub, nil, nil, nil
+			return pub, nil, nil
 		}
-		return nil, nil, nil, fmt.Errorf("%w: KeyInfo has no certificate, and KeyValue not pinned in TrustedKeys", ErrNoSigningCertificate)
+		return nil, nil, fmt.Errorf("%w: KeyInfo has no certificate, and KeyValue not pinned in TrustedKeys", ErrNoSigningCertificate)
 	}
 	leaf := certs[0]
 	if err := checkKeyStrength(leaf.PublicKey, policy); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
+	return leaf.PublicKey, leaf, nil
+}
+
+// validateChain validates the leaf certificate's chain to the configured trust roots, using the
+// KeyInfo certificates after the leaf plus extraIntermediates (e.g. embedded CertificateValues —
+// the EN 319 102-1 §5.2.6 "Other Certificates") as intermediate candidates.
+func (v *Verifier) validateChain(leaf *x509.Certificate, keyInfo *KeyInfo, extraIntermediates []*x509.Certificate) ([][]*x509.Certificate, error) {
 	if v.Roots == nil {
-		return nil, nil, nil, errors.New("xmldsig: no trust roots configured; KeyInfo certificate cannot be trusted")
+		return nil, errors.New("xmldsig: no trust roots configured; KeyInfo certificate cannot be trusted")
 	}
-	// Intermediates: the configured pool plus any certificates the chain carried after the leaf.
-	var inter *x509.CertPool
+	inter := x509.NewCertPool()
 	if v.Intermediates != nil {
 		inter = v.Intermediates.Clone()
-	} else if len(certs) > 1 {
-		inter = x509.NewCertPool()
 	}
-	for _, c := range certs[1:] {
+	if certs := keyInfoCertificates(keyInfo); len(certs) > 1 {
+		for _, c := range certs[1:] {
+			inter.AddCert(c)
+		}
+	}
+	for _, c := range extraIntermediates {
 		inter.AddCert(c)
 	}
 	chains, err := leaf.Verify(x509.VerifyOptions{
@@ -312,15 +345,15 @@ func (v *Verifier) resolveKey(sig *Signature, method AlgorithmID, policy Policy)
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("xmldsig: certificate chain not trusted: %w", err)
+		return nil, fmt.Errorf("xmldsig: certificate chain not trusted: %w", err)
 	}
 	// Basic key-usage check (Go's x509.Verify does not enforce it): a signing certificate that
 	// declares a KeyUsage extension must permit signing (digitalSignature or contentCommitment)
 	// — docs/spec/security.md §4.
 	if leaf.KeyUsage != 0 && leaf.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) == 0 {
-		return nil, nil, nil, errors.New("xmldsig: leaf certificate key usage does not permit signing")
+		return nil, errors.New("xmldsig: leaf certificate key usage does not permit signing")
 	}
-	return leaf.PublicKey, leaf, chains, nil
+	return chains, nil
 }
 
 // matchTrustedKey returns candidate if it equals one of the pinned trusted keys, else nil.
