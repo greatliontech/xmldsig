@@ -40,9 +40,16 @@ conversational decisions not otherwise written down.
 - **17c done** (Time/LTV §5.5 + POE): 17c.1 (`200f4f0`) time-parameterized the chain/revocation
   checks; 17c.2 (`50728eb`) landed `ValidateSignatureLTV` (the §5.5 process — best-signature-time
   recovery of REVOKED_*/TRY_LATER). Deferred §5.5 sub-steps in `sva-55-time-process-refinements.md`.
-- **Next: 17d** (LTA §5.6 — past-signature-validation + ArchiveTimeStamp POE chain), then 17e (Table 2
-  profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps. See the "Next: 17d" section below for the
-  carry-forward design facts.
+- **17d done** (LTA §5.6): `ValidateSignatureLTA` (`lta.go`) — POE set from TSA-trusted archive
+  timestamps (POE extraction §5.6.2.3), past certificate validation (§5.6.2.1) + validation-time
+  sliding (§5.6.2.2 shell model), past signature validation (§5.6.2.4). Recovers an EXPIRED signing
+  cert (OUT_OF_BOUNDS_NO_POE → PASSED) via the archive-timestamp POE chain + historical revocation;
+  REVOCATION_OUT_OF_BOUNDS_NO_POE / NOT_YET_VALID where applicable. Deferred §5.6 cases in
+  `sva-56-lta-refinements.md`. Timestamps validated independently of the (expired) signing chain.
+- **Next: 17e** (Table 2 baseline profile conformance B-B/B-T/B-LT/B-LTA), then 18 XPath; 19 countersig;
+  20 V2 X-timestamps. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production) and
+  time-parameterized crypto constraints are the two cross-cutting blockers gating the remaining filed
+  SVA refinements (`sva-x509-ordering`, `sva-55`, `sva-56`).
 
 ## Spec / docs structure (changed this session)
 
@@ -111,13 +118,36 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Next: 17d (LTA §5.6 — ArchiveTimeStamp POE chain + past-signature-validation)
+## Next: 17e (Table 2 baseline profile conformance)
 
-17b.* done; **17c.1 done** (`200f4f0`): time-parameterized `validateChain`/`certRevocationStatus`/
-`checkChainRevocation`; revocation is time-aware. **17c.2 done** (`50728eb`): `ValidateSignatureLTV` =
-the §5.5 "Signatures with Time / LTV" process (`validation.go`). REVOKED_NO_POE / REVOKED_CA_NO_POE /
-TRY_LATER recover to TOTAL-PASSED at best-signature-time (§5.5.4 step 4)a) / 6 / 7);
-`ValidationReport.BestSignatureTime`; `isFresh` corrected to the §5.2.5 no-lower-bound predicate.
+The SVA processes (§5.3 Basic / §5.5 Time-LTV / §5.6 LTA) are landed (17a-17d). 17e is the EN 319
+132-1 §6.3 Table 2 conformance checker: per-level present/absent/conditioned property rules feeding
+SAV, plus the B-B / B-T / B-LT / B-LTA presets. Then 18 XPath; 19 countersig; 20 V2 X-timestamps.
+
+**Key design facts from 17d (LTA §5.6 — carry forward):**
+- **The POE chain is built independently of the signing chain.** `buildLTAContext` (`lta.go`) validates
+  the SignatureTimeStamps + ArchiveTimeStamps against `TSARoots` at each token's own genTime, walking
+  the USP in document order, and extracts POEs (§5.6.2.3): every embedded object gets a current-time
+  POE (§5.6.3 step 2), then each archive timestamp lowers the POE of everything *before* it (the `seen`
+  set) to its genTime. This is essential because `VerifyXAdES` fails hard on the expired chain BEFORE
+  reaching archive-timestamp validation, so `res` is nil for the OUT_OF_BOUNDS case.
+- **Validation-time sliding (§5.6.2.2)** is shell-model: `slideControlTime` starts control=now and
+  slides backward on a revocation (→ revocation time) or a stale-but-good freshest instance (→ its
+  thisUpdate). Revocation data is selected only if authenticated + in-scope + issued before control +
+  with a POE ≤ control (`selectRevocationForSliding`). `min(control,…)` enforces monotonic backward.
+- **Past signature validation (§5.6.2.4)** runs step 2 (past-cert-validation) first, HOLDS step-1
+  `sig_cert_revocation_poe-status` (PASSED-equiv `NoSubIndication` / `RevocationOutOfBoundsNoPOE`) as an
+  internal value, then step 3 (3a NOT_YET_VALID pre-empts) and step 7 returns the held status. Recovery
+  to PASSED ⟺ issuer-reliable + sig-value POE ≤ validationTime + best-sig-time within leaf validity.
+- **The §5.6 recovery is broader than B-LTA**: a B-LT signature (sig-timestamp + authenticated
+  embedded revocation, no archive timestamp) already recovers an expired-but-not-revoked cert — the
+  current-time POE on the revocation data + CRL monotonicity make it sound. The archive value-POE
+  becomes load-bearing for the multi-cert case (e.g. recovering THROUGH an expired intermediate via its
+  archive-timestamp POE — see `TestLTARecoversThroughExpiredIntermediate`).
+- Deferred §5.6 cases filed in `issues/sva-56-lta-refinements.md`: crypto-constraints sliding, the
+  non-OUT_OF_BOUNDS §5.6.2.4 branches, the multi-archive-timestamp POE *chain* (an archive timestamp
+  whose own TSA cert expired, recovered by a newer one), external revocation data in the LTA POE set,
+  chain model, Evidence Records (n/a to XAdES), time-stamp delay. All conservative (never a false PASS).
 
 **Key design facts from 17c.2 (carry forward):**
 - The "`res` is nil when the chain fails" worry was moot for the *recoverable* cases: REVOKED_*/
@@ -141,11 +171,9 @@ TRY_LATER recover to TOTAL-PASSED at best-signature-time (§5.5.4 step 4)a) / 6 
   parameterized Policy crypto constraints), timestamp coherence (step 4e), time-stamp delay (step 5),
   SAV-at-best-sig-time (steps 8-10). All conservative (never a false PASS).
 
-**17d — LTA §5.6** (read `../refs/en-319102-1-v141.txt` §5.6, ~3873+): the past-signature-validation
-(§5.6.2.4) + POE-extraction (§5.6.2.3) building blocks over the ArchiveTimeStamp chain (already parsed
-+ imprint-verified in chunk 17/B-LTA, `out.ArchiveTimeStamps`). This is where an EXPIRED signing cert
-(OUT_OF_BOUNDS_NO_POE) finally recovers via historical revocation data + a chain of archive-timestamp
-POEs — the §5.5 process deliberately does not (NOTE 9). Also resolve the §5.2.6 reorder that produces
-OUT_OF_BOUNDS_NOT_REVOKED (`sva-x509-ordering-and-subindications.md`, redeferred 17c→17d) so §5.5 step
-4)d) becomes reachable. Then 17e (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
+**17e — Table 2 conformance** (read EN 319 132-1 §6.3 + Table 2): a per-baseline-level conformance
+checker (which properties MUST be present / absent / conditioned at B-B/B-T/B-LT/B-LTA) feeding SAV,
+exposed as presets. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production,
+`sva-x509-ordering-and-subindications.md`) and time-parameterized crypto constraints remain the two
+cross-cutting blockers for the remaining filed SVA refinements (`sva-55`, `sva-56`).
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.

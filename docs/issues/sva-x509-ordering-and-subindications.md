@@ -1,6 +1,14 @@
 # SVA X.509 building block: crypto-before-chain ordering + richer sub-indications
 
-**Lands: 17d**
+**Lands: when §5.2.6 validity/revocation ordering is refined (OUT_OF_BOUNDS_NOT_REVOKED production)**
+
+> **Redeferred at 17d.1** (was `Lands: 17d`). The §5.6 LTA process (17d) consumes OUT_OF_BOUNDS_NO_POE
+> directly and does not need the §5.2.6 ordering refinement, so these items were not folded into 17d.
+> The remaining work — producing OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE from
+> §5.2.6, indirect CRLs, and `ErrSignedDataNotFound` scoping — is independent of the §5.6 POE
+> machinery and is gated on a dedicated §5.2.6 ordering pass (it also unlocks the §5.5 step-4)d) and
+> §5.6.2.4 OUT_OF_BOUNDS_NOT_REVOKED branches, see `sva-55-time-process-refinements.md` /
+> `sva-56-lta-refinements.md`).
 
 > **17c progress.** 17c.1 time-parameterized the chain + revocation checks (`validateChain`,
 > `certRevocationStatus`, `checkChainRevocation` take a `validationTime`; revocation is time-aware).

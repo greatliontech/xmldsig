@@ -64,6 +64,9 @@ const (
 	// NOT treat it as transient/"retry later"; the signature is not acceptable as-is.
 	SigConstraintsFailure         // a signature-element constraint was not met (§5.2.8)
 	CryptoConstraintsFailureNoPOE // an algorithm is no longer acceptable and there is no proof it was used while still strong (§5.2.8)
+	// §5.6 (LTA) sub-indications.
+	NotYetValid                // best-signature-time is before the signing certificate's notBefore (§5.6.2.4 step 3) — FAILED
+	RevocationOutOfBoundsNoPOE // no POE places the signing certificate's issuer within its validity when the revocation data was used (§5.6.2.4 step 1)
 )
 
 func (s SubIndication) String() string {
@@ -94,6 +97,10 @@ func (s SubIndication) String() string {
 		return "SIG_CONSTRAINTS_FAILURE"
 	case CryptoConstraintsFailureNoPOE:
 		return "CRYPTO_CONSTRAINTS_FAILURE_NO_POE"
+	case NotYetValid:
+		return "NOT_YET_VALID"
+	case RevocationOutOfBoundsNoPOE:
+		return "REVOCATION_OUT_OF_BOUNDS_NO_POE"
 	default:
 		return ""
 	}

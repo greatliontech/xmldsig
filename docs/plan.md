@@ -140,7 +140,15 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
     spec's no-lower-bound predicate. Deferred §5.5 steps (NOT_YET_VALID precision,
     OUT_OF_BOUNDS_NOT_REVOKED recovery, CRYPTO recovery, coherence, delay, SAV-at-best-sig-time) →
     `sva-55-time-process-refinements.md` (17d).
-  - ☐ **17d. LTA validation (§5.6) + past-signature-validation (§5.6.2.4) + ArchiveTimeStamp POE chain.**
+  - ◑ **17d. LTA validation (§5.6) + past-signature-validation (§5.6.2.4) + ArchiveTimeStamp POE chain.**
+    `ValidateSignatureLTA` = the §5.6 process: a POE set built from TSA-trusted archive timestamps (POE
+    extraction §5.6.2.3, validated independently of the expired signing chain), past certificate
+    validation (§5.6.2.1) with validation-time sliding (§5.6.2.2, shell model), and past signature
+    validation (§5.6.2.4). Recovers an **expired** signing certificate (OUT_OF_BOUNDS_NO_POE → PASSED)
+    when proven valid-and-non-revoked while it existed; NOT_YET_VALID / REVOCATION_OUT_OF_BOUNDS_NO_POE
+    where applicable. Deferred (filed `sva-56-lta-refinements.md`): crypto-constraints sliding, the other
+    §5.6.2.4 branches, the multi-archive POE chain, external revocation data, chain model, Evidence
+    Records, time-stamp delay.
   - ☐ **17e. Baseline profile conformance (EN 319 132-1 §6.3 Table 2).** Per-level present/absent/
     conditioned rules as a Conformance Checker feeding SAV; the B-B/B-T/B-LT/B-LTA presets.
 

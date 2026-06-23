@@ -1,6 +1,13 @@
 # SVA §5.5: Signatures-with-Time process — deferred sub-steps
 
-**Lands: 17d**
+**Lands: when time-parameterized cryptographic constraints land in Policy** (per-item triggers below)
+
+> **Redeferred at 17d.1** (was `Lands: 17d`). 17d landed the §5.6 OUT_OF_BOUNDS_NO_POE recovery and,
+> within §5.6.2.4, the NOT_YET_VALID branch (best-signature-time before the cert's notBefore). The §5.5
+> NOT_YET_VALID *precision* item below remains shadowed by VerifyXAdES's Annex G.2.2 check; the CRYPTO
+> recovery, timestamp coherence, time-stamp delay, and OUT_OF_BOUNDS_NOT_REVOKED items are gated on the
+> time-parameterized-crypto-constraints / §5.2.6-ordering work, not 17d. The cross-references to §5.6
+> appear in `sva-56-lta-refinements.md`.
 
 Chunk 17c.2 landed the EN 319 102-1 §5.5 *Validation process for Signatures with Time and Signatures
 with Long-Term Validation Material* as `ValidateSignatureLTV`: best-signature-time from the trusted

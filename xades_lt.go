@@ -96,6 +96,12 @@ func parseCertificateValues(usp *etree.Element) ([]*x509.Certificate, error) {
 	if cv == nil {
 		return nil, nil
 	}
+	return parseEncapsulatedCerts(cv)
+}
+
+// parseEncapsulatedCerts parses the EncapsulatedX509Certificate children of a CertificateValues
+// element (cv). Each must decode to a well-formed DER certificate (INV-XADES-VALUE-WELLFORMED).
+func parseEncapsulatedCerts(cv *etree.Element) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for _, e := range xadesChildren(cv, "EncapsulatedX509Certificate") {
 		der, err := decodeBase64(e.Text())
@@ -130,6 +136,12 @@ func parseRevocationValues(usp *etree.Element) ([]*x509.RevocationList, []*ocsp.
 	if rv == nil {
 		return nil, nil, nil
 	}
+	return parseEncapsulatedRevocation(rv)
+}
+
+// parseEncapsulatedRevocation parses the CRLValues / OCSPValues of a RevocationValues element (rv)
+// into CRLs and OCSP responses (INV-XADES-VALUE-WELLFORMED). OtherValues is ignored.
+func parseEncapsulatedRevocation(rv *etree.Element) ([]*x509.RevocationList, []*ocsp.Response, error) {
 	var crls []*x509.RevocationList
 	for _, e := range xadesChildren(xadesChild(rv, "CRLValues"), "EncapsulatedCRLValue") {
 		der, err := decodeBase64(e.Text())

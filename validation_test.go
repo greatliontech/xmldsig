@@ -28,7 +28,7 @@ func issuedCert(t *testing.T, cn string, serial int64, isCA bool, parent *x509.C
 	}
 	ku := x509.KeyUsageDigitalSignature
 	if isCA {
-		ku |= x509.KeyUsageCertSign
+		ku |= x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},

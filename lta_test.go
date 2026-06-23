@@ -1,0 +1,334 @@
+package xmldsig
+
+import (
+	"crypto/rsa"
+	"crypto/x509"
+	"testing"
+	"time"
+
+	"github.com/beevik/etree"
+	"golang.org/x/crypto/ocsp"
+)
+
+// Times for the LTA scenarios: the signing certificate is valid [leafNB, leafNA] (2020-2022) and has
+// expired by tNow (2023). The signature is timestamped (gSts) and archive-timestamped (gAts) while the
+// certificate is still valid; the embedded CRL is issued (crlThis..crlNext) within validity too.
+const (
+	leafNB  = 1577836800 // 2020-01-01
+	leafNA  = 1640995200 // 2022-01-01
+	gSts    = 1580000000 // 2020-01-26 (signature timestamp)
+	crlThis = 1585000000 // 2020-03-24 (CRL thisUpdate)
+	crlNext = 1590000000 // 2020-05-20 (CRL nextUpdate)
+	gAts    = 1600000000 // 2020-09-13 (archive timestamp)
+)
+
+// signBLTA builds a B-B signature with leaf, then optionally adds a SignatureTimeStamp (gSts != 0), an
+// embedded CRL (crl != nil), and an ArchiveTimeStamp (gAts != 0), in that document order. The single
+// TSA's clock is moved between the T and LTA extensions so both timestamps chain to the same root.
+func signBLTA(t *testing.T, leaf *x509.Certificate, leafKey *rsa.PrivateKey, tsa *testTSA, gStsU int64, crl []byte, gAtsU int64) (*etree.Document, *etree.Element) {
+	t.Helper()
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gStsU != 0 {
+		tsa.now = time.Unix(gStsU, 0)
+		if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+			t.Fatalf("extend T: %v", err)
+		}
+	}
+	if crl != nil {
+		extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	}
+	if gAtsU != 0 {
+		tsa.now = time.Unix(gAtsU, 0)
+		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+			t.Fatalf("extend LTA: %v", err)
+		}
+	}
+	return doc, sigEl
+}
+
+func expiredLeaf(t *testing.T) (*x509.Certificate, *rsa.PrivateKey, *x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	ca, caKey := testCA(t)
+	leaf, leafKey := issuedCert(t, "LTA Leaf", 50, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	return leaf, leafKey, ca, caKey
+}
+
+func TestLTARecoversExpiredCert(t *testing.T) {
+	// The headline §5.6 recovery: the signing certificate has expired at validation time (§5.5 →
+	// OUT_OF_BOUNDS_NO_POE), but the signature is proven (by the signature timestamp) to have existed
+	// while the certificate was valid, and the embedded, CA-signed CRL proves it was not revoked. Past
+	// signature validation (§5.6.2.4) slides control-time back into the validity window → TOTAL-PASSED.
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0)) // covers issuer, revokes nothing
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	rep := v.ValidateSignatureLTA(doc, sigEl)
+	if rep.Indication != Passed {
+		t.Fatalf("LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	if !rep.HasBestSignatureTime || !rep.BestSignatureTime.Equal(time.Unix(gSts, 0)) {
+		t.Errorf("best-signature-time: got %v, want %v", rep.BestSignatureTime, time.Unix(gSts, 0))
+	}
+}
+
+func TestLTAPOEExtraction(t *testing.T) {
+	// White-box test of POE extraction (§5.6.2.3): the archive timestamp lowers the embedded CRL's POE
+	// from current time to its generation time, and best-signature-time is the earliest timestamp.
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	if !ctx.bestSig.Equal(time.Unix(gSts, 0)) {
+		t.Errorf("best-signature-time: got %v, want %v (earliest timestamp)", ctx.bestSig, time.Unix(gSts, 0))
+	}
+	if len(ctx.crls) != 1 {
+		t.Fatalf("got %d embedded CRLs, want 1", len(ctx.crls))
+	}
+	got, ok := ctx.poe.poe(ctx.crls[0].Raw)
+	if !ok || !got.Equal(time.Unix(gAts, 0)) {
+		t.Errorf("CRL POE: got %v (set=%v), want the archive-timestamp time %v", got, ok, time.Unix(gAts, 0))
+	}
+}
+
+func TestLTANoRecoveryWithoutSignatureTimestamp(t *testing.T) {
+	// Without a signature timestamp, the earliest proof of existence of the signature value is the
+	// archive timestamp — created AFTER the revocation data, so best-signature-time is after the
+	// validation time and the proof does not bear on the signing window. No recovery.
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, 0, crl, gAts) // gSts=0 ⇒ no signature timestamp
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Fatalf("LTA: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestLTANoRecoveryWithoutTSARoots(t *testing.T) {
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: nil, Now: fixedNow(tNow)} // no TSA trust anchors
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Fatalf("LTA without TSA roots: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestLTARevokedBeforeSigningNotRecovered(t *testing.T) {
+	// The certificate was revoked BEFORE the signature was timestamped: validation-time sliding lands at
+	// the revocation time, which is before best-signature-time, so the signature-value POE does not
+	// precede the validation time → no recovery (the signature was made with a revoked certificate).
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	// CRL revokes the leaf at its thisUpdate (revBefore), which is before the signature timestamp.
+	const revBefore = gSts - 5000000 // ~2 months before gSts, still within validity
+	crl := revokingCRL(t, ca, caKey, time.Unix(revBefore, 0), time.Unix(crlNext, 0), leaf.SerialNumber)
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication == Passed {
+		t.Fatalf("a certificate revoked before signing must not recover; got %s/%s", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestLTANotYetValid(t *testing.T) {
+	// best-signature-time is before the signing certificate's notBefore: the signature provably
+	// predates its own certificate → FAILED/NOT_YET_VALID (§5.6.2.4 step 3a).
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
+	// Signature timestamp BEFORE the certificate's notBefore.
+	const beforeNB = leafNB - 1000000
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, beforeNB, crl, gAts)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Failed || rep.SubIndication != NotYetValid {
+		t.Fatalf("LTA: got %s/%s, want TOTAL-FAILED/NOT_YET_VALID (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+// signBLTA3 builds a 3-certificate-chain (root → intermediate → leaf, both leaf and intermediate
+// expired by tNow) B-T + B-LT signature, embedding the intermediate and fresh non-revoking CRLs for
+// both. With archive=true it also adds an ArchiveTimeStamp (which covers the embedded intermediate).
+func signBLTA3(t *testing.T, archive bool, gStsU int64) (*etree.Document, *etree.Element, *x509.CertPool, *x509.CertPool) {
+	t.Helper()
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "LTA Inter", 70, true, root, rootKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	leaf, leafKey := issuedCert(t, "LTA Leaf3", 71, false, inter, interKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(gStsU, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	// Fresh (nextUpdate = revFuture) non-revoking CRLs: root covers the intermediate, intermediate
+	// covers the leaf — so validation-time sliding does not slide (control stays at current time).
+	crlInter := revokingCRL(t, root, rootKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	crlLeaf := revokingCRL(t, inter, interKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}, CRLs: [][]byte{crlInter, crlLeaf}})
+	if archive {
+		tsa.now = time.Unix(gAts, 0)
+		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return doc, sigEl, rootsOf(root), tsa.roots
+}
+
+func TestLTARecoversThroughExpiredIntermediate(t *testing.T) {
+	// A 3-certificate chain whose intermediate has also expired: the archive timestamp gives the
+	// intermediate (the leaf's issuer) a POE within its validity, satisfying §5.6.2.4 step 1, so the
+	// signature recovers to TOTAL-PASSED. The archive value-POE for the intermediate is load-bearing —
+	// without it the intermediate's only POE is at current time, outside its validity.
+	doc, sigEl, roots, tsaRoots := signBLTA3(t, true, gSts)
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
+	}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTARevocationOutOfBoundsNoPOE(t *testing.T) {
+	// The same 3-certificate chain WITHOUT the archive timestamp: the expired intermediate's only proof
+	// of existence is at current time, outside its validity, so §5.6.2.4 step 1 cannot place the
+	// issuer within its validity → INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE (not a recovery).
+	doc, sigEl, roots, tsaRoots := signBLTA3(t, false, gSts)
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
+		t.Fatalf("LTA: got %s/%s, want INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTANotYetValidDominatesRevocationOutOfBounds(t *testing.T) {
+	// §5.6.2.4 step order: when best-signature-time is before the leaf's notBefore AND the issuer is
+	// unreliable (held sig_cert_revocation_poe-status = REVOCATION_OUT_OF_BOUNDS_NO_POE), step 3a's
+	// FAILED/NOT_YET_VALID must pre-empt the step-7 return of the held status. Uses the 3-cert chain
+	// (expired intermediate ⇒ unreliable issuer) with a signature timestamp before the leaf's notBefore.
+	doc, sigEl, roots, tsaRoots := signBLTA3(t, false, leafNB-1000000)
+	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Failed || rep.SubIndication != NotYetValid {
+		t.Fatalf("LTA: got %s/%s, want TOTAL-FAILED/NOT_YET_VALID (NOT_YET_VALID must pre-empt the held status)", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestLTARecoversExpiredCertOCSP(t *testing.T) {
+	// The headline recovery driven by an OCSP "good" response rather than a CRL (exercises the OCSP
+	// branch of validation-time sliding's data selection).
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa.now = time.Unix(gSts, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	good := signedOCSP(t, ca, ca, caKey, leaf.SerialNumber, ocsp.Good) // thisUpdate within validity, fresh
+	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{good}})
+	tsa.now = time.Unix(gAts, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTA via OCSP: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestSlideControlTime(t *testing.T) {
+	// White-box test of the §5.6.2.2 slide branches over a leaf/anchor chain (anchor not checked).
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Slide Leaf", 80, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	chain := []*x509.Certificate{leaf, ca}
+	v := &Verifier{Now: fixedNow(tNow)}
+
+	// Step 2c: a not-revoked but stale CRL (nextUpdate before now) slides control-time to its thisUpdate.
+	stale, err := x509.ParseRevocationList(revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	poe := newPOESet()
+	poe.add(stale.Raw, time.Unix(gAts, 0))
+	if got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{stale}, nil); !ok || !got.Equal(time.Unix(crlThis, 0)) {
+		t.Errorf("stale CRL: control slid to %v (ok=%v), want thisUpdate %v", got, ok, time.Unix(crlThis, 0))
+	}
+
+	// Step 2b: a revoking CRL slides control-time to the revocation time.
+	const revAt = 1583000000 // 2020-02-29, distinct from crlThis
+	rev, err := x509.ParseRevocationList(revokingCRL(t, ca, caKey, time.Unix(revAt, 0), time.Unix(revFuture, 0), leaf.SerialNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	poe2 := newPOESet()
+	poe2.add(rev.Raw, time.Unix(gAts, 0))
+	if got, ok := v.slideControlTime(chain, poe2, []*x509.RevocationList{rev}, nil); !ok || !got.Equal(time.Unix(revAt, 0)) {
+		t.Errorf("revoking CRL: control slid to %v (ok=%v), want revocation time %v", got, ok, time.Unix(revAt, 0))
+	}
+}
+
+func TestSelectRevocationForSliding(t *testing.T) {
+	// White-box test of the §5.6.2.2 step-2a selection guard: revocation data is usable only when it is
+	// proven (by the POE set) to have existed at or before control-time and was issued before it.
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Sliding Leaf", 60, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	crlDER := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0)) // covers issuer, revokes nothing
+	crl, err := x509.ParseRevocationList(crlDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := time.Unix(tNow, 0)
+
+	// No POE for the CRL ⇒ not selected.
+	if got := selectRevocationForSliding(leaf, ca, []*x509.RevocationList{crl}, nil, newPOESet(), control); len(got) != 0 {
+		t.Errorf("a CRL with no proof of existence must not be selected; got %d instances", len(got))
+	}
+	// A POE at or before control-time ⇒ selected (and reported not-revoked).
+	poe := newPOESet()
+	poe.add(crl.Raw, time.Unix(gAts, 0))
+	got := selectRevocationForSliding(leaf, ca, []*x509.RevocationList{crl}, nil, poe, control)
+	if len(got) != 1 || got[0].revoked {
+		t.Errorf("a CRL with a POE must be selected (not revoked); got %+v", got)
+	}
+	// Issued at/after control-time ⇒ not selected, even with a POE before control-time.
+	early := newPOESet()
+	early.add(crl.Raw, time.Unix(crlThis-2, 0))
+	if got := selectRevocationForSliding(leaf, ca, []*x509.RevocationList{crl}, nil, early, time.Unix(crlThis-1, 0)); len(got) != 0 {
+		t.Errorf("a CRL issued at/after control-time must not be selected; got %d instances", len(got))
+	}
+}
+
+func TestLTAPassedPassthrough(t *testing.T) {
+	// A signature whose certificate is still valid validates at §5.5 (TOTAL-PASSED); the §5.6 process
+	// returns it unchanged.
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey) // wide-open validity
+	tsa := newTestTSA(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("valid B-LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}

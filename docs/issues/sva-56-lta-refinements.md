@@ -1,0 +1,68 @@
+# SVA §5.6: LTA process — deferred building-block cases
+
+**Lands: when time-parameterized cryptographic constraints land in Policy** (the dominant blocker; per-item triggers below)
+
+Chunk 17d landed the EN 319 102-1 §5.6 process (`ValidateSignatureLTA`) for the headline recovery: an
+expired signing certificate (§5.5 → OUT_OF_BOUNDS_NO_POE) recovers to TOTAL-PASSED via the POE set
+built from TSA-trusted archive timestamps (POE extraction §5.6.2.3), past certificate validation
+(§5.6.2.1) with validation-time sliding (§5.6.2.2), and past signature validation (§5.6.2.4). Shell
+model. The cases below are deferred. Each is **conservative** — its absence leaves an outcome at
+INDETERMINATE (or the §5.5 result); none can produce a false TOTAL-PASSED.
+
+## Cryptographic-constraints sliding (§5.6.2.2 step 2d, §5.6.2.4 step 4)
+
+Validation-time sliding does not slide control-time on a cryptographic-constraints failure, and past
+signature validation does not implement the CRYPTO_CONSTRAINTS_FAILURE_NO_POE branch — both need a
+`Policy` that carries per-algorithm reliability dates (algorithm → date until which it is acceptable).
+The boolean allow-list cannot express "reliable at time t". **Lands: when `Policy` carries
+time-parameterized cryptographic constraints** (shared trigger with the §5.5 crypto recovery in
+`sva-55-time-process-refinements.md`).
+
+## Other §5.6.2.4 step-3 branches (REVOKED_NO_POE, REVOKED_CA_NO_POE, OUT_OF_BOUNDS_NOT_REVOKED, REVOCATION_OUT_OF_BOUNDS_NO_POE, TRY_LATER)
+
+`ltaRecoverable` admits only OUT_OF_BOUNDS_NO_POE; the other §5.6.3-step-3 continue cases return the
+§5.5 result unchanged. The §5.5 process already recovers REVOKED_* / TRY_LATER at best-signature-time
+(17c.2); their §5.6 branches add the CA-revocation-POE and suspension-time nuances (§5.6.2.4 step 3,
+third/second bullets). OUT_OF_BOUNDS_NOT_REVOKED and REVOCATION_OUT_OF_BOUNDS_NO_POE also depend on the
+§5.2.6 production refinement (`sva-x509-ordering-and-subindications.md`). **Lands: with the §5.2.6
+ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE production).**
+
+## Multi-archive-timestamp POE chain (§5.6.3 step 5, §5.6.2.4 applied to timestamps)
+
+Each archive timestamp is validated against TSARoots at its OWN generation time (§5.4), so the process
+handles every archive timestamp whose TSA certificate chains to a trusted root and was valid when the
+token was generated — the overwhelmingly common case. The POE *chain* — where an archive timestamp's
+own TSA certificate has expired or been revoked and must be recovered by a POE from a NEWER archive
+timestamp (past signature validation of the timestamp token, §5.6.3 step 5c) — is not built; an
+archive timestamp whose TSA certificate cannot be validated at its generation time is simply skipped
+(no POE, conservative). **Lands: when archive-timestamp renewal across TSA-certificate expiry is
+exercised** (a B-LTA signature re-archived after its first archive-timestamp's TSA certificate
+expired).
+
+## External (verifier-supplied) revocation data in the LTA POE set
+
+`buildLTAContext` builds the POE set from the signature's EMBEDDED values only. Verifier-supplied
+revocation data (`Verifier.CRLs` / `Verifier.OCSPResponses`) is honoured by the Basic/§5.5 processes
+but is not added to the §5.6 POE set with a current-time POE, so it does not participate in
+validation-time sliding. For B-LTA the validation material is embedded, so this is rarely material.
+**Lands: when a use case needs LTA validation to draw on out-of-signature revocation data.**
+
+## Evidence Records (§5.6.3 step 1)
+
+RFC 4998 / RFC 6283 Evidence Records are a CMS/PAdES long-term-preservation mechanism, not an XAdES
+property (XAdES uses ArchiveTimeStamp). Out of scope for this XAdES library. **Lands: not applicable to
+XAdES** (would only be relevant if CMS/PAdES support were added).
+
+## Chain model (§5.6.2.2 step 2b)
+
+Validation-time sliding implements the shell model (the XAdES / `DefaultPolicy` default). The chain
+model (slide on revocation only for key-compromise/unknown reasons; validate at a date in the signer
+certificate's validity) is not implemented. **Lands: when a validation policy selecting the chain
+model is added.**
+
+## Time-stamp delay (§5.6.3 step 8) and SAV-at-best-signature-time (steps 9-10)
+
+No time-stamp-delay constraint exists in the policy model (shared with `sva-55-time-process-
+refinements.md`). Step 9 SAV at best-signature-time and step 10's current-time crypto re-check are
+no-ops under the current time-independent `Policy`. **Lands: with the time-parameterized
+cryptographic-constraints / time-stamp-delay policy work.**
