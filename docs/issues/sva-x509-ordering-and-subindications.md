@@ -6,6 +6,11 @@ Surfaced by the chunk-17a adversarial review (findings M2, L1, and the residual 
 in the **X.509 Certificate Validation building block (EN 319 102-1 §5.2.6)** and the §5.3 step-5(f)
 ordering, which 17b implements — so they are fixed there, faithfully, not patched into 17a.
 
+**Status: M2 RESOLVED in 17b.1 (`ca58d9f`)** — `verify` now runs crypto before chain validation
+(`extractSigningKey` + `validateChain` split), so a crypto failure dominates an untrusted-chain
+INDETERMINATE. OUT_OF_BOUNDS_NO_POE added (gated on the signing leaf). **Remaining for 17b.2:** the
+revocation sub-indications (L1 below) and H2 (`ErrSignedDataNotFound` scoping).
+
 ## M2 — report cryptographic verification result before X.509 status (§5.3.4 step 5(f), NOTE 2)
 
 The core `Verify` runs `resolveKey` (which calls `leaf.Verify`, the X.509 chain validation) **before**
