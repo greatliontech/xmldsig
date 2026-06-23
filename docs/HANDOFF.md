@@ -109,19 +109,38 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Next: 17c (Time/LTV §5.5 + POE)
+## Next: 17c.2 (the §5.5 best-signature-time POE orchestration)
 
-17b.1 + 17b.2 done; 17b.3 resolved (blt-ref-resolution-completeness closed as subsumed). The X.509
-building block lives in `verifier.go` (`extractSigningKey`/`validateChain`) + `revocation.go` +
-`classifyValidation` (`validation.go`) + `checkChainRevocation`. The SVA entry is `ValidateSignature`
-(`validation.go`).
+17b.1/17b.2/17b.3 done; **17c.1 done** (`200f4f0`): `validateChain`/`certRevocationStatus`/
+`checkChainRevocation` are time-parameterized, and revocation is time-aware (a revocation effective
+after the validation time does not apply at that time). The SVA entry is `ValidateSignature`
+(`validation.go`, the §5.3 Basic process).
 
-**17c — Validation with Time / LTV (§5.5) + POE (§5.4 time-stamp validation):** the big one. Extract
-a proof-of-existence (best-signature-time) from the validated SignatureTimeStamp(s), then RE-RUN the
-revocation + validity checks at that historical time instead of `v.now()`. This splits REVOKED_NO_POE
-→ revoked-after-POE (acceptable) vs revoked-before; OUT_OF_BOUNDS_NO_POE → OUT_OF_BOUNDS_NOT_REVOKED;
-etc. `checkChainRevocation`/`validateChain` currently hardcode `v.now()` — thread a validation-time
-parameter through. Refinements (REVOCATION_OUT_OF_BOUNDS, indirect CRLs) filed in
-`sva-x509-ordering-and-subindications.md`. Then 17d (LTA §5.6), 17e (Table 2 profiles); 18 XPath;
-19 countersig; 20 V2 X-timestamps.
+**17c.2 — the §5.5.4 algorithm** (read `../refs/en-319102-1-v141.txt` 3660–3800 again before coding):
+1. Run the Basic process (`ValidateSignature`). Continue only for the recoverable INDETERMINATE
+   outcomes (§5.5.4 step 2): OUT_OF_BOUNDS_NO_POE, REVOKED_NO_POE, REVOKED_CA_NO_POE,
+   OUT_OF_BOUNDS_NOT_REVOKED, CRYPTO_CONSTRAINTS_FAILURE_NO_POE, TRY_LATER. Else return the Basic report.
+2. **best-signature-time** = earliest *trusted* SignatureTimeStamp genTime (§5.5.4 steps 1,3), else
+   current time → no POE → can't recover.
+3. **The hard part — `res` is nil when the chain fails** (VerifyXAdES fails hard on chain expiry/
+   revocation, so the SignatureTimeStamps it would validate are never reached). So 17c.2 must get the
+   timestamps INDEPENDENTLY of the signing chain: parse the signature, compute the SignatureTimeStamp
+   imprint (`signatureTimeStampInput` = c14n SignatureValue) and validate each token
+   (`verifyTimeStampToken` against `v.TSARoots`) — none of which needs the signing cert. Write a
+   `bestSignatureTime(doc, sigEl)` helper. (Alternative: make VerifyXAdES not fail-hard on chain so
+   `res` always carries the timestamps + the chain error — bigger contract change; the independent
+   re-validation is lower-risk.)
+4. Re-validate at best-signature-time: re-parse leaf (`signingLeaf`) + union (`certificateValueUnion`)
+   → `validateChain(leaf, ki, union, best-sig-time)` + `checkChainRevocation(res, best-sig-time)`.
+   **Freshness caveat (from 17c.1):** the §5.2.5 freshness check must use CURRENT time, not
+   best-sig-time (B-LT revocation data is issued after signing) — give `certRevocationStatus` a
+   separate `freshnessTime` param so revocation-effective uses best-sig-time but isFresh uses now.
+5. §5.5.4 step 4 comparison: valid+not-revoked at best-sig-time → TOTAL-PASSED; best-sig-time before
+   the leaf's NotBefore → FAILED/**NOT_YET_VALID** (add the sub-indication); still expired/revoked at
+   best-sig-time → keep the INDETERMINATE (refine to OUT_OF_BOUNDS_NOT_REVOKED). Add
+   `ValidationReport.BestSignatureTime` (§5.5.3 output). Likely a new `ValidateSignatureLTV` method
+   (or a flag) so the Basic `ValidateSignature` stays current-time.
+- Then 17d (LTA §5.6 — ArchiveTimeStamp POE chain), 17e (Table 2 profiles); 18 XPath; 19 countersig;
+  20 V2 X-timestamps. Refinements (REVOCATION_OUT_OF_BOUNDS, indirect CRLs) in
+  `sva-x509-ordering-and-subindications.md`.
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
