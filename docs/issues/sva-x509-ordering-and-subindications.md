@@ -1,6 +1,6 @@
 # SVA X.509 building block: crypto-before-chain ordering + richer sub-indications
 
-**Lands: 17b**
+**Lands: 17c**
 
 Surfaced by the chunk-17a adversarial review (findings M2, L1, and the residual of H2). These all live
 in the **X.509 Certificate Validation building block (EN 319 102-1 §5.2.6)** and the §5.3 step-5(f)

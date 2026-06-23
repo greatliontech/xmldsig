@@ -99,9 +99,8 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   rejecting any value that is not DER of its declared type (*enforced INV-XADES-VALUE-WELLFORMED*),
   and runs `validateRefValueConsistency`: where a C ref and an embedded value share an identity
   (cert by IssuerSerial DER; CRL by issuer+number; OCSP by responder+producedAt) their digests must
-  agree (*enforced INV-XADES-REF-VALUE-MATCH* — the folded chunk-13 value-match deferral). Full
-  ref/value resolution + historical-time path/revocation validation → chunk 17
-  (`docs/issues/blt-ref-resolution-completeness.md`). B-LT embeds caller-supplied material, so
+  agree (*enforced INV-XADES-REF-VALUE-MATCH* — the folded chunk-13 value-match deferral). Historical-
+  time path/revocation validation → chunk 17. B-LT embeds caller-supplied material, so
   OCSP/CRL *fetching* helpers are not on its path — they relocate to chunk 17, where revocation
   status is actually checked. Attribute-cert value variants (`AttrAuthoritiesCertValues`,
   `AttributeRevocationValues`, §5.4.4/§5.4.5) ride the same `EncapsulatedPKIDataType` plumbing and
@@ -126,10 +125,12 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
     §5.3 Basic process over the existing `Verify`; map outcomes to sub-indications (FORMAT_FAILURE,
     HASH_FAILURE, SIG_CRYPTO_FAILURE, SIGNED_DATA_NOT_FOUND, NO_SIGNING_CERTIFICATE_FOUND,
     CRYPTO_CONSTRAINTS_FAILURE_NO_POE).
-  - ☐ **17b. X.509 certificate validation (§5.2.6) + revocation freshness (§5.2.5).** Path from the
-    KeyInfo∪SigningCertificate∪CertificateValues union; revocation from embedded CRLs/OCSP;
-    REVOKED/EXPIRED/OUT_OF_BOUNDS(_NO_POE) sub-indications; ref/value resolution completeness (closes
-    `docs/issues/blt-ref-resolution-completeness.md`).
+  - ☑ **17b. X.509 certificate validation (§5.2.6) + revocation (§5.2.5).** 17b.1 (`ca58d9f`): path
+    from the KeyInfo∪SigningCertificate∪CertificateValues union, crypto-before-chain (§5.3.4 5(f)),
+    OUT_OF_BOUNDS_NO_POE. 17b.2 (`d847fa6`): CRL/OCSP revocation + freshness, REVOKED_NO_POE /
+    REVOKED_CA_NO_POE / TRY_LATER, INV-REVOCATION-AUTHENTIC. The chunk-15 ref/value resolution-
+    completeness residual was closed as subsumed (chain-validation + binding + X-timestamp imprint +
+    authentic revocation cover it; see `validateRefValueConsistency`).
   - ☐ **17c. Validation with Time / LTV (§5.5) + time-stamp validation (§5.4) + POE.** POE from
     SignatureTimeStamps; past/historical-time validation; the §5.5 process.
   - ☐ **17d. LTA validation (§5.6) + past-signature-validation (§5.6.2.4) + ArchiveTimeStamp POE chain.**

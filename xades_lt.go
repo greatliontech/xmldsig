@@ -169,9 +169,15 @@ func parseRevocationValues(usp *etree.Element) ([]*x509.RevocationList, []*ocsp.
 // issuer+serial), so cert substitution is caught regardless of producer. CRL/OCSP identities are
 // string-formatted (issuer DN, responder DN, RFC 3339 time); they round-trip exactly for
 // signatures this library produced, but a differently-formatted FOREIGN identifier falls through
-// to "no confident match" (skipped, never falsely rejected). The complementary property — that
-// every reference and every value has a resolvable counterpart — is baseline verification's job
-// (chunk 17), tracked in docs/issues/blt-ref-resolution-completeness.md.
+// to "no confident match" (skipped, never falsely rejected).
+//
+// This is a cheap consistency check, not the load-bearing defence: the "drop the reference and
+// substitute the value" variant (no reference left to disagree with) is covered without it, because
+// a substituted certificate must still chain to a configured trust anchor (validateChain offers the
+// CertificateValues as intermediate candidates), the signing certificate is pinned by the signed
+// SigningCertificate(V2) binding, a SignatureTimeStamp/SigAndRefsTimeStamp imprint over the
+// references catches a dropped reference (ErrTimestampImprintMismatch), and embedded revocation
+// values are only honoured when signature-verified against the issuer (certRevocationStatus).
 func validateRefValueConsistency(out *XAdESResult) error {
 	for _, ref := range out.CertificateRefs {
 		for _, cert := range out.EmbeddedCertificates {

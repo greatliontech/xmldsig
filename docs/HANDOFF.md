@@ -33,13 +33,14 @@ conversational decisions not otherwise written down.
     REVOKED_NO_POE / REVOKED_CA_NO_POE / TRY_LATER; **INV-REVOCATION-AUTHENTIC** (CheckSignatureFrom /
     ocsp ParseResponse-with-issuer + delegated-responder OCSPSigning EKU). `Verifier.{CRLs,
     OCSPResponses,RequireRevocation}`. Default lenient (known revocation fails; absent/stale tolerated).
-- **Next: 17b.3 / re-scope** — `blt-ref-resolution-completeness` (every C/X ref resolves to union
-  material). NOTE: this only bites LEGACY C/X signatures (baseline omits refs), and 17b.1's
-  chain-via-union already cryptographically validates the signing path — so consider re-targeting it
-  to legacy-path validation (chunk 20) rather than a standalone 17b.3. Decide at 17b.3.1.
-- Then **17c** (Time/LTV §5.5 + POE — gives the historical validation time the revocation/validity
-  checks need; refinements filed in `sva-x509-ordering-and-subindications.md`), 17d (LTA §5.6), 17e
-  (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
+  - 17b.3 decision (done): `blt-ref-resolution-completeness` **closed as subsumed** — the
+    drop-the-ref/substitute-value residual is covered by chain-validation-via-union (17b.1) +
+    SigningCertificate binding + X-timestamp imprint (chunk 14) + authentic revocation (17b.2);
+    rationale promoted into `validateRefValueConsistency`'s doc-comment.
+- **Next: 17c** (Time/LTV §5.5 + POE — gives the historical validation time the revocation/validity
+  checks need; thread a validation-time param through `validateChain`/`checkChainRevocation`, which
+  hardcode `v.now()`; refinements filed in `sva-x509-ordering-and-subindications.md`), then 17d
+  (LTA §5.6), 17e (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
 
 ## Spec / docs structure (changed this session)
 
@@ -108,17 +109,12 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Next: 17b.3 (resolution-completeness — decide scope) then 17c (Time/LTV + POE)
+## Next: 17c (Time/LTV §5.5 + POE)
 
-17b.1 + 17b.2 done. The X.509 building block lives in `verifier.go` (`extractSigningKey`/`validateChain`)
-+ `revocation.go` + `classifyValidation` (`validation.go`) + `checkChainRevocation`. The SVA entry is
-`ValidateSignature` (`validation.go`).
-
-**17b.3 decision (at 17b.3.1):** `blt-ref-resolution-completeness` (every C/X ref resolves to union
-material). Re-evaluate whether it's still owed: baseline B-LT/B-LTA carry NO refs, and 17b.1's
-chain-via-union already validates the signing path cryptographically — so the residual only affects
-legacy C/X signatures. Likely re-target to legacy-path validation (chunk 20) rather than a standalone
-chunk; disposition explicitly.
+17b.1 + 17b.2 done; 17b.3 resolved (blt-ref-resolution-completeness closed as subsumed). The X.509
+building block lives in `verifier.go` (`extractSigningKey`/`validateChain`) + `revocation.go` +
+`classifyValidation` (`validation.go`) + `checkChainRevocation`. The SVA entry is `ValidateSignature`
+(`validation.go`).
 
 **17c — Validation with Time / LTV (§5.5) + POE (§5.4 time-stamp validation):** the big one. Extract
 a proof-of-existence (best-signature-time) from the validated SignatureTimeStamp(s), then RE-RUN the
