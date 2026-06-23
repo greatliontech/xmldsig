@@ -37,10 +37,12 @@ conversational decisions not otherwise written down.
     drop-the-ref/substitute-value residual is covered by chain-validation-via-union (17b.1) +
     SigningCertificate binding + X-timestamp imprint (chunk 14) + authentic revocation (17b.2);
     rationale promoted into `validateRefValueConsistency`'s doc-comment.
-- **Next: 17c** (Time/LTV §5.5 + POE — gives the historical validation time the revocation/validity
-  checks need; thread a validation-time param through `validateChain`/`checkChainRevocation`, which
-  hardcode `v.now()`; refinements filed in `sva-x509-ordering-and-subindications.md`), then 17d
-  (LTA §5.6), 17e (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
+- **17c done** (Time/LTV §5.5 + POE): 17c.1 (`200f4f0`) time-parameterized the chain/revocation
+  checks; 17c.2 (`50728eb`) landed `ValidateSignatureLTV` (the §5.5 process — best-signature-time
+  recovery of REVOKED_*/TRY_LATER). Deferred §5.5 sub-steps in `sva-55-time-process-refinements.md`.
+- **Next: 17d** (LTA §5.6 — past-signature-validation + ArchiveTimeStamp POE chain), then 17e (Table 2
+  profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps. See the "Next: 17d" section below for the
+  carry-forward design facts.
 
 ## Spec / docs structure (changed this session)
 
@@ -109,38 +111,41 @@ XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` �
 removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
 don't blindly resurrect the chunk-14 draft which used the wrong imprint).
 
-## Next: 17c.2 (the §5.5 best-signature-time POE orchestration)
+## Next: 17d (LTA §5.6 — ArchiveTimeStamp POE chain + past-signature-validation)
 
-17b.1/17b.2/17b.3 done; **17c.1 done** (`200f4f0`): `validateChain`/`certRevocationStatus`/
-`checkChainRevocation` are time-parameterized, and revocation is time-aware (a revocation effective
-after the validation time does not apply at that time). The SVA entry is `ValidateSignature`
-(`validation.go`, the §5.3 Basic process).
+17b.* done; **17c.1 done** (`200f4f0`): time-parameterized `validateChain`/`certRevocationStatus`/
+`checkChainRevocation`; revocation is time-aware. **17c.2 done** (`50728eb`): `ValidateSignatureLTV` =
+the §5.5 "Signatures with Time / LTV" process (`validation.go`). REVOKED_NO_POE / REVOKED_CA_NO_POE /
+TRY_LATER recover to TOTAL-PASSED at best-signature-time (§5.5.4 step 4)a) / 6 / 7);
+`ValidationReport.BestSignatureTime`; `isFresh` corrected to the §5.2.5 no-lower-bound predicate.
 
-**17c.2 — the §5.5.4 algorithm** (read `../refs/en-319102-1-v141.txt` 3660–3800 again before coding):
-1. Run the Basic process (`ValidateSignature`). Continue only for the recoverable INDETERMINATE
-   outcomes (§5.5.4 step 2): OUT_OF_BOUNDS_NO_POE, REVOKED_NO_POE, REVOKED_CA_NO_POE,
-   OUT_OF_BOUNDS_NOT_REVOKED, CRYPTO_CONSTRAINTS_FAILURE_NO_POE, TRY_LATER. Else return the Basic report.
-2. **best-signature-time** = earliest *trusted* SignatureTimeStamp genTime (§5.5.4 steps 1,3), else
-   current time → no POE → can't recover.
-3. **The hard part — `res` is nil when the chain fails** (VerifyXAdES fails hard on chain expiry/
-   revocation, so the SignatureTimeStamps it would validate are never reached). So 17c.2 must get the
-   timestamps INDEPENDENTLY of the signing chain: parse the signature, compute the SignatureTimeStamp
-   imprint (`signatureTimeStampInput` = c14n SignatureValue) and validate each token
-   (`verifyTimeStampToken` against `v.TSARoots`) — none of which needs the signing cert. Write a
-   `bestSignatureTime(doc, sigEl)` helper. (Alternative: make VerifyXAdES not fail-hard on chain so
-   `res` always carries the timestamps + the chain error — bigger contract change; the independent
-   re-validation is lower-risk.)
-4. Re-validate at best-signature-time: re-parse leaf (`signingLeaf`) + union (`certificateValueUnion`)
-   → `validateChain(leaf, ki, union, best-sig-time)` + `checkChainRevocation(res, best-sig-time)`.
-   **Freshness caveat (from 17c.1):** the §5.2.5 freshness check must use CURRENT time, not
-   best-sig-time (B-LT revocation data is issued after signing) — give `certRevocationStatus` a
-   separate `freshnessTime` param so revocation-effective uses best-sig-time but isFresh uses now.
-5. §5.5.4 step 4 comparison: valid+not-revoked at best-sig-time → TOTAL-PASSED; best-sig-time before
-   the leaf's NotBefore → FAILED/**NOT_YET_VALID** (add the sub-indication); still expired/revoked at
-   best-sig-time → keep the INDETERMINATE (refine to OUT_OF_BOUNDS_NOT_REVOKED). Add
-   `ValidationReport.BestSignatureTime` (§5.5.3 output). Likely a new `ValidateSignatureLTV` method
-   (or a flag) so the Basic `ValidateSignature` stays current-time.
-- Then 17d (LTA §5.6 — ArchiveTimeStamp POE chain), 17e (Table 2 profiles); 18 XPath; 19 countersig;
-  20 V2 X-timestamps. Refinements (REVOCATION_OUT_OF_BOUNDS, indirect CRLs) in
-  `sva-x509-ordering-and-subindications.md`.
+**Key design facts from 17c.2 (carry forward):**
+- The "`res` is nil when the chain fails" worry was moot for the *recoverable* cases: REVOKED_*/
+  TRY_LATER are produced only after `VerifyXAdES` SUCCEEDED (revocation is checked after success), so
+  `rep.XAdES` is non-nil and carries the chain + embedded revocation data. `bestSignatureTime` still
+  validates the SignatureTimeStamps **independently** (chain-free) so it generalizes.
+- **The freshness caveat in the old plan was WRONG.** §5.5.4 step 6 re-runs the §5.2.5 freshness
+  checker AT best-signature-time (not current time). §5.2.5 step 2 (`issuanceTime > validationTime −
+  maxFreshness`, default maxFreshness = nextUpdate − thisUpdate) reduces to `validationTime <
+  nextUpdate` with NO lower bound — so a single `validationTime` serves both revocation-effective and
+  freshness; no separate `freshnessTime` param. The 17c.1 `now.Before(thisUpdate)` guard was a spec
+  deviation and was removed.
+- **NOT_YET_VALID / OUT_OF_BOUNDS recovery are upstream-shadowed:** `verifyTimeStamps` enforces Annex
+  G.2.2 (every SignatureTimeStamp within the signing cert's validity) as a hard VerifyXAdES failure,
+  so a before-NotBefore timestamp surfaces as SIG_CONSTRAINTS_FAILURE (non-recoverable) and best-sig-
+  time is provably within [NotBefore, NotAfter] on the recovery path → recovery to PASSED needs no
+  validity-window re-check. Producing the precise FAILED/NOT_YET_VALID + OUT_OF_BOUNDS_NOT_REVOKED
+  needs separating §5.3 from §5.5 timestamp processing — filed.
+- Deferred §5.5 sub-steps filed in `issues/sva-55-time-process-refinements.md` (Lands 17d): NOT_YET_
+  VALID precision, OUT_OF_BOUNDS_NOT_REVOKED (needs §5.2.6 reorder), CRYPTO recovery (needs time-
+  parameterized Policy crypto constraints), timestamp coherence (step 4e), time-stamp delay (step 5),
+  SAV-at-best-sig-time (steps 8-10). All conservative (never a false PASS).
+
+**17d — LTA §5.6** (read `../refs/en-319102-1-v141.txt` §5.6, ~3873+): the past-signature-validation
+(§5.6.2.4) + POE-extraction (§5.6.2.3) building blocks over the ArchiveTimeStamp chain (already parsed
++ imprint-verified in chunk 17/B-LTA, `out.ArchiveTimeStamps`). This is where an EXPIRED signing cert
+(OUT_OF_BOUNDS_NO_POE) finally recovers via historical revocation data + a chain of archive-timestamp
+POEs — the §5.5 process deliberately does not (NOTE 9). Also resolve the §5.2.6 reorder that produces
+OUT_OF_BOUNDS_NOT_REVOKED (`sva-x509-ordering-and-subindications.md`, redeferred 17c→17d) so §5.5 step
+4)d) becomes reachable. Then 17e (Table 2 profiles); 18 XPath; 19 countersig; 20 V2 X-timestamps.
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.
