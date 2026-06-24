@@ -388,11 +388,8 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 			}
 		}
 		if revoked != nil {
-			// Slide to the revocation time under the shell model always, and under the chain model only
-			// when the revocation reason is key compromise or unknown — a non-compromise administrative
-			// revocation (superseded, affiliationChanged, …) does not invalidate signatures made before it.
-			if slidesOnRevocation(policy.ValidationModel, revoked.revReason) && revoked.revTime.Before(control) {
-				control = revoked.revTime
+			if t, slide := revocationSlideTime(policy.ValidationModel, insts); slide && t.Before(control) {
+				control = t
 			}
 			selected = *revoked
 		} else if !isFresh(selected.issuance, selected.nextUpdate, control) && selected.issuance.Before(control) {
@@ -406,6 +403,37 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 		control = slideForCryptoConstraints(control, selected.sigAlg, policy)
 	}
 	return control, true
+}
+
+// revocationSlideTime returns the §5.6.2.2-step-2b control-time slide for a certificate that is revoked
+// in some in-scope instance. Under the shell model control slides to the latest-issued revoking
+// instance's revocation time. Under the chain model it slides only if SOME revoking instance has a key-
+// compromise/unknown reason — and then to the EARLIEST such revocation time, so a later administrative
+// revocation cannot mask an earlier compromise — and not at all when every revoking instance is
+// administrative (superseded, affiliationChanged, cessationOfOperation, privilegeWithdrawn).
+func revocationSlideTime(model ValidationModel, insts []revInstance) (time.Time, bool) {
+	if model != ChainModel {
+		var latest *revInstance
+		for i := range insts {
+			if insts[i].revoked && (latest == nil || insts[i].issuance.After(latest.issuance)) {
+				latest = &insts[i]
+			}
+		}
+		if latest == nil {
+			return time.Time{}, false
+		}
+		return latest.revTime, true
+	}
+	var earliest time.Time
+	found := false
+	for i := range insts {
+		if insts[i].revoked && slidesOnRevocation(ChainModel, insts[i].revReason) {
+			if !found || insts[i].revTime.Before(earliest) {
+				earliest, found = insts[i].revTime, true
+			}
+		}
+	}
+	return earliest, found
 }
 
 // slidesOnRevocation reports whether validation-time sliding should slide control-time to a

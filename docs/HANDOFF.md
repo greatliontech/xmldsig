@@ -106,7 +106,7 @@ conversational decisions not otherwise written down.
   `timestamp-validation-strict-layers` (extend the strict §5.4 model to VerifyXAdES + §5.5
   best-signature-time), `sva-56-chain-model-path` (chain-model full path-validity model),
   `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict §6.3.3
-  cRLIssuer binding + IDP scope), `chain-model-multi-reason-slide` (chain-model only),
+  cRLIssuer binding + IDP scope),
   `distributed-ats-poe-scope`, `timestamp-set-strict-abort`. Plus `transforms-xpath-xslt` (XPath,
   user-deferred).
   - `transforms-xpath-xslt` — XPath (user-deferred).

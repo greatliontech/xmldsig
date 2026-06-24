@@ -604,6 +604,37 @@ func TestSlideControlTimeChainModel(t *testing.T) {
 	}
 }
 
+func TestSlideControlTimeChainModelMultiReason(t *testing.T) {
+	// Chain model: a certificate revoked keyCompromise (early) AND later marked superseded must STILL
+	// slide control-time to the compromise revocation time — a later administrative revocation cannot mask
+	// the earlier key compromise.
+	const (
+		compromiseT = crlThis // 2020-03, keyCompromise revocation time / CRL issuance
+		laterIssue  = gAts    // 2020-09, later superseded CRL issuance + revocation time
+	)
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "MultiReason Leaf", 95, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	chain := []*x509.Certificate{leaf, ca}
+	crlCompromise, err := x509.ParseRevocationList(revokingCRLWithReason(t, ca, caKey, time.Unix(compromiseT, 0), time.Unix(revFuture, 0), ocsp.KeyCompromise, leaf.SerialNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlSuperseded, err := x509.ParseRevocationList(revokingCRLWithReason(t, ca, caKey, time.Unix(laterIssue, 0), time.Unix(revFuture, 0), ocsp.Superseded, leaf.SerialNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	poe := newPOESet()
+	poe.add(crlCompromise.Raw, time.Unix(gAts, 0))
+	poe.add(crlSuperseded.Raw, time.Unix(gAts, 0))
+	p := DefaultPolicy()
+	p.ValidationModel = ChainModel
+	v := &Verifier{Policy: p, Now: fixedNow(tNow)}
+	got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{crlSuperseded, crlCompromise}, nil, nil)
+	if !ok || !got.Equal(time.Unix(compromiseT, 0)) {
+		t.Errorf("control = %v (ok=%v), want the key-compromise time %v (a later superseded must not mask it)", got, ok, time.Unix(compromiseT, 0))
+	}
+}
+
 func TestValidationModelDefaultIsShell(t *testing.T) {
 	// The zero value of ValidationModel is ShellModel, so every existing Policy keeps the established
 	// (always-slide) behavior — a chain model must be opted into explicitly.
