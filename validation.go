@@ -178,13 +178,7 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, CryptoConstraintsFailureNoPOE, err.Error()
 			}
 		}
-		// §5.2.8 Signature Acceptance Validation: a configured baseline-level constraint is a
-		// signature-element constraint, so a non-conforming signature is INDETERMINATE/SIG_CONSTRAINTS_FAILURE.
-		if rep.Indication == Passed && v.RequireBaseline != nil {
-			if err := CheckBaseline(sigEl, *v.RequireBaseline); err != nil {
-				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, err.Error()
-			}
-		}
+		v.applyBaselineSAV(rep, sigEl)
 		return rep
 	}
 	ind, sub := classifyValidation(err, signingLeaf(sig))
@@ -227,6 +221,19 @@ func (v *Verifier) refineExpiredLeaf(doc *etree.Document, sigEl *etree.Element, 
 		return OutOfBoundsNotRevoked
 	default:
 		return OutOfBoundsNoPOE
+	}
+}
+
+// applyBaselineSAV runs the §5.2.8 Signature Acceptance Validation baseline-level constraint (a
+// configured Verifier.RequireBaseline): a PASSED signature that does not conform to the required
+// B-B/B-T/B-LT/B-LTA structure becomes INDETERMINATE/SIG_CONSTRAINTS_FAILURE. It is applied to every
+// PASSED outcome — including one the §5.5/§5.6 processes recovered — so a recovery cannot reach PASSED
+// while skipping a configured baseline constraint (the constraint is time-independent). Idempotent.
+func (v *Verifier) applyBaselineSAV(rep *ValidationReport, sigEl *etree.Element) {
+	if rep.Indication == Passed && v.RequireBaseline != nil {
+		if err := CheckBaseline(sigEl, *v.RequireBaseline); err != nil {
+			rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, err.Error()
+		}
 	}
 }
 
@@ -372,6 +379,9 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 	}
+	// §5.5.4 step 8 (SAV at best-signature-time): a recovery must not reach PASSED while skipping a
+	// configured baseline constraint (which the Basic process skips once an earlier step set INDETERMINATE).
+	v.applyBaselineSAV(rep, sigEl)
 	return rep
 }
 

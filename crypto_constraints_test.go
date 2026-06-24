@@ -136,3 +136,20 @@ func TestCryptoConstraintsDigestSunsetLTVRecovers(t *testing.T) {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (digest reliable at best-sig-time)", rep.Indication, rep.SubIndication)
 	}
 }
+
+func TestBaselineSAVEnforcedOnRecovery(t *testing.T) {
+	// A configured baseline constraint must hold even when §5.5 recovers the signature. The Basic
+	// process skips the baseline check once crypto sets INDETERMINATE, so the recovery has to re-apply
+	// it — otherwise a recovered signature reaches PASSED while skipping the required structure.
+	doc, sigEl, ca, _ := signValidBES(t)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(gSts, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil { // B-T, but NOT B-LTA
+		t.Fatal(err)
+	}
+	blta := BaselineBLTA
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2021), RequireBaseline: &blta, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (a recovered signature must still meet the configured baseline)", rep.Indication, rep.SubIndication)
+	}
+}

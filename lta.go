@@ -440,9 +440,12 @@ func (v *Verifier) ValidateSignatureLTA(doc *etree.Document, sigEl *etree.Elemen
 		if sig, err := ParseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sig.SignedInfo, ctx.poe.sig) == nil {
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
+		v.applyBaselineSAV(rep, sigEl)
 		return rep
 	}
 	// §5.6.3 steps 6, 7: past signature validation with the accumulated POEs and best-signature-time.
 	rep.Indication, rep.SubIndication = v.pastSignatureValidation(rep.SubIndication, ctx)
+	// §5.6.3 steps 9-10 (SAV): a recovery must not reach PASSED while skipping a configured baseline.
+	v.applyBaselineSAV(rep, sigEl)
 	return rep
 }
