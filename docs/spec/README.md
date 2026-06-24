@@ -93,8 +93,14 @@ clause directly. The map of concept → governing document:
 - Canonicalization → `../refs/xml-c14n-1.0.html`, `xml-c14n-1.1.html`, `xml-exc-c14n-1.0.html`.
 - `ds:Signature` model, generation/validation, reference processing, transforms, algorithms,
   KeyInfo → `../refs/xmldsig-core1.html` (+ `xmldsig-core-schema.xsd`).
-- XAdES qualifying properties, levels, timestamps, revocation data → `../refs/ts-101903-v142.txt`
-  (ETSI TS 101 903 V1.4.2).
+- XAdES qualifying properties, baseline levels (B-B/B-T/B-LT/B-LTA), the mandated **V2** forms and
+  Table 2 conformance → `../refs/en-319132-1-v131.txt` (**ETSI EN 319 132-1 V1.3.1**, the target).
+  `../refs/ts-101903-v142.txt` (TS 101 903 V1.4.2) is the **legacy / building-block reference** only
+  (same v1.3.2 / v1.4.1 namespaces; consult it for low-level property structure, not for what to emit).
+- Signature **validation** procedures (status indications, the §5.3/§5.5/§5.6 SVA, POE) →
+  `../refs/en-319102-1-v141.txt` (ETSI EN 319 102-1 V1.4.1).
+- Electronic timestamps → `../refs/rfc3161.txt` + `../refs/rfc5816.txt`; certificate revocation →
+  `../refs/rfc6960.txt` (OCSP) and RFC 5280 (CRL/PKIX path validation).
 
 This `README.md` holds the engineering contract not found in any standard: the **project
 invariants** (§6), dependency policy (§3), API shape (§5), and version decision (§2.1).
