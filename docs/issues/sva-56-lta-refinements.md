@@ -70,7 +70,10 @@ model is added.**
 
 ## Time-stamp delay (§5.6.3 step 8) and SAV-at-best-signature-time (steps 9-10)
 
-No time-stamp-delay constraint exists in the policy model (shared with `sva-55-time-process-
-refinements.md`). Step 9 SAV at best-signature-time and step 10's current-time crypto re-check are
-no-ops under the current time-independent `Policy`. **Lands: with the time-parameterized
-cryptographic-constraints / time-stamp-delay policy work.**
+Step 9's SAV-at-best-signature-time and step 10's current-time crypto re-check are realized for their
+time-dependent component (the cryptographic constraints) via `Policy.AlgorithmExpiry` — applied at
+current time by the Basic process and at the POE / best-signature-time by the §5.6.2.4-step-4 recovery.
+The residual non-crypto SAV re-run (the baseline re-check skipped on a recovery) is tracked in
+`sva-55-time-process-refinements.md`. No time-stamp-delay constraint exists in the policy model.
+**Lands: when validation constraints carry a time-stamp-delay policy** (the crypto re-checks have
+landed).
