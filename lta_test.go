@@ -429,7 +429,7 @@ func TestSlideControlTime(t *testing.T) {
 	}
 	poe := newPOESet()
 	poe.add(stale.Raw, time.Unix(gAts, 0))
-	if got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{stale}, nil); !ok || !got.Equal(time.Unix(crlThis, 0)) {
+	if got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{stale}, nil, nil); !ok || !got.Equal(time.Unix(crlThis, 0)) {
 		t.Errorf("stale CRL: control slid to %v (ok=%v), want thisUpdate %v", got, ok, time.Unix(crlThis, 0))
 	}
 
@@ -441,7 +441,7 @@ func TestSlideControlTime(t *testing.T) {
 	}
 	poe2 := newPOESet()
 	poe2.add(rev.Raw, time.Unix(gAts, 0))
-	if got, ok := v.slideControlTime(chain, poe2, []*x509.RevocationList{rev}, nil); !ok || !got.Equal(time.Unix(revAt, 0)) {
+	if got, ok := v.slideControlTime(chain, poe2, []*x509.RevocationList{rev}, nil, nil); !ok || !got.Equal(time.Unix(revAt, 0)) {
 		t.Errorf("revoking CRL: control slid to %v (ok=%v), want revocation time %v", got, ok, time.Unix(revAt, 0))
 	}
 }
@@ -488,7 +488,7 @@ func TestSlideControlTimeCryptoConstraints(t *testing.T) {
 	poe.add(fresh.Raw, time.Unix(gAts, 0))
 	slide := func(expiry map[AlgorithmID]time.Time) time.Time {
 		v := &Verifier{Policy: func() Policy { p := DefaultPolicy(); p.AlgorithmExpiry = expiry; return p }(), Now: fixedNow(tNow)}
-		got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{fresh}, nil)
+		got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{fresh}, nil, nil)
 		if !ok {
 			t.Fatal("slideControlTime: not ok")
 		}
@@ -531,7 +531,7 @@ func TestSlideControlTimeCryptoConstraints(t *testing.T) {
 		p.AlgorithmExpiry = map[AlgorithmID]time.Time{AlgRSASHA384: time.Unix(sunsetMid, 0)}
 		return p
 	}(), Now: fixedNow(tNow)}
-	if got, ok := v384.slideControlTime(chain, poe384, []*x509.RevocationList{crl384}, nil); !ok || !got.Equal(time.Unix(sunsetMid, 0)) {
+	if got, ok := v384.slideControlTime(chain, poe384, []*x509.RevocationList{crl384}, nil, nil); !ok || !got.Equal(time.Unix(sunsetMid, 0)) {
 		t.Errorf("revocation-data sunset: control = %v (ok=%v), want slid to sunset %v via the CRL's algorithm", got, ok, time.Unix(sunsetMid, 0))
 	}
 }
@@ -557,7 +557,7 @@ func TestSlideControlTimeChainModel(t *testing.T) {
 		p := DefaultPolicy()
 		p.ValidationModel = model
 		v := &Verifier{Policy: p, Now: fixedNow(tNow)}
-		got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{crl}, nil)
+		got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{crl}, nil, nil)
 		if !ok {
 			t.Fatal("slideControlTime: not ok")
 		}

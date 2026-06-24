@@ -8,4 +8,4 @@ require (
 	github.com/digitorus/timestamp v0.0.0-20250524132541-c45532741eea
 )
 
-require golang.org/x/crypto v0.53.0 // indirect
+require golang.org/x/crypto v0.53.0

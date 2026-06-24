@@ -286,7 +286,7 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 // certificate or its selected revocation data signed with an algorithm past its configured reliability
 // sunset (Policy.AlgorithmExpiry) slides control-time back to that sunset. Shell model (step 2b always
 // slides on revocation); the chain-model variant is selected by the validation policy.
-func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls []*x509.RevocationList, ocsps []*ocsp.Response) (time.Time, bool) {
+func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls []*x509.RevocationList, ocsps []*ocsp.Response, candidates []*x509.Certificate) (time.Time, bool) {
 	control := v.now()
 	policy := v.policy()
 	// From the certificate issued by the trust anchor (chain[len-2]) down to the leaf (chain[0]); the
@@ -294,6 +294,10 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 	for i := len(chain) - 2; i >= 0; i-- {
 		cert, issuer := chain[i], chain[i+1]
 		insts := selectRevocationForSliding(cert, issuer, crls, ocsps, poe, control)
+		// Authenticated indirect CRLs (RFC 5280 §5.2.5/§5.3.3) contribute revoking instances too, so a
+		// certificate revoked only via an indirect CRL still slides control-time (and cannot be recovered
+		// as if unrevoked).
+		insts = append(insts, v.indirectRevInstances(cert, crls, candidates, poe, control)...)
 		if len(insts) == 0 {
 			return time.Time{}, false // §5.6.2.2 step 2a: no usable revocation data (NO_POE)
 		}
@@ -451,7 +455,7 @@ func (v *Verifier) pastCertificateValidation(ctx *ltaContext) ([]*x509.Certifica
 	if !ok {
 		return nil, time.Time{}, false
 	}
-	control, ok := v.slideControlTime(chain, ctx.poe, ctx.crls, ctx.ocsps)
+	control, ok := v.slideControlTime(chain, ctx.poe, ctx.crls, ctx.ocsps, ctx.union)
 	if !ok {
 		return nil, time.Time{}, false
 	}

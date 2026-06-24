@@ -147,7 +147,22 @@ func (v *Verifier) checkChainRevocation(res *XAdESResult, validationTime time.Ti
 	chain := res.Chains[0]
 	crls := append(append([]*x509.RevocationList(nil), res.EmbeddedCRLs...), v.CRLs...)
 	ocsps := append(append([]*ocsp.Response(nil), res.EmbeddedOCSPs...), v.OCSPResponses...)
+	// Candidate certificates for authenticating an indirect CRL's issuer: the chain plus the embedded
+	// CertificateValues and the KeyInfo certificates.
+	candidates := append([]*x509.Certificate(nil), chain...)
+	candidates = append(candidates, res.EmbeddedCertificates...)
+	if res.Signature != nil {
+		candidates = append(candidates, keyInfoCertificates(res.Signature.KeyInfo)...)
+	}
 	for i := 0; i < len(chain)-1; i++ { // chain[len-1] is the trust anchor — not revocation-checked
+		// Indirect CRLs (RFC 5280 §5.2.5/§5.3.3): an authenticated indirect CRL can ADD a revocation
+		// (fail-safe — it never masks one), so it is checked alongside the direct status.
+		if revoked, _, _ := v.indirectRevocation(chain[i], crls, candidates, validationTime); revoked {
+			if i == 0 {
+				return RevokedNoPOE
+			}
+			return RevokedCANoPOE
+		}
 		switch certRevocationStatus(chain[i], chain[i+1], crls, ocsps, validationTime) {
 		case revRevoked:
 			if i == 0 {
