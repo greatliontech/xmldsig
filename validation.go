@@ -273,7 +273,11 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 	// the Basic process reported it.
 	recoverable := rep.Indication == Indeterminate &&
 		(rep.SubIndication == RevokedNoPOE || rep.SubIndication == RevokedCANoPOE || rep.SubIndication == TryLater)
-	if rep.Indication != Passed && !recoverable {
+	// §5.5.4 step 4)d): OUT_OF_BOUNDS_NOT_REVOKED — the signing certificate has expired but is known
+	// not to have been revoked — recovers on the validity window alone (no revocation re-check; the
+	// "not revoked" status already holds and revocation is monotone).
+	oobRecoverable := rep.Indication == Indeterminate && rep.SubIndication == OutOfBoundsNotRevoked
+	if rep.Indication != Passed && !recoverable && !oobRecoverable {
 		return rep
 	}
 
@@ -292,6 +296,23 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 	// excluded here (see the scope note).
 	if recoverable && rep.XAdES != nil && v.checkChainRevocation(rep.XAdES, bst) == NoSubIndication {
 		rep.Indication, rep.SubIndication = Passed, NoSubIndication
+	}
+	// §5.5.4 step 4)d): for OUT_OF_BOUNDS_NOT_REVOKED the recovery turns on whether the signature is
+	// proven (best-signature-time) to have existed within the signing certificate's validity:
+	// before notBefore → FAILED/NOT_YET_VALID (step 4)d)a); within validity → recover; after expiry →
+	// no recovery (step 4)d)c). rep.XAdES is nil here (the Basic process's chain build failed on the
+	// expiry), so the signing leaf comes from the parsed KeyInfo.
+	if oobRecoverable {
+		if sig, err := ParseSignature(sigEl); err == nil {
+			if leaf := signingLeaf(sig); leaf != nil {
+				switch {
+				case bst.Before(leaf.NotBefore):
+					rep.Indication, rep.SubIndication = Failed, NotYetValid
+				case !bst.After(leaf.NotAfter):
+					rep.Indication, rep.SubIndication = Passed, NoSubIndication
+				}
+			}
+		}
 	}
 	return rep
 }

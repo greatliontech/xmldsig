@@ -31,22 +31,6 @@ when `verifyTimeStamps`' Annex-G.2.2 timestamp-within-validity check moves out o
 block and into the §5.5 process, where step 4 can then issue FAILED/NOT_YET_VALID itself. Add the
 `NotYetValid` sub-indication then.
 
-## OUT_OF_BOUNDS_NOT_REVOKED production + recovery (step 4)b, step 4)d)
-
-§5.5 recovers an *expired-but-confirmed-not-revoked* certificate (OUT_OF_BOUNDS_NOT_REVOKED) when
-best-signature-time falls within the validity window (step 4)d). It does **not** recover a bare
-expiry without revocation confirmation (OUT_OF_BOUNDS_NO_POE, step 4)b) — that needs the §5.6 LTA
-process. The Basic process (§5.2.6) does not yet *produce* OUT_OF_BOUNDS_NOT_REVOKED: it maps every
-signing-leaf expiry to OUT_OF_BOUNDS_NO_POE (`classifyValidation`, `x509.Expired`). The §5.2.6
-production of OUT_OF_BOUNDS_NOT_REVOKED — the `OutOfBoundsNotRevoked` sub-indication and the
-revocation-before-validity ordering (`refineExpiredLeaf`) — has since landed, so the Basic process now
-distinguishes "expired but a fresh good revocation status exists". The remaining item is the §5.5
-process's step-4)d) recovery: when `ValidateSignatureLTV` sees OUT_OF_BOUNDS_NOT_REVOKED and
-best-signature-time is within the leaf's validity, recover to PASSED (today only the §5.6 process
-recovers it, via `ltaRecoverable`).
-
-**Lands: §5.5 step-4)d) recovery pass** (the §5.2.6 production it depended on has landed).
-
 ## CRYPTO_CONSTRAINTS_FAILURE_NO_POE recovery (step 4)c)
 
 §5.5 recovers a disallowed-algorithm signature when the algorithm was still considered reliable at

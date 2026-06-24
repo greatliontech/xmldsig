@@ -47,6 +47,39 @@ func TestValidateExpiredAndRevoked(t *testing.T) {
 	}
 }
 
+func TestValidateLTVRecoversOutOfBoundsNotRevoked(t *testing.T) {
+	// §5.5.4 step 4)d): a B-T signature whose signing certificate has expired but is confirmed not
+	// revoked recovers to PASSED when best-signature-time (the trusted SignatureTimeStamp) falls within
+	// the certificate's validity — without needing the §5.6 LTA process.
+	doc, sigEl, _, ca, caKey := signExpired(t)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(gSts, 0) // signature timestamp within the leaf's validity (2020)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)) // fresh at tNow
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.SubIndication != OutOfBoundsNotRevoked {
+		t.Fatalf("basic: got %s/%s, want OUT_OF_BOUNDS_NOT_REVOKED", rep.Indication, rep.SubIndication)
+	}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestValidateLTVOutOfBoundsNotRevokedNoTimestampStays(t *testing.T) {
+	// Step 4)d)c): without a signature timestamp, best-signature-time is current time — after the
+	// expiry — so §5.5 cannot recover OUT_OF_BOUNDS_NOT_REVOKED (only §5.6, with an archive POE, can).
+	doc, sigEl, _, ca, caKey := signExpired(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
 func TestValidateExpiredStaleRevocationStaysNoPOE(t *testing.T) {
 	// With only stale-at-now revocation data the status is unknown, so the expiry stays
 	// OUT_OF_BOUNDS_NO_POE (the refinement must not over-claim "not revoked" without fresh data).
