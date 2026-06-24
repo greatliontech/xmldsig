@@ -167,6 +167,14 @@ func (v *Verifier) checkXAdESStructure(res *Result, sigEl *etree.Element) (*etre
 // and the unsigned SignatureTimeStamps (in UnsignedSignatureProperties), checking each token's
 // CMS signature, message imprint (INV-TS-IMPRINT), and — for SignatureTimeStamps — that the
 // signing certificate was valid at the timestamp's genTime (EN 319 132-1 Annex G.2.2).
+//
+// A SignatureTimeStamp that fails to validate (bad imprint, untrusted TSA, missing timeStamping EKU)
+// fails the whole verification rather than being silently dropped. This is DELIBERATELY stricter than
+// §5.5.4 step 3b's "remove the token from the set" — a tampered or forged timestamp is an integrity
+// signal a relying party must see, not ignore (see TestXAdESSignatureTimeStampImprintMismatch,
+// TestXAdESTSATrust, TestXAdESTimeStampRequiresTimeStampingEKU). The step-3b "remove from set" semantics
+// for the best-signature-time COMPUTATION live where they belong, in bestSignatureTime, which skips a
+// token it cannot validate; this strict rejection never produces a false PASS.
 func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, out *XAdESResult) error {
 	res := out.Result
 	policy := v.policy()
