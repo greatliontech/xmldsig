@@ -2,6 +2,7 @@ package xmldsig
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/beevik/etree"
 )
@@ -28,15 +29,41 @@ var (
 	refsOnlyV2Covered   = []string{"CompleteCertificateRefsV2", "CompleteRevocationRefs", "AttributeCertificateRefsV2", "AttributeRevocationRefs"}
 )
 
-// collectTimestampedProps concatenates the canonicalized octets of the UnsignedSignatureProperties
-// children whose local name is in covered, in document order, stopping at beforeElem (exclusive;
-// nil ⇒ all). This is the shared body of the X imprint construction (INV-TS-IMPRINT, §4).
-func collectTimestampedProps(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string) ([]byte, error) {
+// collectTimestampedProps concatenates the canonicalized octets of the timestamped reference
+// properties (INV-TS-IMPRINT, §4). Two cases by the X-timestamp being validated (beforeElem):
+//   - DISTRIBUTED (§A.1.5.1.3 / §A.1.5.2.3): when the X-timestamp carries Include elements, the
+//     collection is driven by them — each Include references one covered unsigned property by #id,
+//     processed in order of appearance, wherever it lives.
+//   - NOT-DISTRIBUTED (§A.1.5.1.2 / §A.1.5.2.2): the implicit mechanism — the UnsignedSignatureProperties
+//     children whose local name is in covered, in document order, stopping before beforeElem (nil ⇒
+//     all). Generation always builds this form.
+func collectTimestampedProps(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr) ([]byte, error) {
+	var buf []byte
+	if includes := xadesChildren(beforeElem, "Include"); len(includes) > 0 {
+		for _, inc := range includes {
+			id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: X-timestamp Include: %w", err)
+			}
+			target, err := resolveID(doc.Root(), id, idAttrs)
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: X-timestamp Include %q: %w", id, err)
+			}
+			if target == nil {
+				return nil, fmt.Errorf("xmldsig: X-timestamp Include %q resolves to no element", id)
+			}
+			c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: target}, c14n, prefixes)
+			if err != nil {
+				return nil, err
+			}
+			buf = append(buf, c...)
+		}
+		return buf, nil
+	}
 	coveredSet := map[string]bool{}
 	for _, c := range covered {
 		coveredSet[c] = true
 	}
-	var buf []byte
 	for _, child := range usp.ChildElements() {
 		if beforeElem != nil && child == beforeElem {
 			break
@@ -56,12 +83,12 @@ func collectTimestampedProps(doc *etree.Document, usp, beforeElem *etree.Element
 // sigAndRefsTimeStampInput builds the SigAndRefsTimeStamp(V2) imprint input (not-distributed,
 // implicit mechanism): canonicalized ds:SignatureValue followed by the covered SignatureTimeStamp /
 // *Refs properties (covered selects the V1 or V2 reference set).
-func sigAndRefsTimeStampInput(doc *etree.Document, sig *Signature, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string) ([]byte, error) {
+func sigAndRefsTimeStampInput(doc *etree.Document, sig *Signature, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr) ([]byte, error) {
 	sv, err := signatureTimeStampInput(doc, sig, c14n, prefixes)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := collectTimestampedProps(doc, usp, beforeElem, c14n, prefixes, covered)
+	rest, err := collectTimestampedProps(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +96,8 @@ func sigAndRefsTimeStampInput(doc *etree.Document, sig *Signature, usp, beforeEl
 }
 
 // refsOnlyTimeStampInput builds the RefsOnlyTimeStamp(V2) imprint input: the covered *Refs properties.
-func refsOnlyTimeStampInput(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string) ([]byte, error) {
-	return collectTimestampedProps(doc, usp, beforeElem, c14n, prefixes, covered)
+func refsOnlyTimeStampInput(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr) ([]byte, error) {
+	return collectTimestampedProps(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs)
 }
 
 // uspHasReferences reports whether the UnsignedSignatureProperties carries any of the reference
@@ -85,7 +112,7 @@ func uspHasReferences(usp *etree.Element, covered []string) bool {
 }
 
 // extendX adds an XAdES-X timestamp over the certificate/revocation references: the V1
-// SigAndRefsTimeStamp / RefsOnlyTimeStamp (TS 101 903 §7.5) or, with ExtendOptions.XUseV2, the V2
+// SigAndRefsTimeStamp / RefsOnlyTimeStamp (TS 101 903 §7.5) or, with ExtendOptions.UseV2, the V2
 // forms SigAndRefsTimeStampV2 / RefsOnlyTimeStampV2 (EN 319 132-1 §A.1.5, xadesv141). The signature
 // must already carry the references the chosen form covers (XAdES-C). Not-distributed (implicit) case.
 func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) error {
@@ -107,7 +134,7 @@ func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) 
 	// forms and their covered reference set.
 	sigAndRefsName, refsOnlyName := "SigAndRefsTimeStamp", "RefsOnlyTimeStamp"
 	sigAndRefs, refsOnly := sigAndRefsCovered, refsOnlyCovered
-	if opts.XUseV2 {
+	if opts.UseV2 {
 		sigAndRefsName, refsOnlyName = "SigAndRefsTimeStampV2", "RefsOnlyTimeStampV2"
 		sigAndRefs, refsOnly = sigAndRefsV2Covered, refsOnlyV2Covered
 	}
@@ -116,9 +143,9 @@ func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) 
 	name, covered := sigAndRefsName, sigAndRefs
 	if opts.XTimeStamp == XRefsOnly {
 		name, covered = refsOnlyName, refsOnly
-		input, err = refsOnlyTimeStampInput(doc, usp, nil, c14n, nil, refsOnly)
+		input, err = refsOnlyTimeStampInput(doc, usp, nil, c14n, nil, refsOnly, defaultIDAttrs)
 	} else {
-		input, err = sigAndRefsTimeStampInput(doc, sig, usp, nil, c14n, nil, sigAndRefs)
+		input, err = sigAndRefsTimeStampInput(doc, sig, usp, nil, c14n, nil, sigAndRefs, defaultIDAttrs)
 	}
 	if err != nil {
 		return err
@@ -134,7 +161,7 @@ func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) 
 	if err != nil {
 		return err
 	}
-	if opts.XUseV2 {
+	if opts.UseV2 {
 		usp.AddChild(buildXAdESTimeStampV141(name, c14n, token))
 	} else {
 		usp.AddChild(buildXAdESTimeStamp(name, nil, c14n, token))

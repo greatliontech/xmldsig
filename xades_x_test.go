@@ -1,6 +1,7 @@
 package xmldsig
 
 import (
+	"crypto"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
@@ -171,7 +172,7 @@ func addCompleteCertificateRefsV2(usp *etree.Element) *etree.Element {
 func TestXAdESExtendXSigAndRefsV2(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XUseV2: true}); err != nil {
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -199,7 +200,7 @@ func TestXAdESXTimeStampV2CoversV2CertRefs(t *testing.T) {
 	doc, sigEl, roots := buildCTSignature(t, tsa)
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs := addCompleteCertificateRefsV2(usp)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XUseV2: true}); err != nil {
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
 	}
 	v := &Verifier{Roots: roots, TSARoots: tsa.roots}
@@ -217,7 +218,7 @@ func TestXAdESExtendXRefsOnlyV2(t *testing.T) {
 	doc, sigEl, roots := buildCTSignature(t, tsa)
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs := addCompleteCertificateRefsV2(usp)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly, XUseV2: true}); err != nil {
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly, UseV2: true}); err != nil {
 		t.Fatalf("extend X RefsOnly V2: %v", err)
 	}
 	if xadesChild(usp, "RefsOnlyTimeStampV2") == nil {
@@ -230,5 +231,107 @@ func TestXAdESExtendXRefsOnlyV2(t *testing.T) {
 	certRefs.SetText("TAMPERED")
 	if _, err := v.VerifyXAdES(doc, sigEl); !errors.Is(err, ErrTimestampImprintMismatch) {
 		t.Errorf("RefsOnlyTimeStampV2 did not detect a tampered V2 reference, got %v", err)
+	}
+}
+
+func TestXAdESExtendCXV2RoundTrip(t *testing.T) {
+	// A full V2 C+X round-trip producible by the library: LevelC with UseV2 emits
+	// CompleteCertificateRefsV2 (not the V1 form), and the V2 SigAndRefsTimeStampV2 covers it.
+	tsa := newTestTSA(t)
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	crlDER := testCRL(t, ca, caKey)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Extend(doc, sigEl, LevelC, ExtendOptions{UseV2: true, CompleteRefs: &CompleteRefs{
+		Certificates: []*x509.Certificate{ca}, CRLs: [][]byte{crlDER},
+	}}); err != nil {
+		t.Fatalf("extend C V2: %v", err)
+	}
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	ccr2 := xadesChild(usp, "CompleteCertificateRefsV2")
+	if ccr2 == nil || ccr2.NamespaceURI() != NamespaceXAdES141 {
+		t.Fatalf("expected CompleteCertificateRefsV2 in the v1.4.1 namespace, got %v", ccr2)
+	}
+	if xadesChild(usp, "CompleteCertificateRefs") != nil {
+		t.Error("the V1 CompleteCertificateRefs must not be emitted for UseV2")
+	}
+	if xadesChild(xadesChild(xadesChild(ccr2, "CertRefs"), "Cert"), "IssuerSerialV2") == nil {
+		t.Error("V2 cert refs must use IssuerSerialV2")
+	}
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, UseV2: true}); err != nil {
+		t.Fatalf("extend X V2: %v", err)
+	}
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}
+	res, err := v.VerifyXAdES(doc, sigEl)
+	if err != nil {
+		t.Fatalf("verify V2 C+X: %v", err)
+	}
+	if len(res.XTimeStamps) != 1 || len(res.CertificateRefs) == 0 {
+		t.Errorf("XTimeStamps=%d CertificateRefs=%d, want 1 and >0", len(res.XTimeStamps), len(res.CertificateRefs))
+	}
+	// Tampering the (covered) V2 cert ref digest breaks the V2 X-timestamp.
+	cert := xadesChild(xadesChild(ccr2, "CertRefs"), "Cert")
+	childElem(xadesChild(cert, "CertDigest"), NamespaceDS, elemDigestValue).
+		SetText(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	if _, err := v.VerifyXAdES(doc, sigEl); !errors.Is(err, ErrTimestampImprintMismatch) {
+		t.Errorf("tampering the covered V2 cert ref must break the V2 X-timestamp; got %v", err)
+	}
+}
+
+func TestXAdESSigAndRefsTimeStampV2Distributed(t *testing.T) {
+	// A distributed-case SigAndRefsTimeStampV2 (§A.1.5.1.3): step 5 is driven by Include elements, here
+	// referencing the covered reference properties in REVERSED document order, so the distributed
+	// imprint differs from the implicit one and validates only via the Include-driven path.
+	tsa := newTestTSA(t)
+	doc, sigEl, roots := buildCTSignature(t, tsa) // has SignatureTimeStamp + CompleteCertificateRefs + CompleteRevocationRefs
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	// Give two covered properties Ids (the V2 covered set includes CompleteRevocationRefs; add a V2
+	// cert refs and use the revocation refs as the second covered property).
+	certRefs := addCompleteCertificateRefsV2(usp)
+	certRefs.Parent().CreateAttr(attrID, "ccr2") // the CompleteCertificateRefsV2 element
+	xadesChild(usp, "CompleteRevocationRefs").CreateAttr(attrID, "crr")
+
+	sig, err := ParseSignature(sigEl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Build the V2 X-timestamp without Includes first → implicit imprint, for the differential.
+	ts := etree.NewElement("xadesv141:SigAndRefsTimeStampV2")
+	ts.CreateAttr("xmlns:xadesv141", NamespaceXAdES141)
+	ts.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(AlgExcC14N))
+	enc := ts.CreateElement("xades:EncapsulatedTimeStamp")
+	usp.AddChild(ts)
+	implicit, err := sigAndRefsTimeStampInput(doc, sig, usp, ts, AlgExcC14N, nil, sigAndRefsV2Covered, defaultIDAttrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Add Includes (reversed: crr then ccr2) → distributed imprint.
+	inc1 := etree.NewElement("xades:Include")
+	inc1.CreateAttr(attrURI, "#ccr2")
+	inc2 := etree.NewElement("xades:Include")
+	inc2.CreateAttr(attrURI, "#crr")
+	ts.InsertChildAt(0, inc1)
+	ts.InsertChildAt(0, inc2)
+	input, err := sigAndRefsTimeStampInput(doc, sig, usp, ts, AlgExcC14N, nil, sigAndRefsV2Covered, defaultIDAttrs)
+	if err != nil {
+		t.Fatalf("distributed imprint: %v", err)
+	}
+	if string(input) == string(implicit) {
+		t.Fatal("distributed and implicit imprints coincide; the test does not exercise the Include path")
+	}
+	token, err := tsa.Timestamp(t.Context(), input, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc.SetText(base64.StdEncoding.EncodeToString(token))
+	if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err != nil {
+		t.Fatalf("distributed SigAndRefsTimeStampV2 should validate: %v", err)
 	}
 }

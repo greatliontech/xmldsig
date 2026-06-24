@@ -57,10 +57,9 @@ conversational decisions not otherwise written down.
   `VerifyCounterSignature` with element-identity binding, `counter_signature.go`); 19.3 (`ff81c3d`)
   §5.5.2.4 distributed ArchiveTimeStamp (Include-driven validation in `archiveTimeStampInput`).
 - **20 done** (restore XAdES-X **V2** timestamps): `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
-  (xadesv141 §A.1.5, not-distributed/implicit), `ExtendOptions.XUseV2`, verify-side. The V2-ness is the
+  (xadesv141 §A.1.5, not-distributed/implicit), `ExtendOptions.UseV2`, verify-side. The V2-ness is the
   covered-property names (`CompleteCertificateRefsV2`) + the v1.4.1 namespace — NOT the Include
-  mechanism (the old issue's framing was wrong). Adjacent gaps filed in `xades-cx-v2-refinements.md`
-  (extendC V2 ref generation; distributed-case V2 X-timestamps — both non-baseline).
+  mechanism (the old issue's framing was wrong). Adjacent V2 C/X gaps (extendC V2 ref generation; distributed-case V2 X-timestamps) were subsequently resolved.
 - **Next: chunk 17 SVA refinements / hardening pass.** The §5.2.6 ordering refinement
   (OUT_OF_BOUNDS_NOT_REVOKED production) and time-parameterized crypto constraints are the two
   cross-cutting blockers gating the remaining filed
@@ -131,7 +130,7 @@ paraphrases; (2) fix C14N **H** (comment/PI line endings not normalized — wire
 (3) fix RFC 3161 TSA-EKU (sole+critical) + XAdES `referencedData="true"`; (4) fix C14N 1.1
 `xml:base` uniform modified join; (5) retarget ~37 code-comment cites to the real standards. Core
 XML-DSig audit was clean. The V2 X-timestamps removed in chunk 14 were restored in chunk 20 (per
-EN 319 132 §A.1.5); residual non-baseline C/X V2 work is filed in `issues/xades-cx-v2-refinements.md`.
+EN 319 132 §A.1.5); residual non-baseline C/X V2 work (V2 ref generation, distributed V2 X-timestamps) was subsequently completed.
 
 ## Next: 17e (Table 2 baseline profile conformance)
 

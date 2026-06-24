@@ -44,10 +44,11 @@ type ExtendOptions struct {
 	Context          context.Context // default context.Background()
 	CompleteRefs     *CompleteRefs   // required for LevelC (certificate/revocation references)
 	XTimeStamp       XTimeStamp      // LevelX variant: XSigAndRefs (default) or XRefsOnly
-	// XUseV2 selects the EN 319 132-1 §A.1.5 V2 X-timestamp forms (SigAndRefsTimeStampV2 /
-	// RefsOnlyTimeStampV2, xadesv141 namespace, covering the V2 reference properties) instead of the
-	// legacy TS 101 903 V1 forms. Default (false) emits the V1 forms.
-	XUseV2         bool
+	// UseV2 selects the EN 319 132-1 V2 forms for the legacy XAdES-C/X building blocks: LevelC emits
+	// CompleteCertificateRefsV2 (xadesv141, with IssuerSerialV2 certificate references) and LevelX
+	// emits SigAndRefsTimeStampV2 / RefsOnlyTimeStampV2 (§A.1.5, covering the V2 reference properties).
+	// Default (false) emits the legacy TS 101 903 V1 forms.
+	UseV2          bool
 	ValidationData *ValidationData // required for LevelLT (embedded cert/CRL/OCSP values)
 
 	// TimeStampValidationData is the timestamps' validation data embedded by LevelLTA (the TSU

@@ -174,8 +174,7 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   (xadesv141, EN 319 132-1 §A.1.5), `ExtendOptions.XUseV2`, verify-side. The not-distributed (implicit)
   imprint reuses `collectTimestampedProps` with V2 covered lists (V2-ness = the `CompleteCertificateRefsV2`
   names + the v1.4.1 namespace, NOT the Include mechanism — the old issue's framing was wrong; §A.1.5.1.2
-  is implicit, same shape as V1). Adjacent non-baseline gaps filed in `xades-cx-v2-refinements.md`
-  (extendC V2 ref *generation*; distributed-case V2 X-timestamps §A.1.5.1.3).
+  is implicit, same shape as V1). The adjacent non-baseline gaps (extendC V2 ref generation; distributed-case V2 X-timestamps §A.1.5.1.3) were subsequently completed.
 
 ## Cross-cutting (each chunk)
 

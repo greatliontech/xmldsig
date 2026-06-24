@@ -198,9 +198,9 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 				var input []byte
 				var err error
 				if sigAndRefs {
-					input, err = sigAndRefsTimeStampInput(doc, res.Signature, usp, tsEl, c14n, prefixes, covered)
+					input, err = sigAndRefsTimeStampInput(doc, res.Signature, usp, tsEl, c14n, prefixes, covered, v.idAttrs())
 				} else {
-					input, err = refsOnlyTimeStampInput(doc, usp, tsEl, c14n, prefixes, covered)
+					input, err = refsOnlyTimeStampInput(doc, usp, tsEl, c14n, prefixes, covered, v.idAttrs())
 				}
 				if err != nil {
 					return err

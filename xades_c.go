@@ -72,13 +72,17 @@ func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef,
 	var certRefs []*CertificateRef
 	var revRefs []*RevocationRef
 
-	for _, certEl := range xadesChildren(xadesChild(usp, "CompleteCertificateRefs"), "CertRefs") {
-		for _, c := range xadesChildren(certEl, "Cert") {
-			dm, dv, err := parseDigestElement(xadesChild(c, "CertDigest"))
-			if err != nil {
-				return nil, nil, fmt.Errorf("xmldsig: CompleteCertificateRefs Cert: %w", err)
+	// Both the V1 CompleteCertificateRefs (TS 101 903) and the V2 CompleteCertificateRefsV2
+	// (EN 319 132-1 §A.1.1) carry the same xades:CertRefs/Cert/CertDigest structure.
+	for _, ccrName := range []string{"CompleteCertificateRefs", "CompleteCertificateRefsV2"} {
+		for _, certEl := range xadesChildren(xadesChild(usp, ccrName), "CertRefs") {
+			for _, c := range xadesChildren(certEl, "Cert") {
+				dm, dv, err := parseDigestElement(xadesChild(c, "CertDigest"))
+				if err != nil {
+					return nil, nil, fmt.Errorf("xmldsig: %s Cert: %w", ccrName, err)
+				}
+				certRefs = append(certRefs, &CertificateRef{El: c, DigestMethod: dm, DigestValue: dv})
 			}
-			certRefs = append(certRefs, &CertificateRef{El: c, DigestMethod: dm, DigestValue: dv})
 		}
 	}
 
@@ -121,7 +125,7 @@ func extendC(qp *etree.Element, opts ExtendOptions) error {
 	}
 	usp := ensureUnsignedSignatureProperties(qp)
 	if len(cr.Certificates) > 0 {
-		ccr, err := buildCompleteCertificateRefs(cr.Certificates, cr.digest(), cr.IssuerSerialV1)
+		ccr, err := buildCompleteCertificateRefs(cr.Certificates, cr.digest(), cr.IssuerSerialV1, opts.UseV2)
 		if err != nil {
 			return err
 		}
@@ -137,9 +141,18 @@ func extendC(qp *etree.Element, opts ExtendOptions) error {
 	return nil
 }
 
-// buildCompleteCertificateRefs builds xades:CompleteCertificateRefs/CertRefs over the CA chain.
-func buildCompleteCertificateRefs(certs []*x509.Certificate, digestMethod AlgorithmID, v1 bool) (*etree.Element, error) {
-	ccr := etree.NewElement("xades:CompleteCertificateRefs")
+// buildCompleteCertificateRefs builds the certificate-references property over the CA chain: the V1
+// xades:CompleteCertificateRefs, or — when useV2 — the EN 319 132-1 §A.1.1 xadesv141:
+// CompleteCertificateRefsV2 (which mandates the IssuerSerialV2 reference form, so v1 is forced off).
+func buildCompleteCertificateRefs(certs []*x509.Certificate, digestMethod AlgorithmID, v1, useV2 bool) (*etree.Element, error) {
+	var ccr *etree.Element
+	if useV2 {
+		ccr = etree.NewElement("xadesv141:CompleteCertificateRefsV2")
+		ccr.CreateAttr("xmlns:xadesv141", NamespaceXAdES141)
+		v1 = false
+	} else {
+		ccr = etree.NewElement("xades:CompleteCertificateRefs")
+	}
 	certRefs := ccr.CreateElement("xades:CertRefs")
 	for _, c := range certs {
 		certEl, err := buildCert(c, digestMethod, v1)
