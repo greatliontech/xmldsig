@@ -107,7 +107,6 @@ conversational decisions not otherwise written down.
   best-signature-time), `sva-56-chain-model-path` (chain-model full path-validity model),
   `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict §6.3.3
   cRLIssuer binding + IDP scope), `chain-model-multi-reason-slide` (chain-model only),
-  `policy-partial-merge` (a partial Policy is replaced by DefaultPolicy — footgun),
   `distributed-ats-poe-scope`, `timestamp-set-strict-abort`. Plus `transforms-xpath-xslt` (XPath,
   user-deferred).
   - `transforms-xpath-xslt` — XPath (user-deferred).

@@ -288,3 +288,34 @@ func TestVerifyDocumentFindsSignature(t *testing.T) {
 		t.Errorf("FindSignatures = %d, want 1", len(sigs))
 	}
 }
+
+func TestPolicyPartialMergePreservesFields(t *testing.T) {
+	// A partial Policy (only ValidationModel/TimeStampDelay set, allow-lists nil) must KEEP those fields
+	// AND inherit the strict default allow-lists + minimum key strength — not be silently replaced by
+	// DefaultPolicy wholesale (the former footgun).
+	p := (&Verifier{Policy: Policy{ValidationModel: ChainModel, TimeStampDelay: time.Hour}}).policy()
+	if p.ValidationModel != ChainModel {
+		t.Errorf("ValidationModel = %d, want ChainModel (must not be dropped)", p.ValidationModel)
+	}
+	if p.TimeStampDelay != time.Hour {
+		t.Errorf("TimeStampDelay = %v, want 1h (must not be dropped)", p.TimeStampDelay)
+	}
+	if !p.Signature[AlgRSASHA256] || !p.Digest[AlgSHA256] || !p.Canonicalization[AlgExcC14N] {
+		t.Error("a partial Policy must inherit the strict default allow-lists")
+	}
+	if p.MinRSABits != 2048 {
+		t.Errorf("MinRSABits = %d, want the default 2048 (0 = unset)", p.MinRSABits)
+	}
+	// A negative MinRSABits is preserved (explicit "no minimum").
+	if got := (&Verifier{Policy: Policy{MinRSABits: -1}}).policy().MinRSABits; got != -1 {
+		t.Errorf("MinRSABits = %d, want -1 preserved (explicit no-minimum)", got)
+	}
+	// A non-nil empty allow-list is "deny all" and is kept, not defaulted.
+	if got := (&Verifier{Policy: Policy{Signature: map[AlgorithmID]bool{}}}).policy().Signature; len(got) != 0 {
+		t.Errorf("explicit empty Signature allow-list must be kept (deny all), got %d entries", len(got))
+	}
+	// A zero Policy still yields the full strict default.
+	if (&Verifier{}).policy().MinRSABits != 2048 {
+		t.Error("zero Policy must yield DefaultPolicy")
+	}
+}

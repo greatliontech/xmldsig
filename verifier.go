@@ -160,11 +160,35 @@ type ValidatedReference struct {
 	Element   *etree.Element
 }
 
+// policy returns the effective Policy: the caller's Policy with any UNSET field defaulted from
+// DefaultPolicy individually, rather than replacing a partially-configured Policy wholesale. So a caller
+// who sets only e.g. ValidationModel or AlgorithmExpiry keeps the strict default allow-lists and minimum
+// key strength instead of silently losing the field (the former whole-struct replacement was a footgun).
+// A nil allow-list means "unset" (→ strict default); a non-nil empty map means "deny all" and is kept.
+// MinRSABits == 0 is treated as unset (→ the 2048-bit default); a caller wanting no RSA minimum sets a
+// negative value (checkKeyStrength disables on <= 0).
 func (v *Verifier) policy() Policy {
-	if v.Policy.Signature == nil {
-		return DefaultPolicy()
+	p := v.Policy
+	if p.Canonicalization != nil && p.Digest != nil && p.Signature != nil && p.Transform != nil && p.MinRSABits != 0 {
+		return p // fully specified — no defaulting needed
 	}
-	return v.Policy
+	d := DefaultPolicy()
+	if p.Canonicalization == nil {
+		p.Canonicalization = d.Canonicalization
+	}
+	if p.Digest == nil {
+		p.Digest = d.Digest
+	}
+	if p.Signature == nil {
+		p.Signature = d.Signature
+	}
+	if p.Transform == nil {
+		p.Transform = d.Transform
+	}
+	if p.MinRSABits == 0 {
+		p.MinRSABits = d.MinRSABits
+	}
+	return p
 }
 
 func (v *Verifier) now() time.Time {
