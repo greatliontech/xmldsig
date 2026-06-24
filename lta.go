@@ -179,6 +179,21 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 		}
 	}
 
+	// Verifier-supplied revocation data (Verifier.CRLs / OCSPResponses) is not part of the signature,
+	// so no archive timestamp covers it (it is NOT added to `seen`); it joins the revocation set with a
+	// current-time POE so it can participate in validation-time sliding (§5.6.2.2) and past certificate
+	// validation, exactly as the Basic/§5.5 processes already consult it.
+	for _, r := range v.CRLs {
+		crls = append(crls, r)
+		poe.add(r.Raw, now)
+	}
+	for _, o := range v.OCSPResponses {
+		if len(o.Raw) > 0 {
+			ocsps = append(ocsps, o)
+			poe.add(o.Raw, now)
+		}
+	}
+
 	return &ltaContext{poe: poe, leaf: leaf, union: union, crls: crls, ocsps: ocsps, bestSig: poe.sig}, true
 }
 

@@ -365,3 +365,28 @@ func TestLTAPassedPassthrough(t *testing.T) {
 		t.Fatalf("valid B-LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
+
+func TestLTAExternalRevocationInPOESet(t *testing.T) {
+	// §5.6: verifier-supplied revocation data (not embedded in the signature) joins the LTA POE set
+	// with a current-time POE so it can participate in validation-time sliding / past-cert validation.
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	embedded := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, embedded, gAts)
+	extCRL := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)) // distinct DER
+	extParsed, err := x509.ParseRevocationList(extCRL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, CRLs: []*x509.RevocationList{extParsed}, Now: fixedNow(tNow)}
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	if len(ctx.crls) < 2 {
+		t.Fatalf("got %d CRLs in the LTA context, want the embedded + the verifier-supplied one", len(ctx.crls))
+	}
+	if got, ok := ctx.poe.poe(extParsed.Raw); !ok || !got.Equal(time.Unix(tNow, 0)) {
+		t.Errorf("verifier CRL POE: got %v (set=%v), want current time %v", got, ok, time.Unix(tNow, 0))
+	}
+}

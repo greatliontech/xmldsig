@@ -47,14 +47,6 @@ archive timestamp whose TSA certificate cannot be validated at its generation ti
 exercised** (a B-LTA signature re-archived after its first archive-timestamp's TSA certificate
 expired).
 
-## External (verifier-supplied) revocation data in the LTA POE set
-
-`buildLTAContext` builds the POE set from the signature's EMBEDDED values only. Verifier-supplied
-revocation data (`Verifier.CRLs` / `Verifier.OCSPResponses`) is honoured by the Basic/§5.5 processes
-but is not added to the §5.6 POE set with a current-time POE, so it does not participate in
-validation-time sliding. For B-LTA the validation material is embedded, so this is rarely material.
-**Lands: when a use case needs LTA validation to draw on out-of-signature revocation data.**
-
 ## Evidence Records (§5.6.3 step 1)
 
 RFC 4998 / RFC 6283 Evidence Records are a CMS/PAdES long-term-preservation mechanism, not an XAdES
