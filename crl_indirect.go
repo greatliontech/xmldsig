@@ -21,11 +21,16 @@ import (
 // SAFETY (fail-safe / no false-PASS): indirect CRLs are consulted ONLY to ADD a revocation (a FAIL),
 // never to assert a good/fresh status. So an indirect CRL can turn an otherwise-acceptable signature
 // INDETERMINATE/FAILED, but can never MASK a revocation recorded elsewhere — the dangerous direction.
-// Because the worst case is over-revocation (a denial, fail-safe), the CRL-issuer authorization model
-// is the conservative "the CRL issuer chains to a trusted root and is permitted to sign CRLs"; the
-// stricter RFC 5280 §6.3.3 binding (the certificate's CRLDistributionPoints.cRLIssuer must name the
-// CRL issuer) is a refinement filed in docs/issues/indirect-crl-issuer-binding.md (omitting it can only
-// honor MORE revocations, never fewer).
+//
+// CRL-issuer authorization is DELIBERATELY the loose "the CRL issuer chains to a trusted root and is
+// permitted to sign CRLs (cRLSign)", not the stricter RFC 5280 §6.3.3 binding (the certificate's
+// CRLDistributionPoints.cRLIssuer must NAME the CRL issuer). The strict binding — and IDP
+// distributionPoint / onlySomeReasons scoping — would honor FEWER indirect CRLs, so a real revocation
+// recorded by an issuer the certificate does not name (a misconfiguration, or a revocation the relying
+// party legitimately holds) would be MISSED — a false-PASS direction. The loose model honors MORE
+// revocations (the no-false-PASS-safe direction); its only downside is that a trusted-but-wrong cRLSign
+// issuer could over-revoke, which is a denial, never a bypass. The strict binding is therefore an opt-in
+// precision/DoS-resistance tightening, not a default; it is not implemented.
 
 var (
 	oidExtIssuingDistributionPoint = asn1.ObjectIdentifier{2, 5, 29, 28}

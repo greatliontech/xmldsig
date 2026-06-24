@@ -103,7 +103,6 @@ conversational decisions not otherwise written down.
   rationale lives in the code (`buildLTAContext`, `validateTSAChain`) and tests
   (`TestLTAStep5c*`, `TestLTAExpiredTSANotRecoveredWithoutPOE`).
 - **Remaining open** (per `issues/`), all fail-safe / faithfulness refinements (none a false-PASS):
-  `indirect-crl-issuer-binding` (strict §6.3.3 cRLIssuer binding + IDP scope), and
   `sva-56-chain-model-path` (the chain-model full path-validity model — large; Go's x509 cannot swap the
   validity model). Plus `transforms-xpath-xslt` (XPath, user-deferred).
 - **Review status:** the four §5.6 refinements above each got a dedicated fresh-eyes adversarial pass.
