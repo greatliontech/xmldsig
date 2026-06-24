@@ -60,15 +60,31 @@ conversational decisions not otherwise written down.
   (xadesv141 §A.1.5, not-distributed/implicit), `ExtendOptions.UseV2`, verify-side. The V2-ness is the
   covered-property names (`CompleteCertificateRefsV2`) + the v1.4.1 namespace — NOT the Include
   mechanism (the old issue's framing was wrong). Adjacent V2 C/X gaps (extendC V2 ref generation; distributed-case V2 X-timestamps) were subsequently resolved.
-- **SVA refinement sweep IN PROGRESS** (finishing all open issues). Landed: bounded tree traversal
-  (hardening), DTD-attributes disposition, XAdES-C/X V2 ref generation + distributed V2 X-timestamps,
-  and the §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE
-  production + §5.6.2.4 step-3 recovery + ErrSignedDataNotFound scoping; `refineExpiredLeaf`). Indirect
-  CRLs split to `sva-indirect-crls.md` (rare, vector-gated). Remaining: time-parameterized crypto
-  constraints (the cross-cutting blocker for the crypto recoveries in `sva-55`/`sva-56`), the §5.5
-  step-4)d) recovery, the §5.6 REVOKED-branch + multi-archive POE + external-revocation work, and
-  signed-Manifest + RenewedDigestsV2 generation. The full EN 319 102-1 SVA (§5.3/§5.5/§5.6) + EN 319
-  132-1 Table 2 conformance (17a-17e) + countersignatures (19) are landed.
+- **SVA refinement sweep IN PROGRESS** (finishing all open issues). Landed this sweep:
+  - bounded tree traversal hardening (`Parse` depth/node bounds, `WithLimits`/`ErrTraversalLimit`);
+  - DTD-attributes disposition (won't-implement-by-design, recorded in `AllowDTD`);
+  - XAdES-C/X V2 ref generation (`ExtendOptions.UseV2` → CompleteCertificateRefsV2) + distributed V2
+    X-timestamps;
+  - §5.2.6 ordering: OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE production
+    (`refineExpiredLeaf`) + §5.6.2.4 step-3 recovery (incl. step-3c after-expiry downgrade) +
+    ErrSignedDataNotFound scoping (ErrReferenceProcessing → FORMAT_FAILURE);
+  - §5.5 step-4)d) recovery of OUT_OF_BOUNDS_NOT_REVOKED;
+  - time-parameterized cryptographic constraints (`Policy.AlgorithmExpiry`, `checkCryptoConstraintsAt`)
+    + §5.5 step-4)c / §5.6.2.4 step-4 CRYPTO recovery;
+  - baseline-on-recovery SAV (`applyBaselineSAV`) and XAdES-element-invariants-on-recovery
+    (`checkXAdESStructure` run on the chain-failure path) — two recovery-path SAV gaps closed.
+  - Indirect CRLs split to `sva-indirect-crls.md` (rare, vector-gated).
+- **Remaining open** (per `issues/`): `sva-55` (NOT_YET_VALID precision — needs the §5.3/§5.5
+  separation, partly enabled by `checkXAdESStructure`; timestamp coherence; time-stamp delay),
+  `sva-56` (§5.6.2.2 crypto-slide; §5.6.2.4 REVOKED branches; multi-archive POE chain; external
+  revocation in the LTA POE; chain model), `reneweddigests-v2` (signed detached `ds:Manifest`
+  generation + RenewedDigestsV2), `sva-indirect-crls`, `transforms-xpath-xslt` (XPath, deferred).
+- **Review status:** `sva-x509` (§5.2.6) and crypto-constraints each got a fresh-eyes pass (verdicts
+  ship; findings addressed). The two recovery-path SAV fixes (baseline + element-invariants) had
+  thorough self-review + mutation tests but NOT a separate fresh-eyes pass — a consolidated review of
+  the cumulative SVA-core changes is advisable.
+- The full EN 319 102-1 SVA (§5.3/§5.5/§5.6) + EN 319 132-1 Table 2 conformance (17a-17e) +
+  countersignatures (19) are landed.
 
 ## Spec / docs structure (changed this session)
 
