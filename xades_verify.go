@@ -61,25 +61,20 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 	}
 	res, err := v.verify(doc, sigEl, union)
 	if err != nil {
+		// A chain-only failure carries a partial result (references + signature value validated). The
+		// XAdES element invariants must still hold for a §5.5/§5.6 recovery to be able to reach PASSED:
+		// a structurally-invalid XAdES signature (uncovered SignedProperties, mismatched signing-cert
+		// binding, wrong Target) is malformed and not recoverable, so its error dominates the chain
+		// status. If the structure is sound, the (recoverable) chain error is returned unchanged.
+		if res != nil {
+			if _, _, serr := v.checkXAdESStructure(res, sigEl); serr != nil {
+				return nil, serr
+			}
+		}
 		return nil, err
 	}
-	qp := findQualifyingProperties(sigEl)
-	if qp == nil {
-		return nil, errors.New("xmldsig: not a XAdES signature (no QualifyingProperties)")
-	}
-	// QualifyingProperties/@Target must name the containing signature. @Target is not itself
-	// signed, so confirming it matches blocks relocating a QP authored for another signature.
-	if target, sigID := qp.SelectAttrValue(attrTarget, ""), sigEl.SelectAttrValue(attrID, ""); sigID == "" || target != "#"+sigID {
-		return nil, fmt.Errorf("xmldsig: QualifyingProperties/@Target %q does not match signature Id %q", target, sigID)
-	}
-	sp := xadesChild(qp, "SignedProperties")
-	if sp == nil {
-		return nil, errors.New("xmldsig: QualifyingProperties has no SignedProperties")
-	}
-	if !signedPropertiesCovered(res, sp) {
-		return nil, fmt.Errorf("xmldsig: SignedProperties not covered by a %q reference (INV-XADES-SIGNEDPROPS-COVERED)", XAdESSignedPropertiesType)
-	}
-	if err := checkSigningCertificateBinding(sp, res.SigningCert, v.policy()); err != nil {
+	qp, sp, err := v.checkXAdESStructure(res, sigEl)
+	if err != nil {
 		return nil, err
 	}
 
@@ -138,6 +133,34 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 		out.TimeStampValidationData = tsvd
 	}
 	return out, nil
+}
+
+// checkXAdESStructure verifies the XAdES element invariants that do not depend on certificate-chain
+// trust: the QualifyingProperties exist and @Target names this signature, a SignedProperties exists
+// and is covered by a SignedProperties-typed reference (INV-XADES-SIGNEDPROPS-COVERED), and the
+// SigningCertificate property binds the certificate that verified (INV-XADES-SIGNINGCERT-BINDING). It
+// runs on both the success and the chain-failure paths of VerifyXAdES so a recovery cannot skip them.
+func (v *Verifier) checkXAdESStructure(res *Result, sigEl *etree.Element) (*etree.Element, *etree.Element, error) {
+	qp := findQualifyingProperties(sigEl)
+	if qp == nil {
+		return nil, nil, errors.New("xmldsig: not a XAdES signature (no QualifyingProperties)")
+	}
+	// QualifyingProperties/@Target must name the containing signature. @Target is not itself
+	// signed, so confirming it matches blocks relocating a QP authored for another signature.
+	if target, sigID := qp.SelectAttrValue(attrTarget, ""), sigEl.SelectAttrValue(attrID, ""); sigID == "" || target != "#"+sigID {
+		return nil, nil, fmt.Errorf("xmldsig: QualifyingProperties/@Target %q does not match signature Id %q", target, sigID)
+	}
+	sp := xadesChild(qp, "SignedProperties")
+	if sp == nil {
+		return nil, nil, errors.New("xmldsig: QualifyingProperties has no SignedProperties")
+	}
+	if !signedPropertiesCovered(res, sp) {
+		return nil, nil, fmt.Errorf("xmldsig: SignedProperties not covered by a %q reference (INV-XADES-SIGNEDPROPS-COVERED)", XAdESSignedPropertiesType)
+	}
+	if err := checkSigningCertificateBinding(sp, res.SigningCert, v.policy()); err != nil {
+		return nil, nil, err
+	}
+	return qp, sp, nil
 }
 
 // verifyTimeStamps validates the signed data-object timestamps (in SignedDataObjectProperties)

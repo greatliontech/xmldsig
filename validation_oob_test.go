@@ -91,3 +91,34 @@ func TestValidateExpiredStaleRevocationStaysNoPOE(t *testing.T) {
 		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
+
+func TestXAdESStructureCheckedOnRecovery(t *testing.T) {
+	// The XAdES element invariants must hold for a recovery to reach PASSED. An expired-certificate
+	// signature that would otherwise recover (OUT_OF_BOUNDS_NOT_REVOKED → §5.5 step 4)d), but whose
+	// QualifyingProperties/@Target (not signed) has been tampered, must stay
+	// INDETERMINATE/SIG_CONSTRAINTS_FAILURE — the chain-failure path runs the element checks too.
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(gSts, 0)
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+
+	// Sanity: untampered, it recovers to PASSED.
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("untampered: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	// Tamper the (unsigned) @Target.
+	findQualifyingProperties(sigEl).CreateAttr(attrTarget, "#wrong")
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+		t.Fatalf("tampered @Target: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (must not recover)", rep.Indication, rep.SubIndication)
+	}
+}

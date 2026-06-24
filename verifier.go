@@ -185,7 +185,11 @@ func (v *Verifier) VerifyDocument(doc *etree.Document) (*Result, error) {
 // allow-list, validates every reference digest, binds the key to a trust anchor, and confirms
 // the signature over the canonicalized SignedInfo. All checks must pass.
 func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, error) {
-	return v.verify(doc, sigEl, nil)
+	res, err := v.verify(doc, sigEl, nil)
+	if err != nil {
+		return nil, err // verify may return a partial result on a chain-only failure; Verify never does
+	}
+	return res, nil
 }
 
 // verify is the core validation, taking extra intermediate-certificate candidates (the cert-value
@@ -223,16 +227,20 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 		return nil, err
 	}
 
-	// Chain validation runs only after the cryptographic checks succeed (§5.3.4 step 5(f)).
-	var chains [][]*x509.Certificate
+	// References and the signature value are now validated. Chain validation runs only after the
+	// cryptographic checks succeed (§5.3.4 step 5(f)). On a CHAIN-only failure the result is returned
+	// alongside the error (Chains empty): the signed octets are authentic, so VerifyXAdES can still
+	// evaluate the XAdES element invariants — a §5.5/§5.6 recovery from the chain status must not reach
+	// PASSED while skipping them. The public Verify maps any error to (nil, err).
+	res := &Result{Signature: sig, References: validated, SigningCert: leaf}
 	if leaf != nil {
-		chains, err = v.validateChain(leaf, sig.KeyInfo, extraIntermediates, v.now())
+		chains, err := v.validateChain(leaf, sig.KeyInfo, extraIntermediates, v.now())
 		if err != nil {
-			return nil, err
+			return res, err
 		}
+		res.Chains = chains
 	}
-
-	return &Result{Signature: sig, References: validated, SigningCert: leaf, Chains: chains}, nil
+	return res, nil
 }
 
 // checkAlgorithms enforces the policy allow-list over the declared algorithms before any
