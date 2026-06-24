@@ -22,18 +22,28 @@ slides on revocation/expiry only). This matters only for a chain certificate who
 a now-weak algorithm — distinct from the signing-certificate-chain crypto already covered. **Lands:
 §5.6.2.2 crypto-slide pass.**
 
-## Other §5.6.2.4 step-3 branches (REVOKED_NO_POE, REVOKED_CA_NO_POE, TRY_LATER-suspended)
+## Other §5.6.2.4 step-3 branches (REVOKED_CA_NO_POE, TRY_LATER-suspended)
 
-`ltaRecoverable` now admits OUT_OF_BOUNDS_NO_POE, OUT_OF_BOUNDS_NOT_REVOKED and
-REVOCATION_OUT_OF_BOUNDS_NO_POE — the OUT_OF_BOUNDS / REVOCATION_OUT_OF_BOUNDS §5.6.2.4 step-3 branches
-landed with the §5.2.6 production of those sub-indications, including the step-3c after-expiry
-downgrade of REVOCATION_OUT_OF_BOUNDS_NO_POE to OUT_OF_BOUNDS_NOT_REVOKED (`pastSignatureValidation`).
-The REMAINING continue cases return the §5.5 result unchanged: REVOKED_NO_POE, REVOKED_CA_NO_POE, and
-TRY_LATER (suspended). The §5.5 process already recovers REVOKED_* / TRY_LATER at best-signature-time
-(17c.2); their §5.6 branches add the CA-revocation-POE and suspension-time nuances (§5.6.2.4 step 3,
-second/third bullets).
+`ltaRecoverable` now admits OUT_OF_BOUNDS_NO_POE, OUT_OF_BOUNDS_NOT_REVOKED,
+REVOCATION_OUT_OF_BOUNDS_NO_POE and **REVOKED_NO_POE** — the OUT_OF_BOUNDS / REVOCATION_OUT_OF_BOUNDS /
+REVOKED step-3 branches all share `pastSignatureValidation`, including the step-3c after-expiry
+downgrade to OUT_OF_BOUNDS_NOT_REVOKED. The REVOKED_NO_POE branch is structurally faithful and **safe**
+(the step-3 POE guard requires a signature-value POE at or before the slid revocation time, so a
+certificate revoked before signing cannot recover — mutation-tested); in this architecture it defers to
+§5.5's best-signature-time recovery in practice, because the earliest signature-value POE (`poe.sig`)
+is never earlier than §5.5's best-signature-time, and an archived revoking CRL's revocation time is
+never after that POE.
 
-**Lands: §5.6 REVOKED-branch pass.**
+The REMAINING continue cases return the §5.5 result unchanged:
+
+- **REVOKED_CA_NO_POE** (an intermediate CA revoked) needs the §5.6.2.4-step-3 CA-revocation-POE check
+  — that a POE places the leaf's revocation data *before* the CA's revocation, so the leaf status was
+  not asserted by a post-revocation (potentially compromised) CA. Adding it naively to the shared
+  branch WOULD risk a false PASS, so it stays conservatively unrecovered (INDETERMINATE) until that
+  check is implemented.
+- **TRY_LATER (suspended)** — the on-hold suspension-time nuance.
+
+**Lands: §5.6 REVOKED_CA / suspension pass.**
 
 ## Multi-archive-timestamp POE chain (§5.6.3 step 5, §5.6.2.4 applied to timestamps)
 

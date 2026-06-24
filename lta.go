@@ -388,9 +388,14 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 		return Indeterminate, currentSub
 	}
 	switch currentSub {
-	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE:
+	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, RevokedNoPOE:
 		// §5.6.2.4 step 3: a best-signature-time within the signing certificate's validity recovers all
-		// of these (step 3b → step 7); a best-signature-time before notBefore fails (step 3a).
+		// of these (step 3b → step 7); a best-signature-time before notBefore fails (step 3a). For
+		// REVOKED_NO_POE the recovery is sound because the step-3 POE guard above already required a POE
+		// of the signature value at or before the slid validation time — and slideControlTime slides the
+		// control time to the certificate's revocation time — so the signature is proven to predate the
+		// revocation (a certificate revoked BEFORE signing has poe.sig after the slid time and is not
+		// recovered here).
 		switch {
 		case ctx.bestSig.Before(ctx.leaf.NotBefore):
 			return Failed, NotYetValid // §5.6.2.4 step 3a — pre-empts step 7
@@ -398,7 +403,7 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 			// On the after-expiry path the two branches differ: the REVOKED / REVOCATION_OUT_OF_BOUNDS
 			// branch downgrades to OUT_OF_BOUNDS_NOT_REVOKED (step 3c) — "known not revoked, but out of
 			// bounds" — whereas the OUT_OF_BOUNDS branch has no step 3c and keeps its current status.
-			if currentSub == RevocationOutOfBoundsNoPOE {
+			if currentSub == RevocationOutOfBoundsNoPOE || currentSub == RevokedNoPOE {
 				return Indeterminate, OutOfBoundsNotRevoked
 			}
 			return Indeterminate, currentSub
@@ -417,10 +422,10 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 // the OUT_OF_BOUNDS family (an expired signing certificate, with revocation status unknown or confirmed
 // good) and REVOCATION_OUT_OF_BOUNDS_NO_POE (the revocation data's issuer expired) — all recovered via
 // the §5.6.2.4 step-3 OUT_OF_BOUNDS / REVOCATION_OUT_OF_BOUNDS branches. The remaining §5.6.3-step-3
-// continue cases (REVOKED_NO_POE, crypto constraints) are deferred (docs/issues/sva-56-lta-refinements.md).
+// continue cases (REVOKED_CA_NO_POE, suspended TRY_LATER) are deferred (docs/issues/sva-56-lta-refinements.md).
 func ltaRecoverable(sub SubIndication) bool {
 	switch sub {
-	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, CryptoConstraintsFailureNoPOE:
+	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, RevokedNoPOE, CryptoConstraintsFailureNoPOE:
 		return true
 	default:
 		return false
