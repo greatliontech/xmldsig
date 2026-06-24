@@ -290,6 +290,25 @@ func TestVerifyDocumentFindsSignature(t *testing.T) {
 	}
 }
 
+func TestPolicyMergeFillsNilListsIndependently(t *testing.T) {
+	// Each allow-list defaults INDEPENDENTLY: a caller who sets a custom Signature list (e.g. to allow an
+	// extra algorithm) keeps it verbatim while the nil sibling lists are still filled from the strict
+	// default — the merge is per-field, not all-or-nothing.
+	custom := map[AlgorithmID]bool{AlgRSASHA256: true, AlgRSASHA512: true}
+	p := (&Verifier{Policy: Policy{Signature: custom}}).policy()
+	if len(p.Signature) != 2 || !p.Signature[AlgRSASHA512] {
+		t.Errorf("custom Signature allow-list must be kept verbatim, got %v", p.Signature)
+	}
+	if !p.Digest[AlgSHA256] || !p.Canonicalization[AlgExcC14N] || len(p.Transform) == 0 {
+		t.Error("nil sibling lists (Digest/Canonicalization/Transform) must be filled from the strict default")
+	}
+	// Symmetrically: a custom Digest list set, Signature nil → Signature filled, Digest kept.
+	q := (&Verifier{Policy: Policy{Digest: map[AlgorithmID]bool{AlgSHA512: true}}}).policy()
+	if len(q.Digest) != 1 || !q.Digest[AlgSHA512] || !q.Signature[AlgRSASHA256] {
+		t.Errorf("custom Digest kept + nil Signature filled expected, got Digest=%v Signature set=%v", q.Digest, q.Signature[AlgRSASHA256])
+	}
+}
+
 func TestPolicyPartialMergePreservesFields(t *testing.T) {
 	// A partial Policy (only ValidationModel/TimeStampDelay set, allow-lists nil) must KEEP those fields
 	// AND inherit the strict default allow-lists + minimum key strength — not be silently replaced by

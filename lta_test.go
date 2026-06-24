@@ -420,6 +420,62 @@ func TestPastSignatureValidationStaleFreshAtBestSig(t *testing.T) {
 	}
 }
 
+func TestPastSignatureValidationRevokedCAOutOfBounds(t *testing.T) {
+	// §5.6.2.4 REVOKED_CA branch with best-signature-time OUTSIDE the leaf's validity → recovery is denied
+	// with OUT_OF_BOUNDS_NOT_REVOKED (this branch has no NOT_YET_VALID sub-case). The CA is revoked AFTER
+	// the leaf expired, so best-signature-time (after notAfter) still satisfies the sliding guard.
+	const caRev = leafNA + 20000  // CA revoked just after the leaf expired
+	const bestSig = leafNA + 5000 // after the leaf expired, but <= caRev so the slide guard passes
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "RevCA OOB Inter", 70, true, root, rootKey, time.Unix(leafNB-1000000, 0), time.Unix(caRev+1000000, 0))
+	leaf, _ := issuedCert(t, "RevCA OOB Leaf", 71, false, inter, interKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	caCRL, err := x509.ParseRevocationList(revokingCRL(t, root, rootKey, time.Unix(caRev, 0), time.Unix(revFuture, 0), inter.SerialNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCRL, err := x509.ParseRevocationList(revokingCRL(t, inter, interKey, time.Unix(leafNB+1000, 0), time.Unix(revFuture, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	poe := newPOESet()
+	poe.addSig(time.Unix(bestSig, 0))
+	poe.add(caCRL.Raw, time.Unix(bestSig, 0))
+	poe.add(leafCRL.Raw, time.Unix(bestSig, 0))
+	poe.add(inter.Raw, time.Unix(bestSig, 0))
+	ctx := &ltaContext{poe: poe, leaf: leaf, union: []*x509.Certificate{leaf, inter}, crls: []*x509.RevocationList{caCRL, leafCRL}, bestSig: time.Unix(bestSig, 0)}
+	v := &Verifier{Roots: rootsOf(root), Now: fixedNow(tNow)}
+	if ind, sub := v.pastSignatureValidation(RevokedCANoPOE, ctx); ind != Indeterminate || sub != OutOfBoundsNotRevoked {
+		t.Errorf("REVOKED_CA, best-sig after notAfter: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED", ind, sub)
+	}
+}
+
+func TestPastSignatureValidationSuspendedOutOfValidity(t *testing.T) {
+	// §5.6.2.4 step-3 suspended branch, best-signature-time OUTSIDE the leaf's validity window (white-box):
+	//   - before notBefore → NOT_YET_VALID (FAILED), the signature provably predates its own certificate;
+	//   - after notAfter   → OUT_OF_BOUNDS_NOT_REVOKED (the cert is known not compromised, just expired).
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Suspended OOV Leaf", 60, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	ctxFor := func(bestSig, holdTime int64) *ltaContext {
+		crl, err := x509.ParseRevocationList(revokingCRLWithReason(t, ca, caKey, time.Unix(holdTime, 0), time.Unix(revFuture, 0), crlReasonCertificateHold, leaf.SerialNumber))
+		if err != nil {
+			t.Fatal(err)
+		}
+		poe := newPOESet()
+		poe.addSig(time.Unix(bestSig, 0))
+		poe.add(crl.Raw, time.Unix(bestSig, 0))
+		return &ltaContext{poe: poe, leaf: leaf, union: []*x509.Certificate{leaf}, crls: []*x509.RevocationList{crl}, bestSig: time.Unix(bestSig, 0)}
+	}
+	// best-signature-time before the certificate's notBefore → NOT_YET_VALID.
+	if ind, sub := v.pastSignatureValidation(TryLater, ctxFor(leafNB-100000, 1620000000)); ind != Failed || sub != NotYetValid {
+		t.Errorf("suspended, best-sig before notBefore: got %s/%s, want TOTAL-FAILED/NOT_YET_VALID", ind, sub)
+	}
+	// best-signature-time after the certificate's notAfter → OUT_OF_BOUNDS_NOT_REVOKED.
+	if ind, sub := v.pastSignatureValidation(TryLater, ctxFor(leafNA+5000, leafNA+10000)); ind != Indeterminate || sub != OutOfBoundsNotRevoked {
+		t.Errorf("suspended, best-sig after notAfter: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED", ind, sub)
+	}
+}
+
 func TestLTARecoverableIncludesRevokedCAAndTryLater(t *testing.T) {
 	// The §5.6 routing gate must admit the REVOKED_CA / suspended-TRY_LATER sub-indications so they reach
 	// past signature validation.
