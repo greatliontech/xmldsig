@@ -16,11 +16,12 @@ expressible (`checkCryptoConstraintsAt`). The **§5.6.2.4 step 4** CRYPTO_CONSTR
 recovery has landed: `ValidateSignatureLTA` recovers to PASSED when a signature-value POE
 (`ctx.poe.sig`, e.g. an archive timestamp) places the material before the algorithm's sunset.
 
-The REMAINING item is the **§5.6.2.2 step 2d** control-time slide: validation-time sliding does not
-yet slide control-time *backward* on a cryptographic-constraints failure encountered mid-slide (it
-slides on revocation/expiry only). This matters only for a chain certificate whose own signature uses
-a now-weak algorithm — distinct from the signing-certificate-chain crypto already covered. **Lands:
-§5.6.2.2 crypto-slide pass.**
+The **§5.6.2.2 step 2d** control-time slide has now landed (`slideForCryptoConstraints`,
+`signatureAlgorithmURIs`): validation-time sliding slides control-time *backward* to a configured
+`Policy.AlgorithmExpiry` sunset when a chain certificate, or its selected revocation data, was signed
+with an algorithm no longer reliable at control-time. The slide is monotone-backward (never forward),
+consulting the suite URI and the standalone digest URI; an unmapped algorithm contributes no slide
+(conservative). **RESOLVED.**
 
 ## Other §5.6.2.4 step-3 branches (REVOKED_CA_NO_POE, TRY_LATER-suspended)
 

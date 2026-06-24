@@ -224,6 +224,7 @@ type revInstance struct {
 	nextUpdate time.Time
 	revoked    bool
 	revTime    time.Time
+	sigAlg     x509.SignatureAlgorithm // algorithm the issuer used to sign this revocation data (§5.6.2.2 step 2d)
 }
 
 // selectRevocationForSliding returns the authenticated revocation instances usable to ascertain
@@ -239,7 +240,7 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 		if !crl.ThisUpdate.Before(control) || !poe.hasPOEAtOrBefore(crl.Raw, control) {
 			continue
 		}
-		in := revInstance{issuance: crl.ThisUpdate, nextUpdate: crl.NextUpdate}
+		in := revInstance{issuance: crl.ThisUpdate, nextUpdate: crl.NextUpdate, sigAlg: crl.SignatureAlgorithm}
 		for _, e := range crl.RevokedCertificateEntries {
 			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 {
 				in.revoked, in.revTime = true, e.RevocationTime
@@ -265,7 +266,7 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 		if !r.ThisUpdate.Before(control) || !poe.hasPOEAtOrBefore(resp.Raw, control) {
 			continue
 		}
-		in := revInstance{issuance: r.ThisUpdate, nextUpdate: r.NextUpdate}
+		in := revInstance{issuance: r.ThisUpdate, nextUpdate: r.NextUpdate, sigAlg: r.SignatureAlgorithm}
 		if r.Status == ocsp.Revoked {
 			in.revoked, in.revTime = true, r.RevokedAt
 		}
@@ -280,10 +281,13 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 // at control-time (to that data's issuance time). It only ever moves backward (the §5.6.2.2 "slide to
 // the past" invariant). Returns ok=false when some certificate has no usable revocation data (the
 // §5.6.2.2 NO_POE output, which the §5.6.2.4 step-2 caller maps to the current-time sub-indication).
-// Cryptographic-constraints sliding (§5.6.2.2 step 2d) is not applied — the Policy
-// carries no per-algorithm reliability dates (see docs/issues/sva-56-lta-refinements.md).
+// Step 2d (cryptographic-constraints slide) is applied via slideForCryptoConstraints: a chain
+// certificate or its selected revocation data signed with an algorithm past its configured reliability
+// sunset (Policy.AlgorithmExpiry) slides control-time back to that sunset. Shell model (step 2b always
+// slides on revocation); the chain-model variant is selected by the validation policy.
 func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls []*x509.RevocationList, ocsps []*ocsp.Response) (time.Time, bool) {
 	control := v.now()
+	policy := v.policy()
 	// From the certificate issued by the trust anchor (chain[len-2]) down to the leaf (chain[0]); the
 	// trust anchor itself (chain[len-1]) is trusted and not revocation-checked.
 	for i := len(chain) - 2; i >= 0; i-- {
@@ -300,25 +304,89 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 				revoked = &insts[j]
 			}
 		}
+		// The instance that drives steps 2b/2c is also the revocation data the step-2d cryptographic-
+		// constraints check applies to: the latest-issued revoking instance, else the latest-issued
+		// instance overall.
+		selected := insts[0]
+		for _, in := range insts[1:] {
+			if in.issuance.After(selected.issuance) {
+				selected = in
+			}
+		}
 		if revoked != nil {
 			if revoked.revTime.Before(control) {
 				control = revoked.revTime
 			}
-			continue
+			selected = *revoked
+		} else if !isFresh(selected.issuance, selected.nextUpdate, control) && selected.issuance.Before(control) {
+			// §5.6.2.2 step 2c: not revoked → if the latest-issued instance is not fresh at control-time,
+			// slide to the earlier of control-time and that instance's issuance time.
+			control = selected.issuance
 		}
-		// §5.6.2.2 step 2c: not revoked → if the latest-issued instance is not fresh at control-time,
-		// slide to the earlier of control-time and that instance's issuance time.
-		latest := insts[0]
-		for _, in := range insts[1:] {
-			if in.issuance.After(latest.issuance) {
-				latest = in
-			}
-		}
-		if !isFresh(latest.issuance, latest.nextUpdate, control) && latest.issuance.Before(control) {
-			control = latest.issuance
-		}
+		// §5.6.2.2 step 2d: apply the cryptographic constraints to the certificate and the selected
+		// revocation data against control-time, sliding control back to a sunset they no longer meet.
+		control = slideForCryptoConstraints(control, cert.SignatureAlgorithm, policy)
+		control = slideForCryptoConstraints(control, selected.sigAlg, policy)
 	}
 	return control, true
+}
+
+// slideForCryptoConstraints applies EN 319 102-1 §5.6.2.2 step 2d to one signature algorithm: when the
+// algorithm has a configured reliability sunset (Policy.AlgorithmExpiry) earlier than control-time —
+// i.e. the algorithm was no longer reliable at control-time — control-time slides back to that sunset,
+// "the latest time up to which the listed algorithms were all considered reliable". It only ever moves
+// control backward (the §5.6.2.2 slide-to-the-past invariant): a sunset at or after control-time
+// (algorithm still reliable, or no sunset) leaves control unchanged. The sunset is consulted on the
+// combined public-key+digest suite URI and the standalone digest URI, so a sunset configured on either
+// component bounds the certificate (consistent with checkCryptoConstraintsAt, which treats t≥sunset as
+// the failure boundary; here the strict slide to an earlier sunset is the same boundary, never forward).
+func slideForCryptoConstraints(control time.Time, sigAlg x509.SignatureAlgorithm, policy Policy) time.Time {
+	for _, uri := range signatureAlgorithmURIs(sigAlg) {
+		if sunset, ok := policy.AlgorithmExpiry[uri]; ok && sunset.Before(control) {
+			control = sunset
+		}
+	}
+	return control
+}
+
+// signatureAlgorithmURIs maps an x509 certificate/CRL/OCSP signature algorithm to the XAdES algorithm
+// URIs whose reliability bounds it: the combined public-key+digest suite URI and the standalone digest
+// URI, both looked up in Policy.AlgorithmExpiry by the §5.6.2.2 step-2d crypto slide. An algorithm with
+// no mapping (e.g. an exotic or unknown one) contributes no constraint — conservative: no slide, which
+// can only leave an outcome more INDETERMINATE, never a false PASS.
+func signatureAlgorithmURIs(sa x509.SignatureAlgorithm) []AlgorithmID {
+	switch sa {
+	case x509.SHA1WithRSA:
+		return []AlgorithmID{AlgRSASHA1, AlgSHA1}
+	case x509.SHA256WithRSA:
+		return []AlgorithmID{AlgRSASHA256, AlgSHA256}
+	case x509.SHA384WithRSA:
+		return []AlgorithmID{AlgRSASHA384, AlgSHA384}
+	case x509.SHA512WithRSA:
+		return []AlgorithmID{AlgRSASHA512, AlgSHA512}
+	case x509.SHA256WithRSAPSS:
+		return []AlgorithmID{AlgRSAPSSSHA256, AlgSHA256}
+	case x509.SHA384WithRSAPSS:
+		return []AlgorithmID{AlgRSAPSSSHA384, AlgSHA384}
+	case x509.SHA512WithRSAPSS:
+		return []AlgorithmID{AlgRSAPSSSHA512, AlgSHA512}
+	case x509.ECDSAWithSHA1:
+		return []AlgorithmID{AlgECDSASHA1, AlgSHA1}
+	case x509.ECDSAWithSHA256:
+		return []AlgorithmID{AlgECDSASHA256, AlgSHA256}
+	case x509.ECDSAWithSHA384:
+		return []AlgorithmID{AlgECDSASHA384, AlgSHA384}
+	case x509.ECDSAWithSHA512:
+		return []AlgorithmID{AlgECDSASHA512, AlgSHA512}
+	case x509.PureEd25519:
+		return []AlgorithmID{AlgEd25519}
+	case x509.DSAWithSHA1:
+		return []AlgorithmID{AlgDSASHA1, AlgSHA1}
+	case x509.DSAWithSHA256:
+		return []AlgorithmID{AlgDSASHA256, AlgSHA256}
+	default:
+		return nil
+	}
 }
 
 // buildPastChain builds a certificate chain for the leaf at a date within the validity intersection

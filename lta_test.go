@@ -321,6 +321,96 @@ func TestSlideControlTime(t *testing.T) {
 	}
 }
 
+func TestSlideForCryptoConstraints(t *testing.T) {
+	// Direct test of the §5.6.2.2 step-2d slide function: monotone-backward, slides on the suite URI and
+	// the standalone digest URI, never forward.
+	const control = 1690000000 // tNow
+	pol := func(m map[AlgorithmID]time.Time) Policy { p := DefaultPolicy(); p.AlgorithmExpiry = m; return p }
+	cases := []struct {
+		name   string
+		alg    x509.SignatureAlgorithm
+		expiry map[AlgorithmID]time.Time
+		want   int64
+	}{
+		{"no sunset", x509.SHA256WithRSA, nil, control},
+		{"future sunset never slides forward", x509.SHA256WithRSA, map[AlgorithmID]time.Time{AlgRSASHA256: time.Unix(control+1000, 0)}, control},
+		{"suite sunset slides back", x509.SHA256WithRSA, map[AlgorithmID]time.Time{AlgRSASHA256: time.Unix(control-1000, 0)}, control - 1000},
+		{"digest sunset slides back", x509.SHA256WithRSA, map[AlgorithmID]time.Time{AlgSHA256: time.Unix(control-2000, 0)}, control - 2000},
+		{"ecdsa suite sunset", x509.ECDSAWithSHA384, map[AlgorithmID]time.Time{AlgECDSASHA384: time.Unix(control-3000, 0)}, control - 3000},
+		{"unmapped algorithm no slide", x509.SignatureAlgorithm(9999), map[AlgorithmID]time.Time{AlgRSASHA256: time.Unix(control-1000, 0)}, control},
+		{"earliest of two sunsets", x509.SHA256WithRSA, map[AlgorithmID]time.Time{AlgRSASHA256: time.Unix(control-1000, 0), AlgSHA256: time.Unix(control-5000, 0)}, control - 5000},
+	}
+	for _, tc := range cases {
+		if got := slideForCryptoConstraints(time.Unix(control, 0), tc.alg, pol(tc.expiry)); !got.Equal(time.Unix(tc.want, 0)) {
+			t.Errorf("%s: got %v, want %v", tc.name, got.Unix(), tc.want)
+		}
+	}
+}
+
+func TestSlideControlTimeCryptoConstraints(t *testing.T) {
+	// White-box test of the §5.6.2.2 step-2d cryptographic-constraints slide. The chain certs and the
+	// CRL are RSA-2048 (SHA256WithRSA), so AlgorithmExpiry on AlgRSASHA256 or AlgSHA256 bounds them.
+	const sunsetMid = 1620000000 // 2021-05, between the CRL POE (gAts, 2020) and tNow (2023)
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Crypto Slide Leaf", 90, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	chain := []*x509.Certificate{leaf, ca}
+	// A fresh, non-revoking CRL (nextUpdate after tNow) — no step-2c slide, isolating the 2d behaviour.
+	fresh, err := x509.ParseRevocationList(revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	poe := newPOESet()
+	poe.add(fresh.Raw, time.Unix(gAts, 0))
+	slide := func(expiry map[AlgorithmID]time.Time) time.Time {
+		v := &Verifier{Policy: func() Policy { p := DefaultPolicy(); p.AlgorithmExpiry = expiry; return p }(), Now: fixedNow(tNow)}
+		got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{fresh}, nil)
+		if !ok {
+			t.Fatal("slideControlTime: not ok")
+		}
+		return got
+	}
+
+	// No sunset configured ⇒ control never slides, stays at current time.
+	if got := slide(nil); !got.Equal(time.Unix(tNow, 0)) {
+		t.Errorf("no sunset: control = %v, want current time %v", got, time.Unix(tNow, 0))
+	}
+	// A sunset AFTER control-time (algorithm still reliable) ⇒ control must NOT move forward
+	// (monotone-non-increasing invariant).
+	if got := slide(map[AlgorithmID]time.Time{AlgRSASHA256: time.Unix(tNow+1000000, 0)}); !got.Equal(time.Unix(tNow, 0)) {
+		t.Errorf("future sunset: control = %v, want unchanged current time %v (must never slide forward)", got, time.Unix(tNow, 0))
+	}
+	// A sunset BEFORE control-time on the suite URI ⇒ slide back to the sunset.
+	if got := slide(map[AlgorithmID]time.Time{AlgRSASHA256: time.Unix(sunsetMid, 0)}); !got.Equal(time.Unix(sunsetMid, 0)) {
+		t.Errorf("suite sunset: control = %v, want slid to sunset %v", got, time.Unix(sunsetMid, 0))
+	}
+	// The standalone digest URI also bounds the cert (SHA256WithRSA → {AlgRSASHA256, AlgSHA256}).
+	if got := slide(map[AlgorithmID]time.Time{AlgSHA256: time.Unix(sunsetMid, 0)}); !got.Equal(time.Unix(sunsetMid, 0)) {
+		t.Errorf("digest sunset: control = %v, want slid to sunset %v", got, time.Unix(sunsetMid, 0))
+	}
+
+	// Step 2d applies to the REVOCATION DATA's algorithm independently of the certificate's: sign a CRL
+	// with SHA384WithRSA (the cert is SHA256WithRSA, same CA key) and configure a sunset only on the
+	// CRL's algorithm. The slide must still fire — via selected.sigAlg, not cert.SignatureAlgorithm —
+	// proving the revocation-data call site is load-bearing (the cert's algorithm has no sunset here).
+	crl384, err := x509.ParseRevocationList(crlWithSigAlg(t, ca, caKey, x509.SHA384WithRSA, time.Unix(crlThis, 0), time.Unix(revFuture, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if crl384.SignatureAlgorithm != x509.SHA384WithRSA {
+		t.Fatalf("CRL signature algorithm = %v, want SHA384WithRSA", crl384.SignatureAlgorithm)
+	}
+	poe384 := newPOESet()
+	poe384.add(crl384.Raw, time.Unix(gAts, 0))
+	v384 := &Verifier{Policy: func() Policy {
+		p := DefaultPolicy()
+		p.AlgorithmExpiry = map[AlgorithmID]time.Time{AlgRSASHA384: time.Unix(sunsetMid, 0)}
+		return p
+	}(), Now: fixedNow(tNow)}
+	if got, ok := v384.slideControlTime(chain, poe384, []*x509.RevocationList{crl384}, nil); !ok || !got.Equal(time.Unix(sunsetMid, 0)) {
+		t.Errorf("revocation-data sunset: control = %v (ok=%v), want slid to sunset %v via the CRL's algorithm", got, ok, time.Unix(sunsetMid, 0))
+	}
+}
+
 func TestSelectRevocationForSliding(t *testing.T) {
 	// White-box test of the §5.6.2.2 step-2a selection guard: revocation data is usable only when it is
 	// proven (by the POE set) to have existed at or before control-time and was issued before it.

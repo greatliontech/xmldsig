@@ -93,6 +93,19 @@ func revokingCRL(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateK
 	return der
 }
 
+// crlWithSigAlg builds a non-revoking CRL signed under a chosen signature algorithm, to exercise the
+// §5.6.2.2 step-2d crypto slide on the revocation data's OWN algorithm (distinct from the certificate's
+// — same issuer key, different hash).
+func crlWithSigAlg(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKey, alg x509.SignatureAlgorithm, thisUpdate, nextUpdate time.Time) []byte {
+	t.Helper()
+	tmpl := &x509.RevocationList{Number: big.NewInt(8), ThisUpdate: thisUpdate, NextUpdate: nextUpdate, SignatureAlgorithm: alg}
+	der, err := x509.CreateRevocationList(rand.Reader, tmpl, issuer, issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
 func revokedOCSP(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKey, serial *big.Int) []byte {
 	t.Helper()
 	tmpl := ocsp.Response{
