@@ -31,17 +31,6 @@ when `verifyTimeStamps`' Annex-G.2.2 timestamp-within-validity check moves out o
 block and into the §5.5 process, where step 4 can then issue FAILED/NOT_YET_VALID itself. Add the
 `NotYetValid` sub-indication then.
 
-## Timestamp coherence (step 4)e) — TIMESTAMP_ORDER_FAILURE
-
-For the tokens remaining in the set, §5.5 checks the coherence of the times: a SignatureTimeStamp must
-be posterior to any content-time-stamp, applying RFC 3161 §2.4.2 ordering. Each token is already
-validated individually (imprint + TSA trust); the cross-token ordering is not checked, so an incoherent
-ordering is not yet flagged as INDETERMINATE/TIMESTAMP_ORDER_FAILURE. Only reachable with
-content-timestamps or multiple signature-timestamps.
-
-**Lands: 17d** (with the LTA timestamp-chain coherence work, which checks the same kind of ordering
-across the archive-timestamp chain). Add the `TimestampOrderFailure` sub-indication then.
-
 ## SAV at best-signature-time + current-time crypto re-check (steps 8–10)
 
 Step 8 re-runs Signature Acceptance Validation with best-signature-time as the validation time, and

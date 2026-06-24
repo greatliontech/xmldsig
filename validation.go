@@ -89,6 +89,9 @@ const (
 	// §5.2.6 step 7 / NOTE 8). Distinct from OUT_OF_BOUNDS_NO_POE (revocation status unknown): a proof
 	// the signature predates the expiry can recover it (§5.5 step 4)d) / §5.6).
 	OutOfBoundsNotRevoked
+	// TimestampOrderFailure: a SignatureTimeStamp is not posterior to a content (data-object) timestamp,
+	// so the timestamps are temporally incoherent (§5.5.4 step 4)e), RFC 3161 §2.4.2 ordering).
+	TimestampOrderFailure
 )
 
 func (s SubIndication) String() string {
@@ -125,6 +128,8 @@ func (s SubIndication) String() string {
 		return "REVOCATION_OUT_OF_BOUNDS_NO_POE"
 	case OutOfBoundsNotRevoked:
 		return "OUT_OF_BOUNDS_NOT_REVOKED"
+	case TimestampOrderFailure:
+		return "TIMESTAMP_ORDER_FAILURE"
 	default:
 		return ""
 	}
@@ -394,9 +399,28 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 	}
+	// §5.5.4 step 4)e: timestamp coherence — a SignatureTimeStamp must be posterior to any content
+	// (data-object) timestamp (RFC 3161 §2.4.2 ordering). Only reachable with content timestamps, whose
+	// validated times are on the Basic result.
+	if rep.Indication == Passed && rep.XAdES != nil && !timestampsCoherent(rep.XAdES) {
+		rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, TimestampOrderFailure, "xmldsig: a SignatureTimeStamp predates a data-object timestamp"
+	}
 	// §5.5.4 steps 5, 8: the post-recovery SAV — time-stamp delay and the baseline constraint.
 	v.applyPostRecoverySAV(rep, sigEl, bst)
 	return rep
+}
+
+// timestampsCoherent reports whether every SignatureTimeStamp is at or after every content
+// (data-object) timestamp — the §5.5.4-step-4)e temporal-coherence requirement.
+func timestampsCoherent(res *XAdESResult) bool {
+	for _, sigTS := range res.SignatureTimeStamps {
+		for _, contentTS := range res.DataObjectTimeStamps {
+			if sigTS.Time.Before(contentTS.Time) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // applyPostRecoverySAV applies the §5.5.4-step-5 / §5.6.3-step-8 time-stamp-delay check (best-
