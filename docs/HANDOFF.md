@@ -39,7 +39,7 @@ conversational decisions not otherwise written down.
     rationale promoted into `validateRefValueConsistency`'s doc-comment.
 - **17c done** (Time/LTV §5.5 + POE): 17c.1 (`200f4f0`) time-parameterized the chain/revocation
   checks; 17c.2 (`50728eb`) landed `ValidateSignatureLTV` (the §5.5 process — best-signature-time
-  recovery of REVOKED_*/TRY_LATER). Deferred §5.5 sub-steps in `sva-55-time-process-refinements.md`.
+  recovery of REVOKED_*/TRY_LATER). The deferred §5.5 sub-steps have all since landed.
 - **17d done** (LTA §5.6): `ValidateSignatureLTA` (`lta.go`) — POE set from TSA-trusted archive
   timestamps (POE extraction §5.6.2.3), past certificate validation (§5.6.2.1) + validation-time
   sliding (§5.6.2.2 shell model), past signature validation (§5.6.2.4). Recovers an EXPIRED signing
@@ -92,11 +92,11 @@ conversational decisions not otherwise written down.
     requirement is enforced by sliding (the reviewer could not construct a false PASS).
   - `45d5810` **indirect CRLs** (`crl_indirect.go`, RFC 5280 §5.2.5/§5.3.3): fail-safe (only adds
     revocations, never masks), wired into BOTH the Basic check and the §5.6 slide.
-- **Remaining open** (per `issues/`), the two lowest-value residuals + filed refinements:
-  - `sva-55-time-process-refinements` — NOT_YET_VALID precision: produce FAILED/NOT_YET_VALID instead of
-    the conservative SIG_CONSTRAINTS_FAILURE when a SignatureTimeStamp predates the signing cert. Needs
-    the §5.3/§5.5 timestamp-processing split (move the Annex-G.2.2 check out of the Basic block); the
-    outcome is already non-PASS, so this is **precision only** (high ripple, low value).
+  - **§5.5 NOT_YET_VALID precision** (`ErrTimestampBeforeIssuance` → FAILED/NOT_YET_VALID, gated on TSA
+    trust): a backdated SignatureTimeStamp now yields the definitive verdict. With this, **sva-55 is
+    fully resolved and deleted** (its other item — the post-recovery baseline SAV re-run — was already
+    covered by `applyPostRecoverySAV`, `TestBaselineSAVEnforcedOnRecovery`).
+- **Remaining open** (per `issues/`), the single lowest-value residual + filed refinements:
   - `sva-56-lta-refinements` — only the **§5.6.3-step-5c** multi-archive timestamp-token past-validation
     remains (a token whose TSA cert can't validate at its own genTime, recovered via a newer archive's
     POE; the common renewal-across-expiry case is already handled by genTime validation — narrow).
@@ -226,15 +226,15 @@ SAV, plus the B-B / B-T / B-LT / B-LTA presets. Then 18 XPath; 19 countersig; 20
   time is provably within [NotBefore, NotAfter] on the recovery path → recovery to PASSED needs no
   validity-window re-check. Producing the precise FAILED/NOT_YET_VALID + OUT_OF_BOUNDS_NOT_REVOKED
   needs separating §5.3 from §5.5 timestamp processing — filed.
-- Deferred §5.5 sub-steps filed in `issues/sva-55-time-process-refinements.md` (Lands 17d): NOT_YET_
-  VALID precision, OUT_OF_BOUNDS_NOT_REVOKED (needs §5.2.6 reorder), CRYPTO recovery (needs time-
-  parameterized Policy crypto constraints), timestamp coherence (step 4e), time-stamp delay (step 5),
+- The §5.5 sub-steps deferred at 17c have ALL since landed (NOT_YET_
+  VALID precision, OUT_OF_BOUNDS_NOT_REVOKED, CRYPTO recovery, timestamp coherence (step 4e), time-stamp
+  delay (step 5),
   SAV-at-best-sig-time (steps 8-10). All conservative (never a false PASS).
 
 **17e — Table 2 conformance** (read EN 319 132-1 §6.3 + Table 2): a per-baseline-level conformance
 checker (which properties MUST be present / absent / conditioned at B-B/B-T/B-LT/B-LTA) feeding SAV,
 exposed as presets. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED /
 REVOCATION_OUT_OF_BOUNDS_NO_POE production, `refineExpiredLeaf`) has landed; time-parameterized crypto
-constraints remain the cross-cutting blocker for the crypto recoveries in the remaining filed SVA
-refinements (`sva-55`, `sva-56`).
+constraints were the cross-cutting blocker for the crypto recoveries (since landed; the remaining filed
+SVA refinement is `sva-56`).
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.

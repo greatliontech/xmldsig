@@ -26,4 +26,10 @@ var (
 	// CRYPTO_CONSTRAINTS_FAILURE_NO_POE — time-relative, so it recovers in the §5.5/§5.6 processes when
 	// the signature is proven to predate the sunset.
 	ErrAlgorithmSunset = errors.New("xmldsig: algorithm past its reliability sunset")
+
+	// ErrTimestampBeforeIssuance indicates a validated SignatureTimeStamp proves the signature existed
+	// before the signing certificate's notBefore — the signature provably predates its own certificate
+	// (EN 319 132-1 Annex G.2.2). It is a definitive forgery/backdating indicator, so it maps to
+	// EN 319 102-1 FAILED/NOT_YET_VALID (§5.5.4 step 4a), not the generic SIG_CONSTRAINTS_FAILURE.
+	ErrTimestampBeforeIssuance = errors.New("xmldsig: SignatureTimeStamp precedes the signing certificate's validity")
 )

@@ -264,6 +264,29 @@ func TestLTANotYetValidDominatesRevocationOutOfBounds(t *testing.T) {
 	}
 }
 
+func TestValidateNotYetValidSignatureTimestamp(t *testing.T) {
+	// A validated SignatureTimeStamp proves the signature existed BEFORE the (currently valid) signing
+	// certificate's notBefore: the signature provably predates its own certificate → FAILED/NOT_YET_VALID
+	// (EN 319 132-1 Annex G.2.2 / EN 319 102-1 §5.5.4 step 4a), not the conservative
+	// SIG_CONSTRAINTS_FAILURE. The certificate is valid at current time, so this is the §5.5 NOT_YET_VALID
+	// path distinct from the §5.6 expired-certificate one (TestLTANotYetValid).
+	ca, caKey := testCA(t)
+	const nb = gSts + 1000000 // notBefore AFTER the timestamp; cert still valid at tNow (notAfter far future)
+	leaf, leafKey := issuedCert(t, "Backdated Leaf", 60, false, ca, caKey, time.Unix(nb, 0), time.Unix(1<<31, 0))
+	tsa := newTestTSA(t)
+	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, nil, 0) // SignatureTimeStamp at gSts, no archive
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Failed || rep.SubIndication != NotYetValid {
+		t.Fatalf("got %s/%s, want TOTAL-FAILED/NOT_YET_VALID (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+	// Without configured TSA roots the timestamp is not trusted (its time is attacker-controllable), so
+	// the definitive FAILED/NOT_YET_VALID must NOT be drawn — it stays the conservative INDETERMINATE.
+	vNoTSA := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	if rep := vNoTSA.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+		t.Fatalf("no TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (untrusted timestamp)", rep.Indication, rep.SubIndication)
+	}
+}
+
 func TestPastSignatureValidationRevokedCA(t *testing.T) {
 	// §5.6.2.4 step-3 REVOKED_CA branch (white-box). Chain leaf ← inter ← root, the intermediate CA
 	// revoked at caRev by a root-signed CRL. The signature value and the leaf's (inter-signed) good-status

@@ -203,8 +203,18 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			if err != nil {
 				return fmt.Errorf("xmldsig: SignatureTimeStamp: %w", err)
 			}
-			// The signing certificate must have been valid when the signature was timestamped.
+			// The signing certificate must have been valid when the signature was timestamped (Annex
+			// G.2.2). A timestamp BEFORE the certificate's notBefore is a definitive backdating indicator
+			// (the signature provably predates its own certificate) — surfaced specifically so the SVA
+			// layer reports FAILED/NOT_YET_VALID rather than the generic SIG_CONSTRAINTS_FAILURE. The
+			// definitive form is used only when the timestamp is TSA-trusted (TSARoots configured, so
+			// verifyTimeStampToken chain-validated it): an untrusted timestamp's time is attacker-
+			// controllable, so it stays the conservative generic constraint failure (INDETERMINATE), as
+			// does a timestamp after notAfter.
 			if res.SigningCert != nil {
+				if info.Time.Before(res.SigningCert.NotBefore) && v.TSARoots != nil {
+					return fmt.Errorf("%w: SignatureTimeStamp time %s", ErrTimestampBeforeIssuance, info.Time)
+				}
 				if info.Time.Before(res.SigningCert.NotBefore) || info.Time.After(res.SigningCert.NotAfter) {
 					return fmt.Errorf("xmldsig: signing certificate not valid at SignatureTimeStamp time %s", info.Time)
 				}

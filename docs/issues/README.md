@@ -7,9 +7,9 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 |---|---|---|
 | [transforms-xpath-xslt](transforms-xpath-xslt.md) | 18 | XPath / XPath Filter 2.0 deferred; XSLT refused by default |
 | [indirect-crl-issuer-binding](indirect-crl-issuer-binding.md) | when stricter indirect-CRL authorization / IDP scope is needed | Strict RFC 5280 §6.3.3 CRL-issuer binding + IDP distributionPoint/reason scoping (base indirect-CRL support landed, fail-safe) |
-| [sva-55-time-process-refinements](sva-55-time-process-refinements.md) | §5.3/§5.5 timestamp-processing split | SVA §5.5 residual: NOT_YET_VALID precision (FAILED vs the current conservative SIG_CONSTRAINTS_FAILURE) |
 | [sva-56-lta-refinements](sva-56-lta-refinements.md) | §5.6 residual pass | SVA §5.6 residuals: step-5c multi-archive TS past-validation (REVOKED_CA/suspension landed) |
 | [sva-56-trylater-freshness](sva-56-trylater-freshness.md) | when a step-5 earliest-POE freshness recovery adds value | §5.6.2.4 step-5 non-fresh-TRY_LATER recovery (suspended TRY_LATER already landed) |
 | [sva-56-chain-model-path](sva-56-chain-model-path.md) | when a chain-model path validator is available | Chain model's full path-validity model (non-overlapping CA validity); revocation-reason gating already landed |
 | [chain-model-multi-reason-slide](chain-model-multi-reason-slide.md) | when chain-model multi-reason selection is revisited | Chain model: a later administrative revocation can mask an earlier keyCompromise slide (chain-model only, opt-in) |
 | [policy-partial-merge](policy-partial-merge.md) | when the Policy defaulting/merge model is reworked | A partial Policy (nil Signature allow-list) is silently replaced by DefaultPolicy, dropping other set fields (fail-safe, but a footgun) |
+| [timestamp-set-strict-abort](timestamp-set-strict-abort.md) | when §5.5.4 step-3b remove-from-set timestamp handling is adopted | verifyTimeStamps rejects the whole signature on one invalid SignatureTimeStamp instead of removing it from the set (stricter, never a false PASS) |

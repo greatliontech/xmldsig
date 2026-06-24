@@ -138,9 +138,9 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
     is time-aware. 17c.2: `ValidateSignatureLTV` = the §5.5 process — best-signature-time from trusted
     SignatureTimeStamps (`bestSignatureTime`), REVOKED_* / TRY_LATER recovery at best-signature-time
     (§5.5.4 step 4)a)/6/7), `ValidationReport.BestSignatureTime`; §5.2.5 freshness corrected to the
-    spec's no-lower-bound predicate. Deferred §5.5 steps (NOT_YET_VALID precision,
-    OUT_OF_BOUNDS_NOT_REVOKED recovery, CRYPTO recovery, coherence, delay, SAV-at-best-sig-time) →
-    `sva-55-time-process-refinements.md` (17d).
+    spec's no-lower-bound predicate. The §5.5 steps deferred here (NOT_YET_VALID precision,
+    OUT_OF_BOUNDS_NOT_REVOKED recovery, CRYPTO recovery, coherence, delay, SAV-at-best-sig-time) have
+    all since landed.
   - ◑ **17d. LTA validation (§5.6) + past-signature-validation (§5.6.2.4) + ArchiveTimeStamp POE chain.**
     `ValidateSignatureLTA` = the §5.6 process: a POE set built from TSA-trusted archive timestamps (POE
     extraction §5.6.2.3, validated independently of the expired signing chain), past certificate

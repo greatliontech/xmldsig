@@ -332,13 +332,12 @@ func (v *Verifier) signatureValidationMaterial(sig *Signature, sigEl *etree.Elem
 // INDETERMINATE, into TOTAL-PASSED, and it recovers only when a TSA-trusted timestamp moves
 // best-signature-time before the disqualifying event.
 //
-// Scope (the rest of §5.5 is filed in docs/issues/sva-55-time-process-refinements.md, each
-// conservative — never a false PASS): NOT_YET_VALID precision (step 4)a)i/4)b), currently surfaced
-// upstream as SIG_CONSTRAINTS_FAILURE by VerifyXAdES's Annex G.2.2 timestamp-within-validity check),
-// OUT_OF_BOUNDS_NOT_REVOKED (steps 4)b/4)d, needs the §5.2.6 production), CRYPTO_CONSTRAINTS recovery
-// (step 4)c, needs time-parameterized cryptographic constraints), timestamp coherence (step 4)e),
-// time-stamp delay (step 5), and the re-run of SAV at best-signature-time (steps 8-10, a no-op under
-// the current time-independent Policy).
+// Scope: the §5.5.4 steps have landed — best-signature-time recovery of REVOKED_*/OUT_OF_BOUNDS_*/
+// CRYPTO_CONSTRAINTS (step 4), timestamp coherence (step 4)e), time-stamp delay (step 5), and the
+// post-recovery SAV re-run (steps 8-10, applyPostRecoverySAV, including the baseline constraint via
+// applyBaselineSAV — TestBaselineSAVEnforcedOnRecovery). A backdated SignatureTimeStamp
+// (best-signature-time before the signing certificate's notBefore) yields FAILED/NOT_YET_VALID via
+// VerifyXAdES's Annex-G.2.2 check (ErrTimestampBeforeIssuance, classifyValidation).
 func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
 	rep := v.ValidateSignature(doc, sigEl)
 	// §5.5.4 step 2: only the outcomes a proof of existence can improve are processed further. A
@@ -511,6 +510,10 @@ func classifyValidation(err error, leaf *x509.Certificate) (Indication, SubIndic
 		// A disallowed algorithm is INDETERMINATE, not FAILED: without a proof of existence it
 		// cannot be ruled out that the algorithm was still strong when the signature was made.
 		return Indeterminate, CryptoConstraintsFailureNoPOE // §5.2.8
+	case errors.Is(err, ErrTimestampBeforeIssuance):
+		// A validated SignatureTimeStamp proves the signature existed before the signing certificate's
+		// notBefore — the signature provably predates its own certificate (§5.5.4 step 4a).
+		return Failed, NotYetValid
 	}
 	var unknownAuth x509.UnknownAuthorityError
 	if errors.As(err, &unknownAuth) {
