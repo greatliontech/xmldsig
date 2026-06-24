@@ -1,6 +1,6 @@
 # SVA §5.6: LTA process — deferred building-block cases
 
-**Lands: when time-parameterized cryptographic constraints land in Policy** (the dominant blocker; per-item triggers below)
+**Lands: per-item (triggers below); the time-parameterized crypto-constraints blocker has since landed.**
 
 Chunk 17d landed the EN 319 102-1 §5.6 process (`ValidateSignatureLTA`) for the headline recovery: an
 expired signing certificate (§5.5 → OUT_OF_BOUNDS_NO_POE) recovers to TOTAL-PASSED via the POE set

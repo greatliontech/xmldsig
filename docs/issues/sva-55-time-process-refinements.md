@@ -1,6 +1,6 @@
 # SVA §5.5: Signatures-with-Time process — deferred sub-steps
 
-**Lands: when time-parameterized cryptographic constraints land in Policy** (per-item triggers below)
+**Lands: per-item (triggers below); the time-parameterized crypto-constraints blocker has since landed.**
 
 > **Redeferred at 17d.1** (was `Lands: 17d`). 17d landed the §5.6 OUT_OF_BOUNDS_NO_POE recovery and,
 > within §5.6.2.4, the NOT_YET_VALID branch (best-signature-time before the cert's notBefore). The §5.5
@@ -52,8 +52,14 @@ the delay is after best-signature-time. There is no time-stamp-delay constraint 
 ## SAV at best-signature-time + current-time crypto re-check (steps 8–10)
 
 Step 8 re-runs Signature Acceptance Validation with best-signature-time as the validation time, and
-step 10 re-applies the cryptographic constraints at current time. Both are no-ops under the current
-time-independent `Policy` (SAV at best-signature-time ≡ SAV at current time, already done in step 2).
+step 10 re-applies the cryptographic constraints at current time. The **time-dependent** component of
+SAV — the cryptographic constraints — is now handled: the Basic process applies them at current time
+(= step 10) and step 4)c re-applies them at best-signature-time (= step 8's crypto part), via
+`Policy.AlgorithmExpiry` / `checkCryptoConstraintsAt`.
 
-**Lands: when `Policy` carries time-parameterized cryptographic constraints** (same trigger as
-step 4)c) — at that point the re-checks become meaningful and must be implemented).
+The REMAINING item is the non-crypto SAV re-run after a recovery: `ValidateSignature` skips the
+baseline (`RequireBaseline`) check once an earlier step has set INDETERMINATE (revocation / crypto /
+expiry), so a signature that then recovers in §5.5/§5.6 reaches PASSED without the baseline constraint
+being re-evaluated. The baseline check is time-independent, so this is a *coverage* gap (a recovered
+signature lacking the required B-T/B-LT/B-LTA structure is not flagged), not a time-relative one.
+**Lands: §5.5/§5.6 post-recovery SAV re-run pass.**
