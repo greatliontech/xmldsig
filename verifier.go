@@ -265,7 +265,10 @@ func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*V
 	for _, ref := range si.References {
 		input, err := referenceDigestInput(ref, doc, idAttrs)
 		if err != nil {
-			return nil, fmt.Errorf("%w: reference %q: %w", ErrSignedDataNotFound, ref.URI, err)
+			// referenceDigestInput already classifies the failure (ErrSignedDataNotFound for a
+			// dereference failure, ErrReferenceProcessing for a transform/canonicalization failure); add
+			// the reference identity without flattening that distinction.
+			return nil, fmt.Errorf("reference %q: %w", ref.URI, err)
 		}
 		sum, err := digest(ref.DigestMethod, input)
 		if err != nil {

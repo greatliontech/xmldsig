@@ -2,6 +2,8 @@ package xmldsig
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -140,6 +142,31 @@ func TestSameDocumentReferenceExcludesComments(t *testing.T) {
 	}
 	if strings.Contains(string(got), "secret") {
 		t.Errorf("comment leaked into digest input: %q", got)
+	}
+}
+
+func TestReferenceDigestInputErrorScoping(t *testing.T) {
+	// A dereference failure is SIGNED_DATA_NOT_FOUND; a permitted transform failing at runtime over
+	// data that WAS obtained is a reference-PROCESSING failure (→ FORMAT_FAILURE). The two must not
+	// collapse to one sub-indication (§5.2.6 / §5.2.7: SIGNED_DATA_NOT_FOUND vs FORMAT_FAILURE).
+	doc := mustParse(t, `<doc><bad Id="bad">!!! not base64 !!!</bad></doc>`)
+
+	deref := &Reference{HasURI: true, URI: "#missing"}
+	if _, err := referenceDigestInput(deref, doc, nil); !errors.Is(err, ErrSignedDataNotFound) || errors.Is(err, ErrReferenceProcessing) {
+		t.Errorf("dereference failure: got %v, want ErrSignedDataNotFound (not ErrReferenceProcessing)", err)
+	}
+
+	transform := &Reference{HasURI: true, URI: "#bad", Transforms: []Transform{{Algorithm: AlgBase64}}}
+	if _, err := referenceDigestInput(transform, doc, nil); !errors.Is(err, ErrReferenceProcessing) || errors.Is(err, ErrSignedDataNotFound) {
+		t.Errorf("transform runtime failure: got %v, want ErrReferenceProcessing (not ErrSignedDataNotFound)", err)
+	}
+
+	// ...and they map to distinct §5.2 sub-indications.
+	if ind, sub := classifyValidation(fmt.Errorf("r: %w", ErrReferenceProcessing), nil); ind != Indeterminate || sub != FormatFailure {
+		t.Errorf("ErrReferenceProcessing classified as %s/%s, want INDETERMINATE/FORMAT_FAILURE", ind, sub)
+	}
+	if ind, sub := classifyValidation(fmt.Errorf("r: %w", ErrSignedDataNotFound), nil); ind != Indeterminate || sub != SignedDataNotFound {
+		t.Errorf("ErrSignedDataNotFound classified as %s/%s, want INDETERMINATE/SIGNED_DATA_NOT_FOUND", ind, sub)
 	}
 }
 

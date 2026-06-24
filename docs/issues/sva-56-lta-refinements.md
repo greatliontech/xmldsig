@@ -18,14 +18,18 @@ The boolean allow-list cannot express "reliable at time t". **Lands: when `Polic
 time-parameterized cryptographic constraints** (shared trigger with the §5.5 crypto recovery in
 `sva-55-time-process-refinements.md`).
 
-## Other §5.6.2.4 step-3 branches (REVOKED_NO_POE, REVOKED_CA_NO_POE, OUT_OF_BOUNDS_NOT_REVOKED, REVOCATION_OUT_OF_BOUNDS_NO_POE, TRY_LATER)
+## Other §5.6.2.4 step-3 branches (REVOKED_NO_POE, REVOKED_CA_NO_POE, TRY_LATER-suspended)
 
-`ltaRecoverable` admits only OUT_OF_BOUNDS_NO_POE; the other §5.6.3-step-3 continue cases return the
-§5.5 result unchanged. The §5.5 process already recovers REVOKED_* / TRY_LATER at best-signature-time
+`ltaRecoverable` now admits OUT_OF_BOUNDS_NO_POE, OUT_OF_BOUNDS_NOT_REVOKED and
+REVOCATION_OUT_OF_BOUNDS_NO_POE — the OUT_OF_BOUNDS / REVOCATION_OUT_OF_BOUNDS §5.6.2.4 step-3 branches
+landed with the §5.2.6 production of those sub-indications, including the step-3c after-expiry
+downgrade of REVOCATION_OUT_OF_BOUNDS_NO_POE to OUT_OF_BOUNDS_NOT_REVOKED (`pastSignatureValidation`).
+The REMAINING continue cases return the §5.5 result unchanged: REVOKED_NO_POE, REVOKED_CA_NO_POE, and
+TRY_LATER (suspended). The §5.5 process already recovers REVOKED_* / TRY_LATER at best-signature-time
 (17c.2); their §5.6 branches add the CA-revocation-POE and suspension-time nuances (§5.6.2.4 step 3,
-third/second bullets). OUT_OF_BOUNDS_NOT_REVOKED and REVOCATION_OUT_OF_BOUNDS_NO_POE also depend on the
-§5.2.6 production refinement (`sva-x509-ordering-and-subindications.md`). **Lands: with the §5.2.6
-ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE production).**
+second/third bullets).
+
+**Lands: §5.6 REVOKED-branch pass.**
 
 ## Multi-archive-timestamp POE chain (§5.6.3 step 5, §5.6.2.4 applied to timestamps)
 

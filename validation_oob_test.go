@@ -1,0 +1,60 @@
+package xmldsig
+
+import (
+	"crypto/rsa"
+	"crypto/x509"
+	"testing"
+	"time"
+
+	"github.com/beevik/etree"
+)
+
+// signExpired signs a BES signature with an expired signing certificate, returning the document,
+// signature element, and the issuing CA (so a test can build revocation data under the SAME CA).
+func signExpired(t *testing.T) (*etree.Document, *etree.Element, *x509.Certificate, *x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc, sigEl, leaf, ca, caKey
+}
+
+func TestValidateOutOfBoundsNotRevoked(t *testing.T) {
+	// §5.2.6 step 7 / NOTE 8: the signing certificate has expired, but fresh revocation data from a
+	// (still valid) issuer confirms it was not revoked → OUT_OF_BOUNDS_NOT_REVOKED, distinct from the
+	// status-unknown OUT_OF_BOUNDS_NO_POE.
+	doc, sigEl, _, ca, caKey := signExpired(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)) // fresh at tNow, non-revoking
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
+		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestValidateExpiredAndRevoked(t *testing.T) {
+	// §5.2.6 step 4-b dominates step 7: an expired certificate that the (fresh) revocation data shows
+	// revoked is REVOKED_NO_POE, not OUT_OF_BOUNDS_* — revocation outranks the expiry.
+	doc, sigEl, leaf, ca, caKey := signExpired(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestValidateExpiredStaleRevocationStaysNoPOE(t *testing.T) {
+	// With only stale-at-now revocation data the status is unknown, so the expiry stays
+	// OUT_OF_BOUNDS_NO_POE (the refinement must not over-claim "not revoked" without fresh data).
+	doc, sigEl, _, ca, caKey := signExpired(t)
+	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0)) // nextUpdate 2020 ≪ tNow → stale
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}

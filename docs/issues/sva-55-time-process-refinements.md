@@ -37,13 +37,15 @@ block and into the §5.5 process, where step 4 can then issue FAILED/NOT_YET_VAL
 best-signature-time falls within the validity window (step 4)d). It does **not** recover a bare
 expiry without revocation confirmation (OUT_OF_BOUNDS_NO_POE, step 4)b) — that needs the §5.6 LTA
 process. The Basic process (§5.2.6) does not yet *produce* OUT_OF_BOUNDS_NOT_REVOKED: it maps every
-signing-leaf expiry to OUT_OF_BOUNDS_NO_POE (`classifyValidation`, `x509.Expired`). Producing
-OUT_OF_BOUNDS_NOT_REVOKED requires the §5.2.6 ordering where revocation status is established before
-the validity check (so "expired but a fresh good revocation status exists" is distinguishable). Add
-the `OutOfBoundsNotRevoked` sub-indication and the step-4)d) recovery alongside that §5.2.6 work.
+signing-leaf expiry to OUT_OF_BOUNDS_NO_POE (`classifyValidation`, `x509.Expired`). The §5.2.6
+production of OUT_OF_BOUNDS_NOT_REVOKED — the `OutOfBoundsNotRevoked` sub-indication and the
+revocation-before-validity ordering (`refineExpiredLeaf`) — has since landed, so the Basic process now
+distinguishes "expired but a fresh good revocation status exists". The remaining item is the §5.5
+process's step-4)d) recovery: when `ValidateSignatureLTV` sees OUT_OF_BOUNDS_NOT_REVOKED and
+best-signature-time is within the leaf's validity, recover to PASSED (today only the §5.6 process
+recovers it, via `ltaRecoverable`).
 
-**Lands: 17d** (with the §5.2.6 validity/revocation ordering refinement; tracked here and in
-`sva-x509-ordering-and-subindications.md`).
+**Lands: §5.5 step-4)d) recovery pass** (the §5.2.6 production it depended on has landed).
 
 ## CRYPTO_CONSTRAINTS_FAILURE_NO_POE recovery (step 4)c)
 

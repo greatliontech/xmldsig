@@ -46,14 +46,16 @@ func dereferenceURI(ref *Reference, doc *etree.Document, idAttrs []IDAttr) (*dat
 // node-set — apply the implicit Canonical XML conversion. The digest is always over the output
 // of the full chain, never the raw referent (INV-DIGEST-OVER-TRANSFORMED).
 func referenceDigestInput(ref *Reference, doc *etree.Document, idAttrs []IDAttr) ([]byte, error) {
+	// Dereference failure (URI not resolvable) is "data not found"; a failure later in the chain is a
+	// processing failure over data that WAS obtained — the two map to different §5.2 sub-indications.
 	obj, err := dereferenceURI(ref, doc, idAttrs)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrSignedDataNotFound, err)
 	}
 	for _, t := range ref.Transforms {
 		obj, err = applyTransform(obj, t)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: transform %q: %w", ErrReferenceProcessing, t.Algorithm, err)
 		}
 	}
 	if obj.isOctets {
@@ -61,7 +63,11 @@ func referenceDigestInput(ref *Reference, doc *etree.Document, idAttrs []IDAttr)
 	}
 	// A node-set that reaches the digest with no explicit canonicalization is converted to
 	// octets using Canonical XML 1.0 (xmldsig-core1 §4.4.3.2).
-	return canonicalizeNodeSet(obj.nodes, AlgC14N10, nil)
+	octets, err := canonicalizeNodeSet(obj.nodes, AlgC14N10, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrReferenceProcessing, err)
+	}
+	return octets, nil
 }
 
 // canonicalizeNodeSet canonicalizes a node-set with the given method, honoring its excluded

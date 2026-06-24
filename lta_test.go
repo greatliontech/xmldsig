@@ -200,8 +200,11 @@ func TestLTARecoversThroughExpiredIntermediate(t *testing.T) {
 	// without it the intermediate's only POE is at current time, outside its validity.
 	doc, sigEl, roots, tsaRoots := signBLTA3(t, true, gSts)
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
-		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
+	// The leaf's revocation data is signed by the (also expired) intermediate, so at the verifier's
+	// current time the revocation data's issuer is out of validity — §5.2.6 step 8 → the §5.5 process
+	// reports REVOCATION_OUT_OF_BOUNDS_NO_POE (which §5.5 cannot recover; only §5.6, via the archive POE).
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
 	}
 	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
 		t.Fatalf("LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
@@ -216,6 +219,36 @@ func TestLTARevocationOutOfBoundsNoPOE(t *testing.T) {
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
 	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
 		t.Fatalf("LTA: got %s/%s, want INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func TestLTARevocationOutOfBoundsAfterExpiryIsNotRevoked(t *testing.T) {
+	// §5.6.2.4 step 3c: the leaf and its (revocation-data) issuer have both expired
+	// (REVOCATION_OUT_OF_BOUNDS_NO_POE), and the only proof of existence of the signature value — the
+	// archive timestamp — is AFTER the leaf's expiry. The REVOCATION_OUT_OF_BOUNDS branch then
+	// downgrades to OUT_OF_BOUNDS_NOT_REVOKED ("known not revoked, but out of bounds"), distinct from
+	// the unchanged-status OUT_OF_BOUNDS branch. No signature timestamp, so best-signature-time is the
+	// archive-timestamp time.
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "Inter OOB", 70, true, root, rootKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	leaf, leafKey := issuedCert(t, "Leaf OOB", 71, false, inter, interKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlInter := revokingCRL(t, root, rootKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	crlLeaf := revokingCRL(t, inter, interKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}, CRLs: [][]byte{crlInter, crlLeaf}})
+	tsa := newTestTSA(t)
+	const gAtsLate = leafNA + 8000000 // ~2022-04: after the leaf expired (2022-01), before tNow (2023-07)
+	tsa.now = time.Unix(gAtsLate, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	v := &Verifier{Roots: rootsOf(root), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
+		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
 

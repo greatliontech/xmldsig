@@ -60,11 +60,15 @@ conversational decisions not otherwise written down.
   (xadesv141 §A.1.5, not-distributed/implicit), `ExtendOptions.UseV2`, verify-side. The V2-ness is the
   covered-property names (`CompleteCertificateRefsV2`) + the v1.4.1 namespace — NOT the Include
   mechanism (the old issue's framing was wrong). Adjacent V2 C/X gaps (extendC V2 ref generation; distributed-case V2 X-timestamps) were subsequently resolved.
-- **Next: chunk 17 SVA refinements / hardening pass.** The §5.2.6 ordering refinement
-  (OUT_OF_BOUNDS_NOT_REVOKED production) and time-parameterized crypto constraints are the two
-  cross-cutting blockers gating the remaining filed
-  SVA refinements (`sva-x509-ordering`, `sva-55`, `sva-56`). The full EN 319 102-1 SVA (§5.3/§5.5/§5.6)
-  + EN 319 132-1 Table 2 conformance (17a-17e) + countersignatures (19) are landed.
+- **SVA refinement sweep IN PROGRESS** (finishing all open issues). Landed: bounded tree traversal
+  (hardening), DTD-attributes disposition, XAdES-C/X V2 ref generation + distributed V2 X-timestamps,
+  and the §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE
+  production + §5.6.2.4 step-3 recovery + ErrSignedDataNotFound scoping; `refineExpiredLeaf`). Indirect
+  CRLs split to `sva-indirect-crls.md` (rare, vector-gated). Remaining: time-parameterized crypto
+  constraints (the cross-cutting blocker for the crypto recoveries in `sva-55`/`sva-56`), the §5.5
+  step-4)d) recovery, the §5.6 REVOKED-branch + multi-archive POE + external-revocation work, and
+  signed-Manifest + RenewedDigestsV2 generation. The full EN 319 102-1 SVA (§5.3/§5.5/§5.6) + EN 319
+  132-1 Table 2 conformance (17a-17e) + countersignatures (19) are landed.
 
 ## Spec / docs structure (changed this session)
 
@@ -187,7 +191,8 @@ SAV, plus the B-B / B-T / B-LT / B-LTA presets. Then 18 XPath; 19 countersig; 20
 
 **17e — Table 2 conformance** (read EN 319 132-1 §6.3 + Table 2): a per-baseline-level conformance
 checker (which properties MUST be present / absent / conditioned at B-B/B-T/B-LT/B-LTA) feeding SAV,
-exposed as presets. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production,
-`sva-x509-ordering-and-subindications.md`) and time-parameterized crypto constraints remain the two
-cross-cutting blockers for the remaining filed SVA refinements (`sva-55`, `sva-56`).
+exposed as presets. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED /
+REVOCATION_OUT_OF_BOUNDS_NO_POE production, `refineExpiredLeaf`) has landed; time-parameterized crypto
+constraints remain the cross-cutting blocker for the crypto recoveries in the remaining filed SVA
+refinements (`sva-55`, `sva-56`).
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.

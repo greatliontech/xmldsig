@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"golang.org/x/crypto/ocsp"
 )
 
 // Indication is the main status of the EN 319 102-1 signature validation process (§5.1.3). The
@@ -67,6 +68,11 @@ const (
 	// §5.6 (LTA) sub-indications.
 	NotYetValid                // best-signature-time is before the signing certificate's notBefore (§5.6.2.4 step 3) — FAILED
 	RevocationOutOfBoundsNoPOE // no POE places the signing certificate's issuer within its validity when the revocation data was used (§5.6.2.4 step 1)
+	// OutOfBoundsNotRevoked: the validation time is outside the signing certificate's validity, but the
+	// certificate is KNOWN not to have been revoked (fresh revocation data confirms a good status,
+	// §5.2.6 step 7 / NOTE 8). Distinct from OUT_OF_BOUNDS_NO_POE (revocation status unknown): a proof
+	// the signature predates the expiry can recover it (§5.5 step 4)d) / §5.6).
+	OutOfBoundsNotRevoked
 )
 
 func (s SubIndication) String() string {
@@ -101,6 +107,8 @@ func (s SubIndication) String() string {
 		return "NOT_YET_VALID"
 	case RevocationOutOfBoundsNoPOE:
 		return "REVOCATION_OUT_OF_BOUNDS_NO_POE"
+	case OutOfBoundsNotRevoked:
+		return "OUT_OF_BOUNDS_NOT_REVOKED"
 	default:
 		return ""
 	}
@@ -171,7 +179,72 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		return rep
 	}
 	ind, sub := classifyValidation(err, signingLeaf(sig))
+	// §5.2.6 step 7: an expired signing certificate is OUT_OF_BOUNDS_NOT_REVOKED when it is KNOWN not
+	// to have been revoked (fresh revocation data confirms a good status), and REVOKED_NO_POE when the
+	// revocation data shows it revoked (revocation dominates the expiry, step 4-b). Otherwise (status
+	// unknown) it stays OUT_OF_BOUNDS_NO_POE.
+	if sub == OutOfBoundsNoPOE {
+		sub = v.refineExpiredLeaf(doc, sigEl, sig, signingLeaf(sig))
+	}
 	return &ValidationReport{Indication: ind, SubIndication: sub, Detail: err.Error()}
+}
+
+// refineExpiredLeaf distinguishes the §5.2.6-step-7 expiry sub-indications for a signing certificate
+// that x509 chain validation rejected as expired: REVOKED_NO_POE if authenticated revocation data
+// shows it revoked, OUT_OF_BOUNDS_NOT_REVOKED if such data confirms a fresh good status, else
+// OUT_OF_BOUNDS_NO_POE (status unknown). It rebuilds the chain at a date within the certificate's
+// validity (the expiry is exactly why the current-time chain build failed) and reuses the time-aware
+// revocation check at the verifier's current time.
+func (v *Verifier) refineExpiredLeaf(doc *etree.Document, sigEl *etree.Element, sig *Signature, leaf *x509.Certificate) SubIndication {
+	if leaf == nil {
+		return OutOfBoundsNoPOE
+	}
+	union, crls, ocsps := v.signatureValidationMaterial(sig, sigEl)
+	chain, ok := v.buildPastChain(leaf, union)
+	if !ok || len(chain) < 2 {
+		return OutOfBoundsNoPOE
+	}
+	issuer := chain[1]
+	switch certRevocationStatus(leaf, issuer, crls, ocsps, v.now()) {
+	case revRevoked:
+		return RevokedNoPOE
+	case revGood:
+		// §5.2.6 step 8: the revocation data's issuer certificate must itself be valid at the
+		// validation time; otherwise the "not revoked" assertion rests on a certificate whose key
+		// could be out of its owner's control — REVOCATION_OUT_OF_BOUNDS_NO_POE.
+		if now := v.now(); now.Before(issuer.NotBefore) || now.After(issuer.NotAfter) {
+			return RevocationOutOfBoundsNoPOE
+		}
+		return OutOfBoundsNotRevoked
+	default:
+		return OutOfBoundsNoPOE
+	}
+}
+
+// signatureValidationMaterial assembles the certificate union (KeyInfo ∪ CertificateValues ∪
+// TimeStampValidationData certs) and revocation data (RevocationValues ∪ TimeStampValidationData ∪ the
+// verifier-supplied CRLs/OCSP) carried by or configured for the signature — the material the X.509
+// validation building block draws on (EN 319 102-1 §5.2.6 "Other Certificates" + Certificate
+// Validation Data), without the POE machinery.
+func (v *Verifier) signatureValidationMaterial(sig *Signature, sigEl *etree.Element) ([]*x509.Certificate, []*x509.RevocationList, []*ocsp.Response) {
+	union := append([]*x509.Certificate(nil), keyInfoCertificates(sig.KeyInfo)...)
+	if cv, err := certificateValueUnion(sigEl); err == nil {
+		union = append(union, cv...)
+	}
+	crls := append([]*x509.RevocationList(nil), v.CRLs...)
+	ocsps := append([]*ocsp.Response(nil), v.OCSPResponses...)
+	if usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties"); usp != nil {
+		if ec, eo, err := parseRevocationValues(usp); err == nil {
+			crls, ocsps = append(crls, ec...), append(ocsps, eo...)
+		}
+		if tsvd, err := parseTimeStampValidationData(usp); err == nil {
+			for _, t := range tsvd {
+				union = append(union, t.Certificates...)
+				crls, ocsps = append(crls, t.CRLs...), append(ocsps, t.OCSPs...)
+			}
+		}
+	}
+	return union, crls, ocsps
 }
 
 // ValidateSignatureLTV runs the EN 319 102-1 §5.5 validation process for Signatures with Time and
@@ -285,6 +358,10 @@ func classifyValidation(err error, leaf *x509.Certificate) (Indication, SubIndic
 		return Failed, SigCryptoFailure // §5.2.7
 	case errors.Is(err, ErrSignedDataNotFound):
 		return Indeterminate, SignedDataNotFound // §5.2.7
+	case errors.Is(err, ErrReferenceProcessing):
+		// A permitted transform / canonicalization failed at runtime over data that WAS obtained — a
+		// format problem, not absent data (§5.2.2). INDETERMINATE: nothing was proven forged.
+		return Indeterminate, FormatFailure
 	case errors.Is(err, ErrNoSigningCertificate):
 		return Indeterminate, NoSigningCertificateFound // §5.2.3
 	case errors.Is(err, ErrAlgorithmNotAllowed):
