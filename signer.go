@@ -74,7 +74,20 @@ type Request struct {
 	Id         string           // ds:Signature/@Id (optional)
 	References []RefSpec        // at least one
 	Objects    []*etree.Element // ds:Object payloads to embed (e.g. enveloping data, XAdES props)
+	Manifests  []ManifestSpec   // signed ds:Manifest objects (each indirectly signed via a Manifest reference)
 	Parent     *etree.Element   // element to append the Signature to; nil => document root
+}
+
+// ManifestSpec describes a ds:Manifest to embed and sign indirectly: the signer builds a
+// ds:Object/ds:Manifest holding the inner References (digested over their — typically detached —
+// data objects) and adds one SignedInfo Reference of Type ManifestReferenceType pointing at the
+// Manifest, so the signature covers the manifest element (and thereby its reference digests), while
+// core validation does not itself verify the manifest's inner references (xmldsig-core1 §5.1) — the
+// relying application applies its own policy to them.
+type ManifestSpec struct {
+	Id           string      // ds:Manifest/@Id; the SignedInfo Reference points at "#Id" (required)
+	References   []RefSpec   // the manifest's inner references (to the detached data objects)
+	DigestMethod AlgorithmID // digest for the SignedInfo Reference to the manifest; default Signer.DigestMethod
 }
 
 type config struct {
@@ -200,7 +213,7 @@ func (s *Signer) Sign(doc *etree.Document, req *Request) (*etree.Element, error)
 	if err != nil {
 		return nil, err
 	}
-	if len(req.References) == 0 {
+	if len(req.References) == 0 && len(req.Manifests) == 0 {
 		return nil, errors.New("xmldsig: request has no references")
 	}
 	if cfg.xades != nil {
@@ -334,8 +347,22 @@ func (s *Signer) signInPlace(doc *etree.Document, sigEl *etree.Element, cfg conf
 }
 
 func fillDigests(doc *etree.Document, sigEl *etree.Element) error {
-	si := childElem(sigEl, NamespaceDS, elemSignedInfo)
-	for _, refEl := range childElems(si, NamespaceDS, elemReference) {
+	// Fill every ds:Manifest's inner reference digests BEFORE the SignedInfo references, so the
+	// SignedInfo Manifest reference digests a complete manifest element.
+	for _, obj := range childElems(sigEl, NamespaceDS, elemObject) {
+		for _, mani := range childElems(obj, NamespaceDS, elemManifest) {
+			if err := fillReferenceDigests(doc, mani); err != nil {
+				return err
+			}
+		}
+	}
+	return fillReferenceDigests(doc, childElem(sigEl, NamespaceDS, elemSignedInfo))
+}
+
+// fillReferenceDigests computes and writes the DigestValue of every direct ds:Reference child of
+// container (a ds:SignedInfo or a ds:Manifest).
+func fillReferenceDigests(doc *etree.Document, container *etree.Element) error {
+	for _, refEl := range childElems(container, NamespaceDS, elemReference) {
 		ref, err := parseReference(refEl)
 		if err != nil {
 			return err
@@ -385,29 +412,21 @@ func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
 	sm.CreateAttr(attrAlgorithm, string(cfg.signatureMethod))
 
 	for _, r := range req.References {
-		refEl := si.CreateElement("ds:Reference")
-		if r.Id != "" {
-			refEl.CreateAttr(attrID, r.Id)
+		buildReferenceElement(si, r, cfg.digestMethod)
+	}
+	// Each signed Manifest contributes one SignedInfo Reference (of Type ManifestReferenceType,
+	// pointing at the manifest) so the signature covers the manifest element and its inner reference
+	// digests; the ds:Object/ds:Manifest itself is appended below.
+	manifestObjects := make([]*etree.Element, 0, len(req.Manifests))
+	for _, m := range req.Manifests {
+		buildReferenceElement(si, RefSpec{URI: "#" + m.Id, Type: ManifestReferenceType, DigestMethod: m.DigestMethod}, cfg.digestMethod)
+		obj := etree.NewElement("ds:Object")
+		mani := obj.CreateElement("ds:Manifest")
+		mani.CreateAttr(attrID, m.Id)
+		for _, r := range m.References {
+			buildReferenceElement(mani, r, cfg.digestMethod)
 		}
-		refEl.CreateAttr(attrURI, r.URI)
-		if r.Type != "" {
-			refEl.CreateAttr(attrType, r.Type)
-		}
-		if len(r.Transforms) > 0 {
-			ts := refEl.CreateElement("ds:Transforms")
-			for _, t := range r.Transforms {
-				te := ts.CreateElement("ds:Transform")
-				te.CreateAttr(attrAlgorithm, string(t.Algorithm))
-				addInclusiveNamespaces(te, t.Algorithm, t.InclusivePrefixes)
-			}
-		}
-		dm := refEl.CreateElement("ds:DigestMethod")
-		digestMethod := r.DigestMethod
-		if digestMethod == "" {
-			digestMethod = cfg.digestMethod
-		}
-		dm.CreateAttr(attrAlgorithm, string(digestMethod))
-		refEl.CreateElement("ds:DigestValue")
+		manifestObjects = append(manifestObjects, obj)
 	}
 
 	sig.CreateElement("ds:SignatureValue")
@@ -434,7 +453,38 @@ func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
 	for _, obj := range req.Objects {
 		sig.AddChild(obj)
 	}
+	for _, obj := range manifestObjects {
+		sig.AddChild(obj)
+	}
 	return sig
+}
+
+// buildReferenceElement appends a ds:Reference skeleton (placeholder DigestValue) under parent.
+// Used for both SignedInfo references and a ds:Manifest's inner references.
+func buildReferenceElement(parent *etree.Element, r RefSpec, defaultDigest AlgorithmID) {
+	refEl := parent.CreateElement("ds:Reference")
+	if r.Id != "" {
+		refEl.CreateAttr(attrID, r.Id)
+	}
+	refEl.CreateAttr(attrURI, r.URI)
+	if r.Type != "" {
+		refEl.CreateAttr(attrType, r.Type)
+	}
+	if len(r.Transforms) > 0 {
+		ts := refEl.CreateElement("ds:Transforms")
+		for _, t := range r.Transforms {
+			te := ts.CreateElement("ds:Transform")
+			te.CreateAttr(attrAlgorithm, string(t.Algorithm))
+			addInclusiveNamespaces(te, t.Algorithm, t.InclusivePrefixes)
+		}
+	}
+	dm := refEl.CreateElement("ds:DigestMethod")
+	digestMethod := r.DigestMethod
+	if digestMethod == "" {
+		digestMethod = defaultDigest
+	}
+	dm.CreateAttr(attrAlgorithm, string(digestMethod))
+	refEl.CreateElement("ds:DigestValue")
 }
 
 // addInclusiveNamespaces appends an exclusive-c14n InclusiveNamespaces PrefixList element when

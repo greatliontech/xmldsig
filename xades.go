@@ -23,6 +23,10 @@ const (
 	XAdESSignedPropertiesType = "http://uri.etsi.org/01903#SignedProperties"
 	// XAdESCounterSignatureType marks a ds:Reference of a counter-signature (chunk 19).
 	XAdESCounterSignatureType = "http://uri.etsi.org/01903#CountersignedSignature"
+	// ManifestReferenceType is the ds:Reference/@Type of a reference pointing at a ds:Manifest
+	// (xmldsig-core1 §5.1): core validation verifies the digest OVER the manifest element, not the
+	// manifest's inner references.
+	ManifestReferenceType = "http://www.w3.org/2000/09/xmldsig#Manifest"
 )
 
 // XAdESProperties configures the signed qualifying properties of a XAdES-BES/EPES signature.
