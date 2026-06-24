@@ -104,8 +104,7 @@ conversational decisions not otherwise written down.
   (`TestLTAStep5c*`, `TestLTAExpiredTSANotRecoveredWithoutPOE`).
 - **Remaining open** (per `issues/`), all fail-safe / faithfulness refinements (none a false-PASS):
   `timestamp-validation-strict-layers` (extend the strict §5.4 model to VerifyXAdES + §5.5
-  best-signature-time), `sva-56-chain-model-path` (chain-model full path-validity model),
-  `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict §6.3.3
+  best-signature-time), `sva-56-chain-model-path` (chain-model full path-validity model), `indirect-crl-issuer-binding` (strict §6.3.3
   cRLIssuer binding + IDP scope),
   `distributed-ats-poe-scope`, `timestamp-set-strict-abort`. Plus `transforms-xpath-xslt` (XPath,
   user-deferred).

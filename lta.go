@@ -629,22 +629,30 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 		}
 		return Passed, NoSubIndication
 	case TryLater:
-		// §5.6.2.4 step 3: a SUSPENDED signing certificate (certificateHold) is treated like
-		// REVOKED_NO_POE. A TRY_LATER from non-fresh revocation data is the distinct step-5 freshness
-		// case (not recovered here — conservative; the §5.5 process already re-checks freshness at
-		// best-signature-time). Distinguish them by re-reading the leaf's status: only a suspension
-		// recovers here. The recovery is sound for the same reason as REVOKED_NO_POE — sliding slid
-		// control-time to the suspension time and the step-3 POE guard requires the signature to predate
-		// it.
-		if certRevocationStatus(ctx.leaf, issuer, ctx.crls, ctx.ocsps, v.now()) != revOnHold {
+		// §5.6.2.4 distinguishes the two TRY_LATER causes by re-reading the leaf's status at current time:
+		switch certRevocationStatus(ctx.leaf, issuer, ctx.crls, ctx.ocsps, v.now()) {
+		case revOnHold:
+			// SUSPENDED (certificateHold) → step 3, treated like REVOKED_NO_POE. Sliding slid control-time
+			// to the suspension time and the step-3 POE guard requires the signature to predate it.
+			switch {
+			case ctx.bestSig.Before(ctx.leaf.NotBefore):
+				return Failed, NotYetValid
+			case ctx.bestSig.After(ctx.leaf.NotAfter):
+				return Indeterminate, OutOfBoundsNotRevoked
+			}
+		case revStale:
+			// NON-FRESH (good but stale at current time) → §5.6.2.4 step 5: re-run the §5.2.5 freshness
+			// checker at best-signature-time (the earliest proven-existence time). certRevocationStatus
+			// returns revGood when the data is good AND fresh at that earlier time. The step-3 POE guard
+			// above already proved the signature value existed at/before the slid control-time, so a later
+			// revocation absent from the stale data cannot apply.
+			if certRevocationStatus(ctx.leaf, issuer, ctx.crls, ctx.ocsps, ctx.bestSig) != revGood {
+				return Indeterminate, currentSub
+			}
+		default:
 			return Indeterminate, currentSub
 		}
-		switch {
-		case ctx.bestSig.Before(ctx.leaf.NotBefore):
-			return Failed, NotYetValid
-		case ctx.bestSig.After(ctx.leaf.NotAfter):
-			return Indeterminate, OutOfBoundsNotRevoked
-		}
+		// §5.6.2.4 step 7.
 		if sigCertStatus != NoSubIndication {
 			return Indeterminate, sigCertStatus
 		}

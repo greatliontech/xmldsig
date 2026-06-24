@@ -397,6 +397,27 @@ func TestPastSignatureValidationSuspended(t *testing.T) {
 	}
 }
 
+func TestPastSignatureValidationStaleFreshAtBestSig(t *testing.T) {
+	// §5.6.2.4 step 5: a TRY_LATER from good-but-non-fresh revocation data (stale at current time)
+	// recovers when the data was FRESH relative to best-signature-time (the earliest proven-existence
+	// time). The leaf is not revoked; its CRL is good but stale now, yet fresh at the signature's
+	// proven-existence time (gSts).
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Stale Leaf", 35, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(1<<31, 0))
+	staleCRL, err := x509.ParseRevocationList(revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))) // good, stale at tNow
+	if err != nil {
+		t.Fatal(err)
+	}
+	poe := newPOESet()
+	poe.addSig(time.Unix(gSts, 0))
+	poe.add(staleCRL.Raw, time.Unix(gSts, 0))
+	ctx := &ltaContext{poe: poe, leaf: leaf, union: []*x509.Certificate{leaf}, crls: []*x509.RevocationList{staleCRL}, bestSig: time.Unix(gSts, 0)}
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	if ind, sub := v.pastSignatureValidation(TryLater, ctx); ind != Passed || sub != NoSubIndication {
+		t.Errorf("stale-but-fresh-at-best-sig: got %s/%s, want TOTAL-PASSED", ind, sub)
+	}
+}
+
 func TestLTARecoverableIncludesRevokedCAAndTryLater(t *testing.T) {
 	// The §5.6 routing gate must admit the REVOKED_CA / suspended-TRY_LATER sub-indications so they reach
 	// past signature validation.
