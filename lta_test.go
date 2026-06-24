@@ -411,6 +411,66 @@ func TestSlideControlTimeCryptoConstraints(t *testing.T) {
 	}
 }
 
+func TestSlideControlTimeChainModel(t *testing.T) {
+	// White-box test of the §5.6.2.2 step-2b model gating. A leaf revoked within validity (at revAt,
+	// before tNow) by a fresh CRL: the shell model always slides control-time to the revocation time;
+	// the chain model slides only for key compromise / unknown, not for administrative reasons.
+	const revAt = gAts // 2020-09, within validity, before tNow (2023)
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Chain Model Leaf", 91, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	chain := []*x509.Certificate{leaf, ca}
+	slide := func(model ValidationModel, reason int) time.Time {
+		crl, err := x509.ParseRevocationList(revokingCRLWithReason(t, ca, caKey, time.Unix(revAt, 0), time.Unix(revFuture, 0), reason, leaf.SerialNumber))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := crl.RevokedCertificateEntries[0].ReasonCode; got != reason {
+			t.Fatalf("CRL reason code = %d, want %d (not round-tripped)", got, reason)
+		}
+		poe := newPOESet()
+		poe.add(crl.Raw, time.Unix(revAt, 0))
+		p := DefaultPolicy()
+		p.ValidationModel = model
+		v := &Verifier{Policy: p, Now: fixedNow(tNow)}
+		got, ok := v.slideControlTime(chain, poe, []*x509.RevocationList{crl}, nil)
+		if !ok {
+			t.Fatal("slideControlTime: not ok")
+		}
+		return got
+	}
+	// Shell model: slides to the revocation time regardless of reason.
+	if got := slide(ShellModel, ocsp.Superseded); !got.Equal(time.Unix(revAt, 0)) {
+		t.Errorf("shell/superseded: control = %v, want revocation time %v", got, time.Unix(revAt, 0))
+	}
+	// Chain model: an administrative (superseded) revocation does NOT slide — control stays at now.
+	if got := slide(ChainModel, ocsp.Superseded); !got.Equal(time.Unix(tNow, 0)) {
+		t.Errorf("chain/superseded: control = %v, want current time %v (no slide)", got, time.Unix(tNow, 0))
+	}
+	// Chain model: key compromise DOES slide.
+	if got := slide(ChainModel, ocsp.KeyCompromise); !got.Equal(time.Unix(revAt, 0)) {
+		t.Errorf("chain/keyCompromise: control = %v, want revocation time %v", got, time.Unix(revAt, 0))
+	}
+	// Chain model: an unspecified/unknown reason (code 0) slides (conservative).
+	if got := slide(ChainModel, ocsp.Unspecified); !got.Equal(time.Unix(revAt, 0)) {
+		t.Errorf("chain/unspecified: control = %v, want revocation time %v (unknown slides)", got, time.Unix(revAt, 0))
+	}
+}
+
+func TestValidationModelDefaultIsShell(t *testing.T) {
+	// The zero value of ValidationModel is ShellModel, so every existing Policy keeps the established
+	// (always-slide) behavior — a chain model must be opted into explicitly.
+	if DefaultPolicy().ValidationModel != ShellModel {
+		t.Errorf("DefaultPolicy().ValidationModel = %d, want ShellModel (0)", DefaultPolicy().ValidationModel)
+	}
+	var zero ValidationModel
+	if zero != ShellModel {
+		t.Errorf("zero ValidationModel = %d, want ShellModel", zero)
+	}
+	if !slidesOnRevocation(zero, ocsp.Superseded) {
+		t.Error("zero-value (shell) model must slide on an administrative revocation")
+	}
+}
+
 func TestSelectRevocationForSliding(t *testing.T) {
 	// White-box test of the §5.6.2.2 step-2a selection guard: revocation data is usable only when it is
 	// proven (by the POE set) to have existed at or before control-time and was issued before it.

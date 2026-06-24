@@ -71,10 +71,14 @@ XAdES** (would only be relevant if CMS/PAdES support were added).
 
 ## Chain model (§5.6.2.2 step 2b)
 
-Validation-time sliding implements the shell model (the XAdES / `DefaultPolicy` default). The chain
-model (slide on revocation only for key-compromise/unknown reasons; validate at a date in the signer
-certificate's validity) is not implemented. **Lands: when a validation policy selecting the chain
-model is added.**
+The chain-model **revocation gating** has landed: `Policy.ValidationModel = ChainModel` makes
+validation-time sliding (`slidesOnRevocation`) slide on a revocation only for key-compromise/unknown
+reasons, not administrative ones (superseded, affiliationChanged, cessationOfOperation,
+privilegeWithdrawn). The §5.6.2.1 validation time is "a date from the signer's validity"
+(`buildPastChain` already uses `leaf.NotBefore`), serving both models. Shell remains the zero-value
+default. The chain model's full **path-validity model** (non-overlapping CA validity windows) is a
+distinct, conservatively-handled residual — see `sva-56-chain-model-path.md`. **RESOLVED (gating);
+path-validity model split out.**
 
 ## SAV-at-best-signature-time (§5.6.3 steps 8-10) — RESOLVED
 

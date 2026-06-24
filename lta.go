@@ -224,6 +224,7 @@ type revInstance struct {
 	nextUpdate time.Time
 	revoked    bool
 	revTime    time.Time
+	revReason  int                     // RFC 5280 reason code when revoked (0 = unspecified/absent); used by the chain model (§5.6.2.2 step 2b)
 	sigAlg     x509.SignatureAlgorithm // algorithm the issuer used to sign this revocation data (§5.6.2.2 step 2d)
 }
 
@@ -243,7 +244,7 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 		in := revInstance{issuance: crl.ThisUpdate, nextUpdate: crl.NextUpdate, sigAlg: crl.SignatureAlgorithm}
 		for _, e := range crl.RevokedCertificateEntries {
 			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 {
-				in.revoked, in.revTime = true, e.RevocationTime
+				in.revoked, in.revTime, in.revReason = true, e.RevocationTime, e.ReasonCode
 				break
 			}
 		}
@@ -268,7 +269,7 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 		}
 		in := revInstance{issuance: r.ThisUpdate, nextUpdate: r.NextUpdate, sigAlg: r.SignatureAlgorithm}
 		if r.Status == ocsp.Revoked {
-			in.revoked, in.revTime = true, r.RevokedAt
+			in.revoked, in.revTime, in.revReason = true, r.RevokedAt, r.RevocationReason
 		}
 		out = append(out, in)
 	}
@@ -296,17 +297,16 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 		if len(insts) == 0 {
 			return time.Time{}, false // §5.6.2.2 step 2a: no usable revocation data (NO_POE)
 		}
-		// §5.6.2.2 step 2b: revoked in any instance → slide to the revocation time of the latest-issued
-		// instance that marks it revoked (shell model).
+		// §5.6.2.2 step 2b: the certificate is marked revoked in some instance → select the latest-issued
+		// revoking instance (regardless of reason) and go to step d, bypassing the step-2c freshness check.
 		var revoked *revInstance
 		for j := range insts {
 			if insts[j].revoked && (revoked == nil || insts[j].issuance.After(revoked.issuance)) {
 				revoked = &insts[j]
 			}
 		}
-		// The instance that drives steps 2b/2c is also the revocation data the step-2d cryptographic-
-		// constraints check applies to: the latest-issued revoking instance, else the latest-issued
-		// instance overall.
+		// The instance the step-2d cryptographic-constraints check applies to is the one driving 2b/2c:
+		// the selected revoking instance, else the latest-issued instance overall.
 		selected := insts[0]
 		for _, in := range insts[1:] {
 			if in.issuance.After(selected.issuance) {
@@ -314,7 +314,10 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 			}
 		}
 		if revoked != nil {
-			if revoked.revTime.Before(control) {
+			// Slide to the revocation time under the shell model always, and under the chain model only
+			// when the revocation reason is key compromise or unknown — a non-compromise administrative
+			// revocation (superseded, affiliationChanged, …) does not invalidate signatures made before it.
+			if slidesOnRevocation(policy.ValidationModel, revoked.revReason) && revoked.revTime.Before(control) {
 				control = revoked.revTime
 			}
 			selected = *revoked
@@ -329,6 +332,26 @@ func (v *Verifier) slideControlTime(chain []*x509.Certificate, poe *poeSet, crls
 		control = slideForCryptoConstraints(control, selected.sigAlg, policy)
 	}
 	return control, true
+}
+
+// slidesOnRevocation reports whether validation-time sliding should slide control-time to a
+// certificate's revocation time (EN 319 102-1 §5.6.2.2 step 2b). The shell model always slides. The
+// chain model slides only when the revocation reason is key compromise or unknown — i.e. NOT one of the
+// administrative reasons that leave the key under the owner's control (affiliationChanged, superseded,
+// cessationOfOperation, privilegeWithdrawn), for which signatures made before the revocation stay valid.
+// An absent/unspecified reason (code 0) is "unknown" and slides (conservative).
+func slidesOnRevocation(model ValidationModel, reason int) bool {
+	if model != ChainModel {
+		return true // shell model: always slide
+	}
+	switch reason {
+	case ocsp.AffiliationChanged, ocsp.Superseded, ocsp.CessationOfOperation, ocsp.PrivilegeWithdrawn:
+		return false // administrative revocation: key never out of the owner's control
+	default:
+		// Every other reason slides (conservative): key/CA/AA compromise, certificateHold (suspension),
+		// removeFromCRL, and an absent/unspecified reason (0 = "unknown").
+		return true
+	}
 }
 
 // slideForCryptoConstraints applies EN 319 102-1 §5.6.2.2 step 2d to one signature algorithm: when the

@@ -14,6 +14,30 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
+// ValidationModel selects the X.509 validity model the §5.6 past-validation processes use (EN 319
+// 102-1 §5.6.2.1 step 2, §5.6.2.2 step 2b). The zero value is ShellModel — the XAdES default and the
+// established behavior — so an unset Policy is unchanged.
+type ValidationModel int
+
+const (
+	// ShellModel: every certificate must be valid at the one validation time, and validation-time
+	// sliding always slides control-time to a certificate's revocation time (EN 319 102-1 §5.6.2.2
+	// step 2b, RFC 5280 §6.1). The default.
+	ShellModel ValidationModel = iota
+	// ChainModel: validation-time sliding slides on a revocation only when the revocation reason is key
+	// compromise or unknown — a certificate revoked for an administrative reason (superseded,
+	// affiliationChanged, cessationOfOperation, privilegeWithdrawn) does not invalidate signatures made
+	// before the revocation (EN 319 102-1 §5.6.2.2 step 2b; the German "Kettenmodell").
+	//
+	// Scope: this selector changes step 2b (the revocation slide) only. The chain model's full
+	// path-validity model — each CA validated at the time it ISSUED the subordinate, accepting chains
+	// whose certificate validity windows do not overlap at a single instant (a renewed upper CA) — is
+	// NOT implemented: the prospective chain is still built with x509.Verify (shell-strict structural +
+	// time validation), which conservatively returns INDETERMINATE/NO_CERTIFICATE_CHAIN_FOUND for such
+	// a chain rather than a false PASS. See docs/issues/sva-56-chain-model-path.md.
+	ChainModel
+)
+
 // Policy is the verifier's allow-list and strength policy: which algorithms are acceptable,
 // minimum key strength, and whether external references are dereferenced. A document never
 // selects its own acceptable algorithm — anything outside the policy fails closed
@@ -31,6 +55,9 @@ type Policy struct {
 	// §5.5 / §5.6 processes when the signature is proven (best-signature-time / a POE) to predate the
 	// sunset. Absent ⇒ no sunset (the algorithm is reliable as long as it is on the allow-lists).
 	AlgorithmExpiry map[AlgorithmID]time.Time
+	// ValidationModel selects the X.509 validity model for the §5.6 past-validation processes
+	// (ShellModel default; see ValidationModel). Affects only the §5.6.2.2 step-2b revocation slide.
+	ValidationModel ValidationModel
 	// TimeStampDelay optionally bounds how long after the claimed SigningTime the signature may first be
 	// timestamped (EN 319 102-1 §5.5.4 step 5 / §5.6.3 step 8). When > 0 and the signature carries a
 	// SigningTime, the §5.5/§5.6 processes require best-signature-time < SigningTime + TimeStampDelay;

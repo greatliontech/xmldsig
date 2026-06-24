@@ -106,6 +106,21 @@ func crlWithSigAlg(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.Privat
 	return der
 }
 
+// revokingCRLWithReason builds a CRL revoking serial with an explicit RFC 5280 reason code, to
+// exercise the §5.6.2.2 step-2b chain-model gating.
+func revokingCRLWithReason(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKey, thisUpdate, nextUpdate time.Time, reason int, serial *big.Int) []byte {
+	t.Helper()
+	tmpl := &x509.RevocationList{
+		Number: big.NewInt(9), ThisUpdate: thisUpdate, NextUpdate: nextUpdate,
+		RevokedCertificateEntries: []x509.RevocationListEntry{{SerialNumber: serial, RevocationTime: thisUpdate, ReasonCode: reason}},
+	}
+	der, err := x509.CreateRevocationList(rand.Reader, tmpl, issuer, issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
 func revokedOCSP(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKey, serial *big.Int) []byte {
 	t.Helper()
 	tmpl := ocsp.Response{
