@@ -428,14 +428,29 @@ func timestampsCoherent(res *XAdESResult) bool {
 // nor an already-passed signature reaches TOTAL-PASSED while skipping a configured time-independent
 // SAV constraint. bst is the best-signature-time (§5.5) or earliest signature-value POE (§5.6).
 func (v *Verifier) applyPostRecoverySAV(rep *ValidationReport, sigEl *etree.Element, bst time.Time) {
+	// §5.5.4 step 5 / §5.6.3 step 8: the time-stamp-delay check applies only when the signature CONTAINS
+	// a SignatureTimeStamp token AND the constraints specify a delay (so a B-B signature is not failed by
+	// a configured delay it cannot be subject to). When it does apply:
+	//   a) no SigningTime present → INDETERMINATE/SIG_CONSTRAINTS_FAILURE (the delay cannot be checked);
+	//   b) SigningTime present → require best-signature-time within the delay after the claimed time.
 	if rep.Indication == Passed {
-		if d := v.policy().TimeStampDelay; d > 0 {
-			if st, ok := parseSigningTime(sigEl); ok && !bst.Before(st.Add(d)) {
+		if d := v.policy().TimeStampDelay; d > 0 && hasSignatureTimeStamp(sigEl) {
+			switch st, ok := parseSigningTime(sigEl); {
+			case !ok:
+				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, "xmldsig: time-stamp delay configured but the signature has no SigningTime"
+			case !bst.Before(st.Add(d)):
 				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, "xmldsig: best-signature-time exceeds the configured time-stamp delay after SigningTime"
 			}
 		}
 	}
 	v.applyBaselineSAV(rep, sigEl)
+}
+
+// hasSignatureTimeStamp reports whether the signature carries at least one SignatureTimeStamp unsigned
+// property (the §5.5.4-step-5 / §5.6.3-step-8 precondition for the time-stamp-delay constraint).
+func hasSignatureTimeStamp(sigEl *etree.Element) bool {
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	return usp != nil && len(xadesChildren(usp, "SignatureTimeStamp")) > 0
 }
 
 // bestSignatureTime returns the earliest generation time among the signature's trusted

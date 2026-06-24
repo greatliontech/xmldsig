@@ -29,7 +29,7 @@ func buildRenewedDigestsV2(doc *etree.Document, sigEl *etree.Element, spec *Rene
 	rd.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(c14n))
 	rd.CreateElement("ds:DigestMethod").CreateAttr(attrAlgorithm, string(spec.DigestMethod))
 
-	manifests, err := signedManifestElements(sigEl)
+	manifests, err := signedManifestElements(doc, sigEl)
 	if err != nil {
 		return nil, err
 	}
@@ -71,28 +71,30 @@ func buildRenewedDigestsV2(doc *etree.Document, sigEl *etree.Element, spec *Rene
 }
 
 // signedManifestElements returns the ds:Manifest elements that are signed — i.e. the target of a
-// SignedInfo ds:Reference of Type ManifestReferenceType.
-func signedManifestElements(sigEl *etree.Element) ([]*etree.Element, error) {
+// SignedInfo ds:Reference of Type ManifestReferenceType. Each is dereferenced exactly as the verifier
+// dereferences the reference: resolveID rejects an Id matching multiple elements (a wrapping risk), so
+// the renewed digests are computed over the very manifest the signature covers, not a same-Id injected
+// one (INV-REF-IS-WHAT-APP-READS).
+func signedManifestElements(doc *etree.Document, sigEl *etree.Element) ([]*etree.Element, error) {
 	sig, err := ParseSignature(sigEl)
 	if err != nil {
 		return nil, err
 	}
-	signedIDs := map[string]bool{}
-	for _, ref := range sig.SignedInfo.References {
-		if ref.Type == ManifestReferenceType {
-			id, err := objectReferenceTarget(ref.URI)
-			if err != nil {
-				return nil, err
-			}
-			signedIDs[id] = true
-		}
-	}
 	var out []*etree.Element
-	for _, obj := range childElems(sigEl, NamespaceDS, elemObject) {
-		for _, mani := range childElems(obj, NamespaceDS, elemManifest) {
-			if signedIDs[mani.SelectAttrValue(attrID, "")] {
-				out = append(out, mani)
-			}
+	for _, ref := range sig.SignedInfo.References {
+		if ref.Type != ManifestReferenceType {
+			continue
+		}
+		id, err := objectReferenceTarget(ref.URI)
+		if err != nil {
+			return nil, err
+		}
+		el, err := resolveID(doc.Root(), id, defaultIDAttrs)
+		if err != nil {
+			return nil, err
+		}
+		if el != nil && nsLocal(el, NamespaceDS, elemManifest) {
+			out = append(out, el)
 		}
 	}
 	return out, nil

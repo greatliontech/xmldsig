@@ -190,11 +190,22 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if err != nil {
 				continue
 			}
-			// §5.6.2.3: the archive timestamp covers the signature value and every object seen so far,
-			// so each gets a POE at the timestamp's generation time.
+			// §5.6.2.3: an archive timestamp gives a POE only for the objects it PROTECTS, at its
+			// generation time. The signature value is always covered (archiveTimeStampInput step 4,
+			// regardless of distribution), so addSig is always sound. For the object POEs the two cases
+			// differ:
+			//   - NOT-distributed (§5.5.2.3): the imprint covers every unsigned property preceding the
+			//     archive timestamp in document order — exactly `seen`. Grant POEs to all of `seen`.
+			//   - DISTRIBUTED (§5.5.2.4, the archive timestamp carries xades:Include elements): the imprint
+			//     covers ONLY the Include-referenced subset, which `seen` (document order) does not track.
+			//     Granting POEs to all of `seen` would back-date an object the timestamp never covered (a
+			//     false recovery). Conservatively grant NO object POEs in the distributed case; the
+			//     Include-scoped object POEs are filed (docs/issues/distributed-ats-poe-scope.md).
 			poe.addSig(info.Time)
-			for _, der := range seen {
-				poe.add(der, info.Time)
+			if len(xadesChildren(child, "Include")) == 0 {
+				for _, der := range seen {
+					poe.add(der, info.Time)
+				}
 			}
 		}
 	}
