@@ -3,6 +3,8 @@ package xmldsig
 import (
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"testing"
 	"time"
 
@@ -625,6 +627,43 @@ func TestSlideControlTimeChainModel(t *testing.T) {
 	}
 }
 
+func TestRevocationSlideTime(t *testing.T) {
+	// Direct unit coverage of the §5.6.2.2-step-2b slide selection across both models and reason classes.
+	rev := func(issuance, revTime int64, reason int) revInstance {
+		return revInstance{issuance: time.Unix(issuance, 0), revoked: true, revTime: time.Unix(revTime, 0), revReason: reason}
+	}
+	good := func(issuance int64) revInstance { return revInstance{issuance: time.Unix(issuance, 0)} }
+	tests := []struct {
+		name      string
+		model     ValidationModel
+		insts     []revInstance
+		wantSlide bool
+		wantTime  int64
+	}{
+		{"shell: slides to the latest-ISSUED revoking instance's revTime", ShellModel,
+			[]revInstance{rev(100, 50, ocsp.Superseded), rev(200, 150, ocsp.KeyCompromise)}, true, 150},
+		{"shell: latest-issued wins regardless of order", ShellModel,
+			[]revInstance{rev(200, 150, ocsp.KeyCompromise), rev(100, 50, ocsp.Superseded)}, true, 150},
+		{"shell: no revoking instance → no slide", ShellModel, []revInstance{good(100)}, false, 0},
+		{"chain: administrative reasons only → no slide", ChainModel,
+			[]revInstance{rev(100, 50, ocsp.Superseded), rev(200, 150, ocsp.AffiliationChanged)}, false, 0},
+		{"chain: key compromise → EARLIEST compromise revTime, ignoring a later admin revocation", ChainModel,
+			[]revInstance{rev(300, 250, ocsp.KeyCompromise), rev(100, 80, ocsp.KeyCompromise), rev(400, 350, ocsp.Superseded)}, true, 80},
+		{"chain: unspecified (unknown) reason slides", ChainModel,
+			[]revInstance{rev(100, 90, ocsp.Unspecified)}, true, 90},
+		{"chain: cACompromise slides", ChainModel,
+			[]revInstance{rev(100, 70, ocsp.CACompromise)}, true, 70},
+	}
+	for _, tc := range tests {
+		gotTime, gotSlide := revocationSlideTime(tc.model, tc.insts)
+		if gotSlide != tc.wantSlide {
+			t.Errorf("%s: slide = %v, want %v", tc.name, gotSlide, tc.wantSlide)
+		} else if gotSlide && !gotTime.Equal(time.Unix(tc.wantTime, 0)) {
+			t.Errorf("%s: time = %v, want %v", tc.name, gotTime, time.Unix(tc.wantTime, 0))
+		}
+	}
+}
+
 func TestSlideControlTimeChainModelMultiReason(t *testing.T) {
 	// Chain model: a certificate revoked keyCompromise (early) AND later marked superseded must STILL
 	// slide control-time to the compromise revocation time — a later administrative revocation cannot mask
@@ -658,6 +697,39 @@ func TestSlideControlTimeChainModelMultiReason(t *testing.T) {
 
 func chainModelPolicy() Policy { p := DefaultPolicy(); p.ValidationModel = ChainModel; return p }
 
+func TestChainModelSafe(t *testing.T) {
+	// Direct unit coverage of the fail-safe predicate over its full input surface. A cert is "unsafe"
+	// (rejected) if it carries ANY name/policy constraint this validator does not enforce — scanned by OID
+	// because Go PARSES them (so they are absent from UnhandledCriticalExtensions) — or any unhandled
+	// critical extension. Extensions are set on bare structs to exercise the logic without the fragility of
+	// generating well-formed extension values.
+	ext := func(oid asn1.ObjectIdentifier, critical bool) []pkix.Extension {
+		return []pkix.Extension{{Id: oid, Critical: critical}}
+	}
+	tests := []struct {
+		name string
+		cert *x509.Certificate
+		safe bool
+	}{
+		{"plain", &x509.Certificate{}, true},
+		{"basicConstraints critical (handled)", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 19}, true)}, true},
+		{"keyUsage critical (handled)", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 15}, true)}, true},
+		{"unknown ext non-critical (ignorable)", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{1, 2, 3, 4, 5}, false)}, true},
+		{"nameConstraints critical", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 30}, true)}, false},
+		{"nameConstraints non-critical", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 30}, false)}, false},
+		{"policyConstraints", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 36}, true)}, false},
+		{"policyMappings", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 33}, true)}, false},
+		{"inhibitAnyPolicy", &x509.Certificate{Extensions: ext(asn1.ObjectIdentifier{2, 5, 29, 54}, true)}, false},
+		{"unhandled critical extension", &x509.Certificate{UnhandledCriticalExtensions: []asn1.ObjectIdentifier{{1, 2, 3, 4, 5}}}, false},
+		{"constraint among benign exts", &x509.Certificate{Extensions: append(ext(asn1.ObjectIdentifier{2, 5, 29, 19}, true), pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 54}})}, false},
+	}
+	for _, tc := range tests {
+		if got := chainModelSafe(tc.cert); got != tc.safe {
+			t.Errorf("%s: chainModelSafe = %v, want %v", tc.name, got, tc.safe)
+		}
+	}
+}
+
 func TestBuildPastChainModelNonOverlappingValidity(t *testing.T) {
 	// The chain model accepts a chain whose certificate validity windows do not overlap at any single
 	// instant: rootV1 (2008-2012) signed inter (2010-2020) in 2010, but by leaf.NotBefore (2014) rootV1
@@ -677,6 +749,90 @@ func TestBuildPastChainModelNonOverlappingValidity(t *testing.T) {
 	}
 	if len(chain) != 3 || !chain[0].Equal(leaf) || !chain[1].Equal(inter) || !chain[2].Equal(rootV1) {
 		t.Errorf("chain = %d certs, want [leaf, inter, rootV1]", len(chain))
+	}
+}
+
+func TestBuildPastChainModelMultiLevelNonOverlapping(t *testing.T) {
+	// A 4-cert chain where the UPPER intermediate (inter2) expired before the leaf's issuance but was valid
+	// when it issued inter1 — exercising findChainModelIssuer's per-link validity at an INTERMEDIATE link
+	// (not just the root anchor). Shell fails (inter2 invalid at leaf.NotBefore); chain model succeeds.
+	root, rootKey := caWithValidity(t, "ML Root", 20, time.Unix(1100000000, 0), time.Unix(1<<31, 0))                              // long-lived
+	inter2, inter2Key := issuedCert(t, "Inter2", 21, true, root, rootKey, time.Unix(1200000000, 0), time.Unix(1300000000, 0))     // 2008-2011
+	inter1, inter1Key := issuedCert(t, "Inter1", 22, true, inter2, inter2Key, time.Unix(1262000000, 0), time.Unix(1600000000, 0)) // 2010-2020, issued within inter2
+	leaf, _ := issuedCert(t, "ML Leaf", 23, false, inter1, inter1Key, time.Unix(1400000000, 0), time.Unix(1450000000, 0))         // 2014, inter2 long expired
+	pool := []*x509.Certificate{inter1, inter2}
+
+	if _, ok := (&Verifier{Roots: rootsOf(root)}).buildPastChain(leaf, pool); ok {
+		t.Error("shell model must NOT find a chain (inter2 expired by leaf.NotBefore)")
+	}
+	chain, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, pool)
+	if !ok {
+		t.Fatal("chain model must find the 4-cert chain (each CA valid at the time it issued the subordinate)")
+	}
+	if len(chain) != 4 || !chain[1].Equal(inter1) || !chain[2].Equal(inter2) || !chain[3].Equal(root) {
+		t.Errorf("chain = %d certs, want 4 [leaf, inter1, inter2, root]", len(chain))
+	}
+}
+
+func TestBuildPastChainModelUntrustedRoot(t *testing.T) {
+	// No chain to a configured trust root → conservative no-chain (never a false PASS).
+	realRoot, _ := caWithValidity(t, "Real Root", 24, time.Unix(1100000000, 0), time.Unix(1<<31, 0))
+	otherRoot, otherKey := caWithValidity(t, "Other Root", 25, time.Unix(1100000000, 0), time.Unix(1<<31, 0))
+	inter, interKey := issuedCert(t, "U Inter", 26, true, otherRoot, otherKey, time.Unix(1262000000, 0), time.Unix(1600000000, 0))
+	leaf, _ := issuedCert(t, "U Leaf", 27, false, inter, interKey, time.Unix(1400000000, 0), time.Unix(1450000000, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(realRoot), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{inter, otherRoot}); ok {
+		t.Error("chain model must not anchor to an untrusted root")
+	}
+}
+
+func TestBuildPastChainModelStaleIntermediateSkipped(t *testing.T) {
+	// A candidate intermediate that was NOT valid at the time it would have issued the leaf is not a valid
+	// chain-model issuer — with no other candidate the builder fails safe.
+	root, rootKey := caWithValidity(t, "S Root", 28, time.Unix(1100000000, 0), time.Unix(1<<31, 0))
+	// Intermediate expired in 2011, but the leaf claims a 2014 notBefore (it could not have been issued by
+	// this intermediate while the intermediate was valid).
+	inter, interKey := issuedCert(t, "Stale Inter", 29, true, root, rootKey, time.Unix(1200000000, 0), time.Unix(1300000000, 0)) // 2008-2011
+	leaf, _ := issuedCert(t, "S Leaf", 30, false, inter, interKey, time.Unix(1400000000, 0), time.Unix(1450000000, 0))           // 2014
+	if _, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{inter}); ok {
+		t.Error("chain model must reject an issuer not valid when it issued the subordinate")
+	}
+}
+
+func TestBuildPastChainModelRejectsRootNameConstraints(t *testing.T) {
+	// SAFETY (review-closed hole): x509.Verify applies a root's name constraints only to the immediate
+	// subordinate, not the lower certs, so a chain whose ROOT carries name constraints must be rejected.
+	// The intermediate/leaf carry no DNS name, so x509.Verify(inter, {root}) PASSES the constraint
+	// vacuously — only chainModelSafe(root) rejects the chain.
+	root, rootKey := rootWithNameConstraints(t, 31, time.Unix(1100000000, 0), time.Unix(1<<31, 0))
+	inter, interKey := issuedCert(t, "RNC Inter", 32, true, root, rootKey, time.Unix(1262000000, 0), time.Unix(1600000000, 0))
+	leaf, _ := issuedCert(t, "RNC Leaf", 33, false, inter, interKey, time.Unix(1400000000, 0), time.Unix(1450000000, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{inter}); ok {
+		t.Error("chain model must reject a chain whose ROOT carries name constraints")
+	}
+}
+
+func TestBuildPastChainModelRejectsIssuerDNCollision(t *testing.T) {
+	// SECURITY: a matching issuer DN must NOT alone authenticate the issuer. A decoy CA that shares the
+	// real issuer's subject DN (and chains to the trust root) but did NOT sign the leaf must be rejected
+	// by the CheckSignatureFrom (key) check — otherwise an unsigned leaf would validate through the decoy.
+	root, rootKey := caWithValidity(t, "DN Root", 50, time.Unix(1100000000, 0), time.Unix(1<<31, 0))
+	realInter, realKey := issuedCert(t, "Shared Issuer", 51, true, root, rootKey, time.Unix(1262000000, 0), time.Unix(1600000000, 0))
+	leaf, _ := issuedCert(t, "DN Leaf", 52, false, realInter, realKey, time.Unix(1400000000, 0), time.Unix(1450000000, 0))
+	// Decoy: same subject DN ("Shared Issuer"), also root-issued, but a different key — did not sign leaf.
+	decoy, _ := issuedCert(t, "Shared Issuer", 53, true, root, rootKey, time.Unix(1262000000, 0), time.Unix(1600000000, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{decoy}); ok {
+		t.Error("chain model must reject a DN-collision decoy that did not sign the subordinate")
+	}
+}
+
+func TestBuildPastChainModelTerminatesOnCycle(t *testing.T) {
+	// Two cross-signed CAs that name each other as issuer must not hang the builder: the seen-set breaks
+	// the cycle and the path-length bound terminates with no chain (neither is anchored to a trust root).
+	a, b, aKey := crossSignedPair(t)
+	leaf, _ := issuedCert(t, "Cycle Leaf", 42, false, a, aKey, time.Unix(1300000000, 0), time.Unix(1400000000, 0))
+	root, _ := caWithValidity(t, "Unrelated Root", 43, time.Unix(1100000000, 0), time.Unix(1<<31, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{a, b}); ok {
+		t.Error("chain model must terminate with no chain on a cross-signing cycle")
 	}
 }
 

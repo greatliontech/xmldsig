@@ -428,3 +428,66 @@ func policyConstraintCA(t *testing.T, parent *x509.Certificate, parentKey *rsa.P
 	}
 	return cert, key
 }
+
+// rootWithNameConstraints builds a self-signed trust root carrying a (vacuously-satisfiable) name
+// constraint, for the chain-model root-constraint fail-safe test.
+func rootWithNameConstraints(t *testing.T, serial int64, nb, na time.Time) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "NC Root"},
+		NotBefore: nb, NotAfter: na,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign, IsCA: true, BasicConstraintsValid: true,
+		PermittedDNSDomains: []string{"example.com"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
+}
+
+// crossSignedPair builds two CA certificates that each name the other as issuer (a cross-signing cycle):
+// a.Issuer == b.Subject (a signed by b's key) and b.Issuer == a.Subject (b signed by a's key). Returns a
+// and a's key (used to sign a leaf below a). For the chain-model termination test.
+func crossSignedPair(t *testing.T) (a, b *x509.Certificate, aKey *rsa.PrivateKey) {
+	t.Helper()
+	ak, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bk, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(cn string, serial int64) *x509.Certificate {
+		return &x509.Certificate{
+			SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},
+			NotBefore: time.Unix(1200000000, 0), NotAfter: time.Unix(1<<31, 0),
+			KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+		}
+	}
+	aName, bName := mk("Cycle A", 40), mk("Cycle B", 41)                              // templates supplying the issuer Subject
+	aDER, err := x509.CreateCertificate(rand.Reader, aName, bName, &ak.PublicKey, bk) // a: subject A, issuer B, signed by bk
+	if err != nil {
+		t.Fatal(err)
+	}
+	bDER, err := x509.CreateCertificate(rand.Reader, bName, aName, &bk.PublicKey, ak) // b: subject B, issuer A, signed by ak
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err = x509.ParseCertificate(aDER); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = x509.ParseCertificate(bDER); err != nil {
+		t.Fatal(err)
+	}
+	return a, b, ak
+}
