@@ -102,9 +102,13 @@ conversational decisions not otherwise written down.
   `parseTimeStampToken` + `validateTSAChain`. `sva-56-lta-refinements.md` is resolved and deleted; the
   rationale lives in the code (`buildLTAContext`, `validateTSAChain`) and tests
   (`TestLTAStep5c*`, `TestLTAExpiredTSANotRecoveredWithoutPOE`).
-- **Remaining open** (per `issues/`), all fail-safe / faithfulness refinements (none a false-PASS):
-  `sva-56-chain-model-path` (the chain-model full path-validity model — large; Go's x509 cannot swap the
-  validity model). Plus `transforms-xpath-xslt` (XPath, user-deferred).
+- **Chain-model path validity (§5.6.2.1)** landed: `buildPastChainModel` (`lta.go`) validates each CA at
+  the time it ISSUED the subordinate, accepting non-overlapping CA validity windows, and FAILS SAFE
+  (conservative no-chain) for any cert carrying a constraint it does not enforce (name/policy constraints,
+  unhandled critical extensions — `chainModelSafe`/`unenforcedConstraintOIDs`). The H1 review finding
+  (policy-constraint extensions Go parses but the validator ignored) was fixed in-place before commit.
+- **Remaining open** (per `issues/`): only `transforms-xpath-xslt` (XPath / XPath Filter 2.0,
+  user-deferred). All SVA refinement issues are resolved.
 - **Review status:** the four §5.6 refinements above each got a dedicated fresh-eyes adversarial pass.
   The EARLIER sweep changes (recovery-path SAV fixes, element-invariants, delay/coherence, §5.6
   REVOKED/external-rev/multi-archive, Manifest + RenewedDigestsV2) had thorough self-review + mutation

@@ -656,6 +656,66 @@ func TestSlideControlTimeChainModelMultiReason(t *testing.T) {
 	}
 }
 
+func chainModelPolicy() Policy { p := DefaultPolicy(); p.ValidationModel = ChainModel; return p }
+
+func TestBuildPastChainModelNonOverlappingValidity(t *testing.T) {
+	// The chain model accepts a chain whose certificate validity windows do not overlap at any single
+	// instant: rootV1 (2008-2012) signed inter (2010-2020) in 2010, but by leaf.NotBefore (2014) rootV1
+	// has EXPIRED. The shell model (all valid at one time) finds no chain; the chain model (each CA valid
+	// when it issued the subordinate) does.
+	rootV1, rootKey := caWithValidity(t, "Root V1", 1, time.Unix(1200000000, 0), time.Unix(1325000000, 0))                  // 2008-2012
+	inter, interKey := issuedCert(t, "Inter", 2, true, rootV1, rootKey, time.Unix(1262000000, 0), time.Unix(1577000000, 0)) // 2010-2020
+	leaf, _ := issuedCert(t, "Leaf", 3, false, inter, interKey, time.Unix(1390000000, 0), time.Unix(1450000000, 0))         // 2014-2015
+	union := []*x509.Certificate{inter}
+
+	if _, ok := (&Verifier{Roots: rootsOf(rootV1)}).buildPastChain(leaf, union); ok {
+		t.Error("shell model must NOT find a chain (rootV1 expired by leaf.NotBefore)")
+	}
+	chain, ok := (&Verifier{Roots: rootsOf(rootV1), Policy: chainModelPolicy()}).buildPastChain(leaf, union)
+	if !ok {
+		t.Fatal("chain model must find the chain (each CA valid when it issued the subordinate)")
+	}
+	if len(chain) != 3 || !chain[0].Equal(leaf) || !chain[1].Equal(inter) || !chain[2].Equal(rootV1) {
+		t.Errorf("chain = %d certs, want [leaf, inter, rootV1]", len(chain))
+	}
+}
+
+func TestBuildPastChainModelRejectsNameConstraints(t *testing.T) {
+	// SAFETY: a CA carrying name constraints (which the manual chain-model validator does not enforce)
+	// must make the builder fail safe (no chain), not validate the leaf outside the constrained scope.
+	rootV1, rootKey := caWithValidity(t, "NC Root", 4, time.Unix(1200000000, 0), time.Unix(1325000000, 0))
+	inter, interKey := ncIntermediate(t, rootV1, rootKey, 5, time.Unix(1262000000, 0), time.Unix(1577000000, 0))
+	leaf, _ := issuedCert(t, "NC Leaf", 6, false, inter, interKey, time.Unix(1390000000, 0), time.Unix(1450000000, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(rootV1), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{inter}); ok {
+		t.Error("chain model must fail safe (no chain) when a CA carries name constraints")
+	}
+}
+
+func TestBuildPastChainModelRejectsPolicyConstraints(t *testing.T) {
+	// SAFETY (review H1): a CA carrying critical policyConstraints (requireExplicitPolicy) — which the
+	// shell model (x509.Verify) enforces but this validator does not — must make the chain-model builder
+	// fail safe. Go PARSES this extension, so it is NOT in UnhandledCriticalExtensions; only the OID scan
+	// rejects it. Without the fix the chain model would be strictly weaker than the shell model.
+	root, rootKey := caWithValidity(t, "PC Root", 11, time.Unix(1200000000, 0), time.Unix(1325000000, 0))
+	pc, pcKey := policyConstraintCA(t, root, rootKey, 12, time.Unix(1262000000, 0), time.Unix(1577000000, 0))
+	leaf, _ := issuedCert(t, "PC Leaf", 13, false, pc, pcKey, time.Unix(1390000000, 0), time.Unix(1450000000, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{pc}); ok {
+		t.Error("chain model must fail safe (no chain) when a CA carries policy constraints")
+	}
+}
+
+func TestBuildPastChainModelEnforcesPathLen(t *testing.T) {
+	// A CA with pathLenConstraint = 0 may issue only end-entity certificates, not a sub-CA. A chain
+	// [leaf, subCA, pathLen0CA, root] must be rejected (one intermediate below pathLen0CA).
+	root, rootKey := caWithValidity(t, "PL Root", 7, time.Unix(1200000000, 0), time.Unix(1<<31, 0))
+	pl0, pl0Key := pathLen0CA(t, root, rootKey, 8, time.Unix(1262000000, 0), time.Unix(1<<31, 0))
+	subCA, subKey := issuedCert(t, "Sub CA", 9, true, pl0, pl0Key, time.Unix(1300000000, 0), time.Unix(1<<31, 0))
+	leaf, _ := issuedCert(t, "PL Leaf", 10, false, subCA, subKey, time.Unix(1390000000, 0), time.Unix(1450000000, 0))
+	if _, ok := (&Verifier{Roots: rootsOf(root), Policy: chainModelPolicy()}).buildPastChain(leaf, []*x509.Certificate{subCA, pl0}); ok {
+		t.Error("chain model must reject a chain that violates a pathLen=0 constraint")
+	}
+}
+
 func TestValidationModelDefaultIsShell(t *testing.T) {
 	// The zero value of ValidationModel is ShellModel, so every existing Policy keeps the established
 	// (always-slide) behavior — a chain model must be opted into explicitly.

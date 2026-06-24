@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"math/big"
 	"strings"
 	"testing"
@@ -318,4 +319,112 @@ func TestPolicyPartialMergePreservesFields(t *testing.T) {
 	if (&Verifier{}).policy().MinRSABits != 2048 {
 		t.Error("zero Policy must yield DefaultPolicy")
 	}
+}
+
+// caWithValidity builds a self-signed CA certificate with an explicit validity window (for chain-model
+// non-overlapping-validity tests).
+func caWithValidity(t *testing.T, cn string, serial int64, nb, na time.Time) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},
+		NotBefore: nb, NotAfter: na,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+		IsCA:     true, BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
+}
+
+// ncIntermediate builds a CA certificate carrying a (critical) nameConstraints extension, signed by
+// parent (for the chain-model fail-safe test).
+func ncIntermediate(t *testing.T, parent *x509.Certificate, parentKey *rsa.PrivateKey, serial int64, nb, na time.Time) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "NC Inter"},
+		NotBefore: nb, NotAfter: na,
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+		PermittedDNSDomains: []string{"example.com"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
+}
+
+// pathLen0CA builds a CA certificate with pathLenConstraint = 0 (may issue only end-entity certs),
+// signed by parent (for the chain-model pathLen test).
+func pathLen0CA(t *testing.T, parent *x509.Certificate, parentKey *rsa.PrivateKey, serial int64, nb, na time.Time) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "PathLen0 CA"},
+		NotBefore: nb, NotAfter: na,
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+		MaxPathLen: 0, MaxPathLenZero: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
+}
+
+// policyConstraintCA builds a CA certificate carrying a critical policyConstraints extension
+// (requireExplicitPolicy SkipCerts=0), signed by parent (for the chain-model policy fail-safe test). Go
+// parses this extension, so it does NOT land in UnhandledCriticalExtensions — only the OID scan rejects it.
+func policyConstraintCA(t *testing.T, parent *x509.Certificate, parentKey *rsa.PrivateKey, serial int64, nb, na time.Time) (*x509.Certificate, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// policyConstraints ::= SEQUENCE { requireExplicitPolicy [0] SkipCerts OPTIONAL }; SkipCerts = 0.
+	pcValue, err := asn1.Marshal(struct {
+		RequireExplicit int `asn1:"optional,tag:0"`
+	}{RequireExplicit: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "PolicyConstraint CA"},
+		NotBefore: nb, NotAfter: na,
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+		ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 36}, Critical: true, Value: pcValue}},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
 }

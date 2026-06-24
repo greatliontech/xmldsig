@@ -3,6 +3,7 @@ package xmldsig
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/asn1"
 	"time"
 
 	"github.com/beevik/etree"
@@ -591,6 +592,9 @@ func (v *Verifier) buildPastChain(leaf *x509.Certificate, union []*x509.Certific
 	if v.Roots == nil {
 		return nil, false
 	}
+	if v.policy().ValidationModel == ChainModel {
+		return v.buildPastChainModel(leaf, union)
+	}
 	inter := x509.NewCertPool()
 	if v.Intermediates != nil {
 		inter = v.Intermediates.Clone()
@@ -610,6 +614,138 @@ func (v *Verifier) buildPastChain(leaf *x509.Certificate, union []*x509.Certific
 		return nil, false
 	}
 	return chains[0], true
+}
+
+// unenforcedConstraintOIDs are the X.509 path-constraint extensions that Go's parser PARSES (so they
+// never land in UnhandledCriticalExtensions even when critical) but this chain-model validator does NOT
+// enforce. A certificate bearing any of them is rejected by chainModelSafe — fail-safe — rather than
+// validated with the constraint silently dropped: nameConstraints (RFC 5280 §4.2.1.10) and the policy-
+// processing extensions policyConstraints / policyMappings / inhibitAnyPolicy (§4.2.1.11/§4.2.1.5/
+// §4.2.1.14). The shell model (x509.Verify) enforces all of these; the chain model must not be weaker.
+var unenforcedConstraintOIDs = []asn1.ObjectIdentifier{
+	{2, 5, 29, 30}, // nameConstraints
+	{2, 5, 29, 36}, // policyConstraints (requireExplicitPolicy / inhibitPolicyMapping)
+	{2, 5, 29, 33}, // policyMappings
+	{2, 5, 29, 54}, // inhibitAnyPolicy
+}
+
+// buildPastChainModel builds a certificate chain for leaf under the CHAIN validity model (EN 319 102-1
+// §5.6.2.1 step 2 ii; RFC 5280 §6.1 with the validity model swapped — the German "Kettenmodell"): each
+// CA certificate must be valid at the time it ISSUED the certificate below it (the subordinate's
+// notBefore), so a chain whose certificate validity windows do not overlap at any single instant (a
+// renewed upper CA) is still valid. The leaf's OWN validity is NOT checked here — that is §5.6.2.4 step 7.
+//
+// SAFETY: Go's crypto/x509 cannot validate a chain under the chain validity model (it bundles the RFC
+// 5280 §6.1 structural checks with the shell time model). This builder therefore performs the structural
+// checks it CAN do correctly per link — issuer-name chaining, signature, basicConstraints CA + keyUsage
+// certSign (via CheckSignatureFrom), pathLenConstraint, and the per-link chain-model validity — and
+// FAILS SAFE (returns ok=false ⇒ the §5.6 process keeps its conservative no-chain outcome) for anything
+// it cannot process: a certificate carrying a name/policy constraint it does not enforce, or any
+// unrecognised critical extension (which would otherwise go unenforced down the chain — see
+// chainModelSafe). The final certificate→trust-root link is anchored with x509.Verify at the
+// subordinate's notBefore, which applies the root's own constraints to that link; the root is run through
+// chainModelSafe too (this validator cannot apply its constraints to the lower certificates).
+// Verifier.Intermediates (an opaque CertPool) is not enumerable, so only the `union` slice
+// supplies candidate intermediates — a chain that needs a Verifier.Intermediates certificate is not found
+// (conservative).
+func (v *Verifier) buildPastChainModel(leaf *x509.Certificate, union []*x509.Certificate) ([]*x509.Certificate, bool) {
+	var pool []*x509.Certificate
+	for _, c := range union {
+		if !c.Equal(leaf) {
+			pool = append(pool, c)
+		}
+	}
+	chain := []*x509.Certificate{leaf}
+	seen := map[string]bool{string(leaf.Raw): true}
+	cert := leaf
+	for len(chain) <= 16 { // path-length safety bound (defeats a candidate-set cycle)
+		if !chainModelSafe(cert) {
+			return nil, false
+		}
+		// Anchor: is `cert` issued DIRECTLY by a configured trust root, valid at cert.NotBefore (the
+		// chain-model time at which the root issued cert)? No Intermediates are supplied, so x509.Verify
+		// finds only the cert→root link, validating the root's structural role + validity at that time.
+		if chains, err := cert.Verify(x509.VerifyOptions{
+			Roots:       v.Roots,
+			CurrentTime: cert.NotBefore,
+			KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		}); err == nil && len(chains) > 0 {
+			root := chains[0][len(chains[0])-1]
+			if !chainModelSafe(root) {
+				return nil, false // the root carries constraints this validator cannot apply down the chain
+			}
+			if !root.Equal(cert) {
+				chain = append(chain, root)
+			}
+			if !pathLenOK(chain) {
+				return nil, false
+			}
+			return chain, true
+		}
+		issuer := findChainModelIssuer(cert, pool, seen)
+		if issuer == nil {
+			return nil, false
+		}
+		chain = append(chain, issuer)
+		seen[string(issuer.Raw)] = true
+		cert = issuer
+	}
+	return nil, false
+}
+
+// findChainModelIssuer returns the candidate certificate that issued cert under the chain model: its
+// subject is cert's issuer, it was VALID at cert.notBefore (the time it issued cert), and it signed cert
+// as a CA with certSign key usage (CheckSignatureFrom). Loop-protected via seen.
+func findChainModelIssuer(cert *x509.Certificate, pool []*x509.Certificate, seen map[string]bool) *x509.Certificate {
+	for _, cand := range pool {
+		if seen[string(cand.Raw)] || !bytes.Equal(cert.RawIssuer, cand.RawSubject) {
+			continue
+		}
+		if cert.NotBefore.Before(cand.NotBefore) || cert.NotBefore.After(cand.NotAfter) {
+			continue // the issuer was not valid when it issued cert (chain-model validity)
+		}
+		if cert.CheckSignatureFrom(cand) != nil {
+			continue // signature / basicConstraints CA / keyUsage certSign
+		}
+		return cand
+	}
+	return nil
+}
+
+// chainModelSafe reports whether buildPastChainModel can SAFELY validate cert: it carries no path
+// constraint this validator does not enforce. Two categories are rejected: (1) any critical extension
+// Go's parser did not handle (UnhandledCriticalExtensions), and (2) any name/policy constraint Go PARSES
+// but this validator does not enforce (unenforcedConstraintOIDs) — these are scanned by OID because,
+// being parsed, they are absent from UnhandledCriticalExtensions (the same reason the explicit scan is
+// load-bearing for nameConstraints, including directoryName forms Go drops). Rejecting is fail-safe: the
+// §5.6 process keeps its conservative no-chain outcome rather than validating with a constraint dropped.
+func chainModelSafe(cert *x509.Certificate) bool {
+	if len(cert.UnhandledCriticalExtensions) > 0 {
+		return false
+	}
+	for _, ext := range cert.Extensions {
+		for _, oid := range unenforcedConstraintOIDs {
+			if ext.Id.Equal(oid) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// pathLenOK enforces the basicConstraints pathLenConstraint along chain (leaf first, root last): a CA
+// with pathLen=k permits at most k intermediate CA certificates between it and the leaf. Self-issued
+// intermediates are counted too (a conservative over-count — it can only reject, never wrongly accept).
+func pathLenOK(chain []*x509.Certificate) bool {
+	for i := 1; i < len(chain); i++ { // chain[0] is the leaf; chain[1..] are CAs
+		ca := chain[i]
+		if ca.BasicConstraintsValid && (ca.MaxPathLen > 0 || ca.MaxPathLenZero) {
+			if intermediatesBelow := i - 1; intermediatesBelow > ca.MaxPathLen {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // pastCertificateValidation runs the EN 319 102-1 §5.6.2.1 process: build a chain at a past date in

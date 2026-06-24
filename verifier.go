@@ -24,17 +24,16 @@ const (
 	// sliding always slides control-time to a certificate's revocation time (EN 319 102-1 §5.6.2.2
 	// step 2b, RFC 5280 §6.1). The default.
 	ShellModel ValidationModel = iota
-	// ChainModel: validation-time sliding slides on a revocation only when the revocation reason is key
-	// compromise or unknown — a certificate revoked for an administrative reason (superseded,
-	// affiliationChanged, cessationOfOperation, privilegeWithdrawn) does not invalidate signatures made
-	// before the revocation (EN 319 102-1 §5.6.2.2 step 2b; the German "Kettenmodell").
-	//
-	// Scope: this selector changes step 2b (the revocation slide) only. The chain model's full
-	// path-validity model — each CA validated at the time it ISSUED the subordinate, accepting chains
-	// whose certificate validity windows do not overlap at a single instant (a renewed upper CA) — is
-	// NOT implemented: the prospective chain is still built with x509.Verify (shell-strict structural +
-	// time validation), which conservatively returns INDETERMINATE/NO_CERTIFICATE_CHAIN_FOUND for such
-	// a chain rather than a false PASS. See docs/issues/sva-56-chain-model-path.md.
+	// ChainModel (EN 319 102-1 §5.6.2.2 / §5.6.2.1; the German "Kettenmodell"): the §5.6 past-validation
+	// processes validate each certificate at the time it was USED, not all at one instant. Two effects:
+	//   - Revocation slide (§5.6.2.2 step 2b): validation-time sliding slides on a revocation only when the
+	//     reason is key compromise or unknown — an administrative revocation (superseded,
+	//     affiliationChanged, cessationOfOperation, privilegeWithdrawn) does not invalidate signatures
+	//     made before it (see revocationSlideTime).
+	//   - Path validity (§5.6.2.1 step 2 ii): the prospective chain is built so each CA is valid at the
+	//     time it ISSUED the subordinate, accepting a chain whose certificate validity windows do not
+	//     overlap at a single instant (a renewed upper CA) — see buildPastChainModel, which fails safe
+	//     (conservative no-chain) for any certificate carrying a constraint it does not enforce.
 	ChainModel
 )
 
