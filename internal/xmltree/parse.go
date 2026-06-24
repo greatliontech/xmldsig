@@ -51,11 +51,22 @@ func WithLimits(maxDepth, maxNodes int) Option {
 }
 
 // AllowDTD opts into accepting documents that contain a DOCTYPE/markup declaration. This is
-// off by default (DTDs are rejected). When enabled, the source is handed to the parser
-// unmodified, so the XML §3.3.3 attribute-value normalization that Parse otherwise applies is
-// NOT performed for DTD-bearing documents (a documented limitation of the legacy opt-in path);
-// such documents may also fail to parse if they reference DTD-defined entities, which etree
-// does not expand.
+// off by default (DTDs are rejected as an XXE / entity-expansion surface). When enabled, the
+// source is handed to the parser unmodified and the DTD itself is NOT processed (encoding/xml,
+// hence etree, does not read DTD content). Consequences — all documented limitations of this
+// legacy opt-in path, NOT applied because doing so would require a DTD processor, i.e. exactly
+// the attack surface the default rejection exists to avoid:
+//
+//   - The XML §3.3.3 attribute-value normalization that Parse otherwise applies is not performed.
+//   - DTD ATTLIST-declared DEFAULT attributes are not materialized onto elements, and attribute-
+//     TYPE-aware normalization (the W3C Canonical XML 1.0 §3.3 default-attribute and §3.4
+//     NMTOKENS/ID type-collapse behaviours) is not applied — attribute values keep the CDATA
+//     rule. So such a document's canonical form can differ from a validating processor's view.
+//   - A document that references DTD-defined entities may fail to parse (etree does not expand
+//     them).
+//
+// Conformant XML-DSig / XAdES documents do not use DTDs, so these gaps are unreachable on the
+// default secure path; the opt-in caller accepts them.
 func AllowDTD() Option { return func(c *parseConfig) { c.allowDTD = true } }
 
 // Parse reads XML source into an etree.Document. By default it (a) applies the XML §3.3.3

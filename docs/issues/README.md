@@ -5,7 +5,6 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 
 | Issue | Lands | Summary |
 |---|---|---|
-| [dtd-default-attributes](dtd-default-attributes.md) | when DTD parsing added | DTD ATTLIST defaults & type-aware normalization not applied (encoding/xml limit) |
 | [transforms-xpath-xslt](transforms-xpath-xslt.md) | 18 | XPath / XPath Filter 2.0 deferred; XSLT refused by default |
 | [xades-cx-v2-refinements](xades-cx-v2-refinements.md) | non-baseline C/X V2 interop | V2 reference *generation* (extendC) + distributed-case V2 X-timestamps; legacy, not baseline |
 | [sva-x509-ordering-and-subindications](sva-x509-ordering-and-subindications.md) | §5.2.6 ordering refinement | SVA §5.2.6 residue: REVOCATION_OUT_OF_BOUNDS, indirect CRLs, ErrSignedDataNotFound scoping, OUT_OF_BOUNDS_NOT_REVOKED production |
