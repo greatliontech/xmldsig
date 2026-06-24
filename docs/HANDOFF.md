@@ -81,22 +81,34 @@ conversational decisions not otherwise written down.
     extraIntermediates);
   - **signed detached `ds:Manifest` generation** (`Request.Manifests`/`ManifestSpec`) + **RenewedDigestsV2
     generation** (`ExtendOptions.RenewManifestDigests`, §5.5.3).
-- **Remaining open** (per `issues/`), all narrow/complex residuals:
-  - `sva-55` — NOT_YET_VALID precision: produce FAILED/NOT_YET_VALID instead of the current
-    conservative SIG_CONSTRAINTS_FAILURE when a SignatureTimeStamp predates the signing cert. Needs the
-    §5.3/§5.5 timestamp-processing split (move the Annex-G.2.2 check out of the Basic block); the
-    outcome is already non-PASS, so this is precision only.
-  - `sva-56` — §5.6.2.2 chain-cert crypto-slide; §5.6.2.4 REVOKED_CA_NO_POE (needs the CA-revocation-POE
-    check — a naive add risks a false PASS) + suspended TRY_LATER; chain model (large, conditional);
-    §5.6.3-step-5c timestamp-token past-validation.
-  - `sva-indirect-crls` — indirect CRLs / IDP scoping (security-sensitive ASN.1; needs a test vector to
-    verify the scope match — do NOT implement blind).
+- **§5.6 recovery refinements landed this session** (each: spec-first + invariants + mutation-tested +
+  fresh-eyes adversarial review + commit):
+  - `aed90d8` **§5.6.2.2 step-2d crypto-constraints slide** (`slideForCryptoConstraints`,
+    `signatureAlgorithmURIs`): a chain cert / its revocation data signed past a `Policy.AlgorithmExpiry`
+    sunset slides control-time back to the sunset (monotone-backward).
+  - `55bc64c` **§5.6.2.2 step-2b chain validity model** (`Policy.ValidationModel`, `slidesOnRevocation`):
+    the chain model slides on revocation only for keyCompromise/unknown reasons. Shell is the default.
+  - `a1d48e9` **§5.6.2.4 REVOKED_CA_NO_POE + suspended TRY_LATER recovery**: the step-3a CA-revocation-POE
+    requirement is enforced by sliding (the reviewer could not construct a false PASS).
+  - `45d5810` **indirect CRLs** (`crl_indirect.go`, RFC 5280 §5.2.5/§5.3.3): fail-safe (only adds
+    revocations, never masks), wired into BOTH the Basic check and the §5.6 slide.
+- **Remaining open** (per `issues/`), the two lowest-value residuals + filed refinements:
+  - `sva-55-time-process-refinements` — NOT_YET_VALID precision: produce FAILED/NOT_YET_VALID instead of
+    the conservative SIG_CONSTRAINTS_FAILURE when a SignatureTimeStamp predates the signing cert. Needs
+    the §5.3/§5.5 timestamp-processing split (move the Annex-G.2.2 check out of the Basic block); the
+    outcome is already non-PASS, so this is **precision only** (high ripple, low value).
+  - `sva-56-lta-refinements` — only the **§5.6.3-step-5c** multi-archive timestamp-token past-validation
+    remains (a token whose TSA cert can't validate at its own genTime, recovered via a newer archive's
+    POE; the common renewal-across-expiry case is already handled by genTime validation — narrow).
+  - Filed fail-safe refinements: `sva-56-chain-model-path` (chain-model full path-validity model),
+    `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict
+    §6.3.3 cRLIssuer binding + IDP scope), `chain-model-multi-reason-slide` (chain-model only),
+    `policy-partial-merge` (a partial Policy is replaced by DefaultPolicy — fail-safe footgun).
   - `transforms-xpath-xslt` — XPath (user-deferred).
-- **Review status:** `sva-x509` (§5.2.6) and crypto-constraints each got a fresh-eyes pass (verdicts
-  ship; findings addressed). The other sweep changes (recovery-path SAV fixes, element-invariants,
-  delay/coherence, §5.6 REVOKED/external-rev/multi-archive, Manifest + RenewedDigestsV2) had thorough
-  self-review + mutation tests but NOT a separate fresh-eyes pass — a consolidated review of the
-  cumulative SVA-core + Manifest changes is advisable before relying on them.
+- **Review status:** the four §5.6 refinements above each got a dedicated fresh-eyes adversarial pass.
+  The EARLIER sweep changes (recovery-path SAV fixes, element-invariants, delay/coherence, §5.6
+  REVOKED/external-rev/multi-archive, Manifest + RenewedDigestsV2) had thorough self-review + mutation
+  tests but NOT a separate fresh-eyes pass — a consolidated review of those remains advisable.
 - The full EN 319 102-1 SVA (§5.3/§5.5/§5.6) + EN 319 132-1 Table 2 conformance (17a-17e) +
   countersignatures (19) are landed.
 
