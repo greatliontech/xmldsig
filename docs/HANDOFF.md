@@ -72,17 +72,31 @@ conversational decisions not otherwise written down.
   - time-parameterized cryptographic constraints (`Policy.AlgorithmExpiry`, `checkCryptoConstraintsAt`)
     + §5.5 step-4)c / §5.6.2.4 step-4 CRYPTO recovery;
   - baseline-on-recovery SAV (`applyBaselineSAV`) and XAdES-element-invariants-on-recovery
-    (`checkXAdESStructure` run on the chain-failure path) — two recovery-path SAV gaps closed.
-  - Indirect CRLs split to `sva-indirect-crls.md` (rare, vector-gated).
-- **Remaining open** (per `issues/`): `sva-55` (NOT_YET_VALID precision — needs the §5.3/§5.5
-  separation, partly enabled by `checkXAdESStructure`; timestamp coherence; time-stamp delay),
-  `sva-56` (§5.6.2.2 crypto-slide; §5.6.2.4 REVOKED branches; multi-archive POE chain; external
-  revocation in the LTA POE; chain model), `reneweddigests-v2` (signed detached `ds:Manifest`
-  generation + RenewedDigestsV2), `sva-indirect-crls`, `transforms-xpath-xslt` (XPath, deferred).
+    (`checkXAdESStructure` run on the chain-failure path) — two recovery-path SAV gaps closed;
+  - §5.5 step-4)d) recovery of OUT_OF_BOUNDS_NOT_REVOKED; time-stamp delay (`Policy.TimeStampDelay`,
+    §5.5 step 5 / §5.6 step 8, `applyPostRecoverySAV`); timestamp coherence (TIMESTAMP_ORDER_FAILURE,
+    §5.5 step 4)e);
+  - §5.6: verifier-supplied revocation in the POE set; REVOKED_NO_POE step-3 branch (guard-safe);
+    multi-archive — TSA chains build from accumulated validation data (`verifyTimeStampToken`
+    extraIntermediates);
+  - **signed detached `ds:Manifest` generation** (`Request.Manifests`/`ManifestSpec`) + **RenewedDigestsV2
+    generation** (`ExtendOptions.RenewManifestDigests`, §5.5.3).
+- **Remaining open** (per `issues/`), all narrow/complex residuals:
+  - `sva-55` — NOT_YET_VALID precision: produce FAILED/NOT_YET_VALID instead of the current
+    conservative SIG_CONSTRAINTS_FAILURE when a SignatureTimeStamp predates the signing cert. Needs the
+    §5.3/§5.5 timestamp-processing split (move the Annex-G.2.2 check out of the Basic block); the
+    outcome is already non-PASS, so this is precision only.
+  - `sva-56` — §5.6.2.2 chain-cert crypto-slide; §5.6.2.4 REVOKED_CA_NO_POE (needs the CA-revocation-POE
+    check — a naive add risks a false PASS) + suspended TRY_LATER; chain model (large, conditional);
+    §5.6.3-step-5c timestamp-token past-validation.
+  - `sva-indirect-crls` — indirect CRLs / IDP scoping (security-sensitive ASN.1; needs a test vector to
+    verify the scope match — do NOT implement blind).
+  - `transforms-xpath-xslt` — XPath (user-deferred).
 - **Review status:** `sva-x509` (§5.2.6) and crypto-constraints each got a fresh-eyes pass (verdicts
-  ship; findings addressed). The two recovery-path SAV fixes (baseline + element-invariants) had
-  thorough self-review + mutation tests but NOT a separate fresh-eyes pass — a consolidated review of
-  the cumulative SVA-core changes is advisable.
+  ship; findings addressed). The other sweep changes (recovery-path SAV fixes, element-invariants,
+  delay/coherence, §5.6 REVOKED/external-rev/multi-archive, Manifest + RenewedDigestsV2) had thorough
+  self-review + mutation tests but NOT a separate fresh-eyes pass — a consolidated review of the
+  cumulative SVA-core + Manifest changes is advisable before relying on them.
 - The full EN 319 102-1 SVA (§5.3/§5.5/§5.6) + EN 319 132-1 Table 2 conformance (17a-17e) +
   countersignatures (19) are landed.
 
