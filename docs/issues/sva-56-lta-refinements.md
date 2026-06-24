@@ -66,10 +66,30 @@ chain build (`verifyTimeStampToken` extraIntermediates), so an older archive tim
 certificates may live in a **newer** archive's TimeStampValidationData.
 
 The residual is the genuine POE *chain* for a token whose TSA certificate cannot be validated at its
-own generation time (revoked TSA, or unbuildable chain) and must be recovered by past signature
-validation of the timestamp token against a NEWER archive's POE (§5.6.3 step 5c). Such a token is
-currently skipped (no POE, conservative — never a false TOTAL-PASSED). **Lands: §5.6.3-step-5c
-timestamp-token past-validation pass.**
+own generation time and must be recovered by past signature validation of the timestamp token against a
+NEWER archive's POE (§5.6.3 step 5c). Such a token is currently skipped (no POE, conservative — never a
+false TOTAL-PASSED).
+
+**Finding (why this is NOT a narrow addition): step-5c is largely unreachable under the current
+timestamp-validation-time model, and making it meaningful is a model rework, not a small recovery.**
+`verifyTimeStampToken` validates the TSA chain at the token's **self-attested genTime** (`CurrentTime:
+ts.Time`), does no TSA-cert revocation or signature-algorithm check, and is already supplied every
+carried certificate via `allCerts`. So at genTime the TSA cert is valid by construction (a token is
+issued within its TSA cert's validity), missing intermediates are already available, and the only
+remaining genTime failure is an untrusted root — which past validation cannot recover either. There is
+therefore no realistic genTime-validation failure for a newer POE to rescue.
+
+Making step-5c bite requires changing timestamp validation from **lenient** (trust the self-attested
+genTime) to **strict** (validate the TSA cert at the token's *proven*-existence time — current time,
+lowered by newer timestamps that cover it — and recover via the POE chain when that fails). That is a
+broad, high-ripple semantic change: a long-term B-T signature whose TSA certificate has expired by
+current time, but which carries **no** archive timestamp, would become INDETERMINATE (its timestamp no
+longer trusted at current time) instead of validating off the genTime. It also changes the security
+posture (the lenient model trusts that the TSA key was not compromised at the self-attested time; the
+strict model bounds the token's existence with POEs instead — defence-in-depth against a compromised
+TSA key forging a backdated token). The lenient model is **never a false TOTAL-PASSED for the common
+case** and is the established behaviour. **Lands: when the timestamp-validation-time model is reworked
+from self-attested-genTime to proven-existence-time (a deliberate, separately-scoped change).**
 
 ## Evidence Records (§5.6.3 step 1)
 

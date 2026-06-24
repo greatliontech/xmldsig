@@ -7,7 +7,7 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 |---|---|---|
 | [transforms-xpath-xslt](transforms-xpath-xslt.md) | 18 | XPath / XPath Filter 2.0 deferred; XSLT refused by default |
 | [indirect-crl-issuer-binding](indirect-crl-issuer-binding.md) | when stricter indirect-CRL authorization / IDP scope is needed | Strict RFC 5280 §6.3.3 CRL-issuer binding + IDP distributionPoint/reason scoping (base indirect-CRL support landed, fail-safe) |
-| [sva-56-lta-refinements](sva-56-lta-refinements.md) | §5.6 residual pass | SVA §5.6 residuals: step-5c multi-archive TS past-validation (REVOKED_CA/suspension landed) |
+| [sva-56-lta-refinements](sva-56-lta-refinements.md) | when the timestamp-validation-time model is reworked | §5.6.3-step-5c multi-archive TS past-validation — a timestamp-validation-model rework, not a narrow add (REVOKED_CA/suspension landed) |
 | [sva-56-trylater-freshness](sva-56-trylater-freshness.md) | when a step-5 earliest-POE freshness recovery adds value | §5.6.2.4 step-5 non-fresh-TRY_LATER recovery (suspended TRY_LATER already landed) |
 | [sva-56-chain-model-path](sva-56-chain-model-path.md) | when a chain-model path validator is available | Chain model's full path-validity model (non-overlapping CA validity); revocation-reason gating already landed |
 | [chain-model-multi-reason-slide](chain-model-multi-reason-slide.md) | when chain-model multi-reason selection is revisited | Chain model: a later administrative revocation can mask an earlier keyCompromise slide (chain-model only, opt-in) |

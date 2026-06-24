@@ -96,10 +96,14 @@ conversational decisions not otherwise written down.
     trust): a backdated SignatureTimeStamp now yields the definitive verdict. With this, **sva-55 is
     fully resolved and deleted** (its other item — the post-recovery baseline SAV re-run — was already
     covered by `applyPostRecoverySAV`, `TestBaselineSAVEnforcedOnRecovery`).
-- **Remaining open** (per `issues/`), the single lowest-value residual + filed refinements:
+- **Remaining open** (per `issues/`), one model-rework residual + filed refinements:
   - `sva-56-lta-refinements` — only the **§5.6.3-step-5c** multi-archive timestamp-token past-validation
-    remains (a token whose TSA cert can't validate at its own genTime, recovered via a newer archive's
-    POE; the common renewal-across-expiry case is already handled by genTime validation — narrow).
+    remains, and the investigation (recorded in the issue) shows it is **NOT a narrow addition**: it is
+    unreachable under the current lenient timestamp-validation model (validate the TSA chain at the
+    token's self-attested genTime), and making it bite requires reworking that to validate at the token's
+    proven-existence time — a broad, separately-scoped change that would make a long-term B-T signature
+    with an expired TSA cert and no archive timestamp INDETERMINATE. The current model is never a false
+    TOTAL-PASSED for the common case.
   - Filed fail-safe refinements: `sva-56-chain-model-path` (chain-model full path-validity model),
     `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict
     §6.3.3 cRLIssuer binding + IDP scope), `chain-model-multi-reason-slide` (chain-model only),
