@@ -44,8 +44,7 @@ conversational decisions not otherwise written down.
   timestamps (POE extraction §5.6.2.3), past certificate validation (§5.6.2.1) + validation-time
   sliding (§5.6.2.2 shell model), past signature validation (§5.6.2.4). Recovers an EXPIRED signing
   cert (OUT_OF_BOUNDS_NO_POE → PASSED) via the archive-timestamp POE chain + historical revocation;
-  REVOCATION_OUT_OF_BOUNDS_NO_POE / NOT_YET_VALID where applicable. Deferred §5.6 cases in
-  `sva-56-lta-refinements.md`. Timestamps validated independently of the (expired) signing chain.
+  REVOCATION_OUT_OF_BOUNDS_NO_POE / NOT_YET_VALID where applicable. These §5.6 cases have all since landed. Timestamps validated independently of the (expired) signing chain.
 - **17e done** (Table 2 baseline conformance): `CheckBaseline`/`DetectBaseline` (`baseline.go`) +
   `BaselineLevel` presets + `Verifier.RequireBaseline` feeding SAV. Structural Table 2 checker;
   B-LT material completeness stays semantic (§5.6). Note: the signer omits `SigningTime` by default —
@@ -96,18 +95,21 @@ conversational decisions not otherwise written down.
     trust): a backdated SignatureTimeStamp now yields the definitive verdict. With this, **sva-55 is
     fully resolved and deleted** (its other item — the post-recovery baseline SAV re-run — was already
     covered by `applyPostRecoverySAV`, `TestBaselineSAVEnforcedOnRecovery`).
-- **Remaining open** (per `issues/`), one model-rework residual + filed refinements:
-  - `sva-56-lta-refinements` — only the **§5.6.3-step-5c** multi-archive timestamp-token past-validation
-    remains, and the investigation (recorded in the issue) shows it is **NOT a narrow addition**: it is
-    unreachable under the current lenient timestamp-validation model (validate the TSA chain at the
-    token's self-attested genTime), and making it bite requires reworking that to validate at the token's
-    proven-existence time — a broad, separately-scoped change that would make a long-term B-T signature
-    with an expired TSA cert and no archive timestamp INDETERMINATE. The current model is never a false
-    TOTAL-PASSED for the common case.
-  - Filed fail-safe refinements: `sva-56-chain-model-path` (chain-model full path-validity model),
-    `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict
-    §6.3.3 cRLIssuer binding + IDP scope), `chain-model-multi-reason-slide` (chain-model only),
-    `policy-partial-merge` (a partial Policy is replaced by DefaultPolicy — fail-safe footgun).
+- **All sva-56 §5.6 items have landed**, including the headline **§5.6.3-step-5c** multi-archive
+  timestamp-token past-validation: `buildLTAContext` now validates each timestamp's TSA chain at CURRENT
+  time (§5.4 = §5.3 Basic) and recovers an expired-TSA archive timestamp via a later trusted covering
+  archive's POE (fixed-point), reviewed with no false-PASS. `verifyTimeStampToken` was split into
+  `parseTimeStampToken` + `validateTSAChain`. `sva-56-lta-refinements.md` is resolved and deleted; the
+  rationale lives in the code (`buildLTAContext`, `validateTSAChain`) and tests
+  (`TestLTAStep5c*`, `TestLTAExpiredTSANotRecoveredWithoutPOE`).
+- **Remaining open** (per `issues/`), all fail-safe / faithfulness refinements (none a false-PASS):
+  `timestamp-validation-strict-layers` (extend the strict §5.4 model to VerifyXAdES + §5.5
+  best-signature-time), `sva-56-chain-model-path` (chain-model full path-validity model),
+  `sva-56-trylater-freshness` (step-5 non-fresh TRY_LATER), `indirect-crl-issuer-binding` (strict §6.3.3
+  cRLIssuer binding + IDP scope), `chain-model-multi-reason-slide` (chain-model only),
+  `policy-partial-merge` (a partial Policy is replaced by DefaultPolicy — footgun),
+  `distributed-ats-poe-scope`, `timestamp-set-strict-abort`. Plus `transforms-xpath-xslt` (XPath,
+  user-deferred).
   - `transforms-xpath-xslt` — XPath (user-deferred).
 - **Review status:** the four §5.6 refinements above each got a dedicated fresh-eyes adversarial pass.
   The EARLIER sweep changes (recovery-path SAV fixes, element-invariants, delay/coherence, §5.6
@@ -208,7 +210,7 @@ SAV, plus the B-B / B-T / B-LT / B-LTA presets. Then 18 XPath; 19 countersig; 20
   current-time POE on the revocation data + CRL monotonicity make it sound. The archive value-POE
   becomes load-bearing for the multi-cert case (e.g. recovering THROUGH an expired intermediate via its
   archive-timestamp POE — see `TestLTARecoversThroughExpiredIntermediate`).
-- Deferred §5.6 cases filed in `issues/sva-56-lta-refinements.md`: crypto-constraints sliding, the
+- The §5.6 cases deferred at 17d have all since landed: crypto-constraints sliding, the
   non-OUT_OF_BOUNDS §5.6.2.4 branches, the multi-archive-timestamp POE *chain* (an archive timestamp
   whose own TSA cert expired, recovered by a newer one), external revocation data in the LTA POE set,
   chain model, Evidence Records (n/a to XAdES), time-stamp delay. All conservative (never a false PASS).
@@ -240,5 +242,5 @@ checker (which properties MUST be present / absent / conditioned at B-B/B-T/B-LT
 exposed as presets. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED /
 REVOCATION_OUT_OF_BOUNDS_NO_POE production, `refineExpiredLeaf`) has landed; time-parameterized crypto
 constraints were the cross-cutting blocker for the crypto recoveries (since landed; the remaining filed
-SVA refinement is `sva-56`).
+SVA refinements are filed per-item in issues/).
 - Deps already wired: `digitorus/timestamp`+`pkcs7`, `golang.org/x/crypto/ocsp`.

@@ -142,64 +142,84 @@ func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {
 // the token's hash (INV-TS-IMPRINT), that the hash is policy-allowed, and — when tsaRoots is set
 // — that the TSA certificate chains to a trusted root at the token's genTime.
 func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy, tsaRoots *x509.CertPool, extraIntermediates ...*x509.Certificate) (*TimeStampInfo, error) {
+	info, p7, err := parseTimeStampToken(tsEl, expectedInput, policy)
+	if err != nil {
+		return nil, err
+	}
+	// The Basic timestamp validation (EN 319 102-1 §5.4 → §5.3) validates the TSA certificate at the
+	// token's generation time — the established (lenient) behaviour used by VerifyXAdES and the §5.5
+	// best-signature-time computation. The §5.6 LTA process (buildLTAContext) instead validates at the
+	// current time and recovers an expired-TSA token via the §5.6.3-step-5c POE chain.
+	if tsaRoots != nil {
+		if err := validateTSAChain(p7, tsaRoots, info.Time, extraIntermediates...); err != nil {
+			return nil, err
+		}
+	}
+	return info, nil
+}
+
+// parseTimeStampToken parses the EncapsulatedTimeStamp, verifies the CMS signature (against the token's
+// embedded certificates, via timestamp.Parse) and the message imprint, and returns the token's
+// generation time / TSA certificates plus the parsed CMS structure. It does NOT validate the TSA chain
+// to a trust anchor — that is validateTSAChain, separated so the §5.6 process can re-validate at a
+// proven-existence time (§5.6.3 step 5c).
+func parseTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy) (*TimeStampInfo, *pkcs7.PKCS7, error) {
 	enc := xadesChild(tsEl, "EncapsulatedTimeStamp")
 	if enc == nil {
-		return nil, errors.New("xmldsig: timestamp has no EncapsulatedTimeStamp")
+		return nil, nil, errors.New("xmldsig: timestamp has no EncapsulatedTimeStamp")
 	}
 	tokenDER, err := decodeBase64(enc.Text())
 	if err != nil {
-		return nil, fmt.Errorf("xmldsig: EncapsulatedTimeStamp not valid base64: %w", err)
+		return nil, nil, fmt.Errorf("xmldsig: EncapsulatedTimeStamp not valid base64: %w", err)
 	}
 	ts, err := timestamp.Parse(tokenDER) // verifies the CMS signature using the embedded certs
 	if err != nil {
-		return nil, fmt.Errorf("xmldsig: timestamp token: %w", err)
+		return nil, nil, fmt.Errorf("xmldsig: timestamp token: %w", err)
 	}
 	if len(ts.Certificates) == 0 {
-		return nil, errors.New("xmldsig: timestamp token carries no TSA certificate")
+		return nil, nil, errors.New("xmldsig: timestamp token carries no TSA certificate")
 	}
 	if algID := algorithmIDForHash(ts.HashAlgorithm); !policy.Digest[algID] {
-		return nil, fmt.Errorf("%w: timestamp imprint digest %v", ErrAlgorithmNotAllowed, ts.HashAlgorithm)
+		return nil, nil, fmt.Errorf("%w: timestamp imprint digest %v", ErrAlgorithmNotAllowed, ts.HashAlgorithm)
 	}
 	h := ts.HashAlgorithm.New()
 	h.Write(expectedInput)
 	if subtle.ConstantTimeCompare(ts.HashedMessage, h.Sum(nil)) != 1 {
-		return nil, ErrTimestampImprintMismatch
+		return nil, nil, ErrTimestampImprintMismatch
 	}
-	if tsaRoots != nil {
-		p7, err := pkcs7.Parse(tokenDER)
-		if err != nil {
-			return nil, fmt.Errorf("xmldsig: timestamp token CMS: %w", err)
-		}
-		intermediates := x509.NewCertPool()
-		for _, c := range p7.Certificates {
+	p7, err := pkcs7.Parse(tokenDER)
+	if err != nil {
+		return nil, nil, fmt.Errorf("xmldsig: timestamp token CMS: %w", err)
+	}
+	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: tsEl}, p7, nil
+}
+
+// validateTSAChain validates the TSA certificate chain of the parsed token to tsaRoots at
+// validationTime, requiring the timeStamping extended key usage (RFC 3161 §2.3). extraIntermediates
+// augment the candidate intermediate pool (e.g. an older archive timestamp's TSA-chain certificates
+// carried in a newer archive's TimeStampValidationData — §5.6 multi-archive).
+func validateTSAChain(p7 *pkcs7.PKCS7, tsaRoots *x509.CertPool, validationTime time.Time, extraIntermediates ...*x509.Certificate) error {
+	intermediates := x509.NewCertPool()
+	for _, c := range p7.Certificates {
+		intermediates.AddCert(c)
+	}
+	for _, c := range extraIntermediates {
+		if c != nil {
 			intermediates.AddCert(c)
 		}
-		// Additional intermediates (e.g. an older archive timestamp's TSA-chain certificates carried in
-		// a newer archive's TimeStampValidationData) let the TSA chain be built from the signature's
-		// accumulated validation data, not only the token's own embedded certs (§5.6 multi-archive).
-		for _, c := range extraIntermediates {
-			if c != nil {
-				intermediates.AddCert(c)
-			}
-		}
-		// RFC 3161 §2.3: the TSA certificate must carry the timeStamping extended key usage.
-		// pkcs7 defaults KeyUsages to ExtKeyUsageAny, so it MUST be set explicitly — otherwise
-		// any leaf chaining to a configured TSA root (e.g. a TLS cert from the same CA) is
-		// accepted as a timestamper.
-		opts := x509.VerifyOptions{
-			Roots:         tsaRoots,
-			Intermediates: intermediates,
-			CurrentTime:   ts.Time,
-			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
-		}
-		if err := p7.VerifyWithOpts(opts); err != nil {
-			return nil, fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
-		}
-		if err := checkTimeStampingEKU(p7.GetOnlySigner()); err != nil {
-			return nil, err
-		}
 	}
-	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: tsEl}, nil
+	// pkcs7 defaults KeyUsages to ExtKeyUsageAny, so timeStamping MUST be set explicitly — otherwise any
+	// leaf chaining to a configured TSA root (e.g. a TLS cert from the same CA) is accepted as a TSA.
+	opts := x509.VerifyOptions{
+		Roots:         tsaRoots,
+		Intermediates: intermediates,
+		CurrentTime:   validationTime,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
+	}
+	if err := p7.VerifyWithOpts(opts); err != nil {
+		return fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
+	}
+	return checkTimeStampingEKU(p7.GetOnlySigner())
 }
 
 // extKeyUsageOID is the id-ce-extKeyUsage extension OID (RFC 5280 §4.2.1.12).

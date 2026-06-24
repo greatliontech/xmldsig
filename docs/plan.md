@@ -147,7 +147,7 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
     validation (§5.6.2.1) with validation-time sliding (§5.6.2.2, shell model), and past signature
     validation (§5.6.2.4). Recovers an **expired** signing certificate (OUT_OF_BOUNDS_NO_POE → PASSED)
     when proven valid-and-non-revoked while it existed; NOT_YET_VALID / REVOCATION_OUT_OF_BOUNDS_NO_POE
-    where applicable. Deferred (filed `sva-56-lta-refinements.md`): crypto-constraints sliding, the other
+    where applicable. These §5.6 items have all since landed: crypto-constraints sliding, the other
     §5.6.2.4 branches, the multi-archive POE chain, external revocation data, chain model, Evidence
     Records, time-stamp delay.
   - ☑ **17e. Baseline profile conformance (EN 319 132-1 §6.3 Table 2).** `CheckBaseline(sigEl, level)`

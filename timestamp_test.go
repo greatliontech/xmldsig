@@ -91,6 +91,34 @@ func criticalTimeStampingEKU(t *testing.T) pkix.Extension {
 	return pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 37}, Critical: true, Value: val}
 }
 
+// tsaWithLeaf builds a testTSA sharing caCert/caKey but with a TSA leaf certificate of the given
+// validity window — to exercise the §5.6.3-step-5c recovery of a timestamp whose TSA certificate has
+// expired by current time.
+func tsaWithLeaf(t *testing.T, caCert *x509.Certificate, caKey *rsa.PrivateKey, roots *x509.CertPool, serial int64, nb, na time.Time) *testTSA {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber:    big.NewInt(serial),
+		Subject:         pkix.Name{CommonName: "Test TSA leaf"},
+		NotBefore:       nb,
+		NotAfter:        na,
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtraExtensions: []pkix.Extension{criticalTimeStampingEKU(t)},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testTSA{caCert: caCert, cert: cert, key: key, roots: roots, now: na}
+}
+
 func (tsa *testTSA) Timestamp(_ context.Context, input []byte, hash crypto.Hash) ([]byte, error) {
 	reqDER, err := timestamp.CreateRequest(bytes.NewReader(input), &timestamp.RequestOptions{Hash: hash, Certificates: true})
 	if err != nil {

@@ -650,6 +650,130 @@ func TestSelectRevocationForSliding(t *testing.T) {
 	}
 }
 
+func TestLTAStep5cRecoversExpiredTSACert(t *testing.T) {
+	// §5.6.3 step 5c: the FIRST archive timestamp's TSA certificate has EXPIRED by current time, but a
+	// later archive timestamp (whose TSA certificate is still valid now) was created while the first's was
+	// still valid — proving the first existed within its TSA-certificate validity, so it is recovered and
+	// its (earlier) signature-value POE is established. Without step-5c the first archive timestamp would
+	// be untrusted and best-signature-time would be the later timestamp's.
+	// TSA-leaf-1 must still be valid at the REAL wall-clock time (the test TSA stamps a CMS signing time
+	// of time.Now()), but EXPIRED at the verifier's fixed clock — so its NotAfter sits between real-now
+	// and verifierNow.
+	const (
+		vnb         = 1500000000 // TSA-leaf-1 valid 2017-07 ..
+		vexp        = 1900000000 // .. 2030-03 (after real-now, before verifierNow)
+		gAts1       = 1550000000 // archive timestamp 1 (2019-02), within TSA-leaf-1 validity
+		gAts2       = 1580000000 // archive timestamp 2 (2020-01), still within TSA-leaf-1 validity, after gAts1
+		verifierNow = 2000000000 // 2033-05, after TSA-leaf-1 expiry
+	)
+	signCA, signCAKey := testCA(t)
+	leaf, leafKey := testLeaf(t, signCA, signCAKey)
+	tsaCA, tsaCAKey := testCA(t)
+	tsaRoots := rootsOf(tsaCA)
+	tsaExpiring := tsaWithLeaf(t, tsaCA, tsaCAKey, tsaRoots, 0x701, time.Unix(vnb, 0), time.Unix(vexp, 0))
+	tsaValid := tsaWithLeaf(t, tsaCA, tsaCAKey, tsaRoots, 0x702, time.Unix(0, 0), time.Unix(1<<31, 0))
+
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsaExpiring.now = time.Unix(gAts1, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaExpiring}); err != nil {
+		t.Fatalf("extend LTA (archive 1): %v", err)
+	}
+	tsaValid.now = time.Unix(gAts2, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaValid}); err != nil {
+		t.Fatalf("extend LTA (archive 2): %v", err)
+	}
+	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	if !ctx.bestSig.Equal(time.Unix(gAts1, 0)) {
+		t.Errorf("best-signature-time = %v, want %v (step-5c must recover the expired-TSA archive timestamp's earlier POE)", ctx.bestSig, time.Unix(gAts1, 0))
+	}
+}
+
+func TestLTAStep5cLateCoverDoesNotRecover(t *testing.T) {
+	// §5.6.3 step 5c safety boundary: a later trusted covering archive timestamp recovers an expired-TSA
+	// timestamp ONLY if its generation time falls WITHIN the expired token's TSA-certificate validity.
+	// Here the covering archive's generation time is AFTER TSA-leaf-1's expiry, so it proves the first
+	// existed only when its certificate was already expired — no recovery. best-signature-time is then the
+	// covering archive's time, not the (earlier) expired one's.
+	const (
+		vnb         = 1500000000
+		vexp1       = 1900000000 // TSA-leaf-1 expiry (2030-03), after real-now
+		gAts1       = 1550000000 // archive 1 (2019), within TSA-leaf-1 validity
+		gAts2       = 1950000000 // archive 2 (2031-10), AFTER TSA-leaf-1 expiry
+		verifierNow = 2000000000 // 2033, after both
+	)
+	signCA, signCAKey := testCA(t)
+	leaf, leafKey := testLeaf(t, signCA, signCAKey)
+	tsaCA, tsaCAKey := testCA(t)
+	tsaRoots := rootsOf(tsaCA)
+	tsaExpiring := tsaWithLeaf(t, tsaCA, tsaCAKey, tsaRoots, 0x721, time.Unix(vnb, 0), time.Unix(vexp1, 0))
+	tsaValid := tsaWithLeaf(t, tsaCA, tsaCAKey, tsaRoots, 0x722, time.Unix(0, 0), time.Unix(1<<31, 0))
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsaExpiring.now = time.Unix(gAts1, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaExpiring}); err != nil {
+		t.Fatalf("extend LTA (archive 1): %v", err)
+	}
+	tsaValid.now = time.Unix(gAts2, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaValid}); err != nil {
+		t.Fatalf("extend LTA (archive 2): %v", err)
+	}
+	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	if !ctx.bestSig.Equal(time.Unix(gAts2, 0)) {
+		t.Errorf("best-signature-time = %v, want %v (a cover after the expired cert's validity must NOT recover the first archive timestamp)", ctx.bestSig, time.Unix(gAts2, 0))
+	}
+}
+
+func TestLTAExpiredTSANotRecoveredWithoutPOE(t *testing.T) {
+	// Faithful §5.4 current-time validation: an archive timestamp whose TSA certificate has EXPIRED by
+	// current time, with NO later archive timestamp to provide a step-5c POE, must NOT be trusted — its
+	// generation time is not a POE. (Under the old genTime-validation model it would be wrongly trusted at
+	// its own generation time.) So it contributes no signature-value POE, and best-signature-time stays at
+	// current time.
+	const (
+		vnb         = 1500000000
+		vexp        = 1900000000 // after real-now, before verifierNow
+		gAts        = 1550000000
+		verifierNow = 2000000000 // after the TSA leaf expiry
+	)
+	signCA, signCAKey := testCA(t)
+	leaf, leafKey := testLeaf(t, signCA, signCAKey)
+	tsaCA, tsaCAKey := testCA(t)
+	tsaRoots := rootsOf(tsaCA)
+	tsaExpiring := tsaWithLeaf(t, tsaCA, tsaCAKey, tsaRoots, 0x711, time.Unix(vnb, 0), time.Unix(vexp, 0))
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsaExpiring.now = time.Unix(gAts, 0)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaExpiring}); err != nil {
+		t.Fatalf("extend LTA: %v", err)
+	}
+	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	if !ctx.bestSig.Equal(time.Unix(verifierNow, 0)) {
+		t.Errorf("best-signature-time = %v, want current time %v (an expired-TSA archive timestamp with no POE must not be trusted)", ctx.bestSig, time.Unix(verifierNow, 0))
+	}
+}
+
 func TestLTAPassedPassthrough(t *testing.T) {
 	// A signature whose certificate is still valid validates at §5.5 (TOTAL-PASSED); the §5.6 process
 	// returns it unchanged.

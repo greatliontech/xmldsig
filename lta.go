@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"github.com/digitorus/pkcs7"
 	"golang.org/x/crypto/ocsp"
 )
 
@@ -44,6 +45,19 @@ func (p *poeSet) poe(der []byte) (time.Time, bool) {
 func (p *poeSet) hasPOEAtOrBefore(der []byte, t time.Time) bool {
 	e, ok := p.objects[string(der)]
 	return ok && !e.After(t)
+}
+
+// tsRecord is a parsed, imprint-verified time-stamp token collected by buildLTAContext for the
+// §5.6.3-step-5 processing: its generation time, parsed CMS (for TSA-chain validation at a chosen time),
+// and — for a not-distributed archive timestamp — the snapshot of objects it covers (covers=true).
+// `trusted` is set once the token validates at current time (§5.4) or is recovered via the step-5c POE
+// chain.
+type tsRecord struct {
+	genTime time.Time
+	p7      *pkcs7.PKCS7
+	covers  bool     // a not-distributed archive timestamp (covers preceding objects + timestamps)
+	objs    [][]byte // the covered objects (DER), for POE extraction; nil unless covers
+	trusted bool
 }
 
 // ltaContext is the material the §5.6 process derives from a signature: the accumulated POE set, the
@@ -141,6 +155,7 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 		}
 	}
 
+	var stamps []tsRecord // time-stamp tokens, collected in document order for §5.6.3 step-5 processing
 	for _, child := range usp.ChildElements() {
 		ns, tag := child.NamespaceURI(), child.Tag
 		switch {
@@ -177,36 +192,80 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if err != nil {
 				continue
 			}
-			if info, err := verifyTimeStampToken(child, input, policy, v.TSARoots, allCerts...); err == nil {
-				poe.addSig(info.Time) // POE for the signature value at the timestamp's generation time
+			info, p7, err := parseTimeStampToken(child, input, policy)
+			if err != nil {
+				continue // unparsable / imprint mismatch — a hard failure, never recoverable
 			}
+			// A SignatureTimeStamp covers only the signature value (addSig), not objects or preceding
+			// timestamps (covers=false).
+			stamps = append(stamps, tsRecord{genTime: info.Time, p7: p7})
 		case tag == "ArchiveTimeStamp" && (ns == NamespaceXAdES || ns == NamespaceXAdES141):
 			c14n, prefixes := timestampC14N(child)
 			input, err := archiveTimeStampInput(doc, sig, qp, usp, child, c14n, prefixes, v.idAttrs())
 			if err != nil {
 				continue
 			}
-			info, err := verifyTimeStampToken(child, input, policy, v.TSARoots, allCerts...)
+			info, p7, err := parseTimeStampToken(child, input, policy)
 			if err != nil {
 				continue
 			}
 			// §5.6.2.3: an archive timestamp gives a POE only for the objects it PROTECTS, at its
 			// generation time. The signature value is always covered (archiveTimeStampInput step 4,
-			// regardless of distribution), so addSig is always sound. For the object POEs the two cases
-			// differ:
-			//   - NOT-distributed (§5.5.2.3): the imprint covers every unsigned property preceding the
-			//     archive timestamp in document order — exactly `seen`. Grant POEs to all of `seen`.
-			//   - DISTRIBUTED (§5.5.2.4, the archive timestamp carries xades:Include elements): the imprint
-			//     covers ONLY the Include-referenced subset, which `seen` (document order) does not track.
-			//     Granting POEs to all of `seen` would back-date an object the timestamp never covered (a
-			//     false recovery). Conservatively grant NO object POEs in the distributed case; the
-			//     Include-scoped object POEs are filed (docs/issues/distributed-ats-poe-scope.md).
-			poe.addSig(info.Time)
+			// regardless of distribution), so addSig is always sound. A NOT-distributed archive timestamp
+			// (§5.5.2.3) also covers every unsigned property preceding it in document order — exactly
+			// `seen`, plus the preceding timestamps (used by the step-5c recovery below). A DISTRIBUTED one
+			// (§5.5.2.4, carrying xades:Include) covers only the Include subset, which `seen` does not
+			// track; granting object POEs from `seen` would back-date an object it never covered, and it
+			// is not treated as a step-5c POE source for preceding timestamps (covers=false). The
+			// Include-scoped object POEs are filed (docs/issues/distributed-ats-poe-scope.md).
+			rec := tsRecord{genTime: info.Time, p7: p7}
 			if len(xadesChildren(child, "Include")) == 0 {
-				for _, der := range seen {
-					poe.add(der, info.Time)
+				rec.covers = true
+				rec.objs = append([][]byte(nil), seen...)
+			}
+			stamps = append(stamps, rec)
+		}
+	}
+
+	// §5.6.3 step 5 / §5.4: a time-stamp is trusted when its TSA certificate validates at the CURRENT
+	// time. A token whose TSA certificate has expired is recovered by §5.6.3 step 5c (past signature
+	// validation of the token): a later TRUSTED archive timestamp (which covers it) whose generation time
+	// falls within this token's TSA certificate validity proves the token existed while its certificate
+	// was still valid — so its self-attested generation time is then a trustworthy POE. Trust spreads
+	// across a chain of archive timestamps, so iterate to a fixed point. Only after a token is trusted
+	// are its POEs extracted (the signature value, and for a not-distributed archive timestamp the objects
+	// it covers), at the token's generation time.
+	for i := range stamps {
+		if validateTSAChain(stamps[i].p7, v.TSARoots, now, allCerts...) == nil {
+			stamps[i].trusted = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for i := range stamps {
+			if stamps[i].trusted {
+				continue
+			}
+			for j := i + 1; j < len(stamps); j++ { // a covering archive timestamp is LATER in document order
+				// stamps[j] (trusted, covering) proves stamps[i] existed at stamps[j].genTime; validating
+				// stamps[i]'s TSA chain at that time confirms its certificate was still valid then — exactly
+				// the §5.6.3-step-5c condition (no separate validity-window check needed: validateTSAChain
+				// enforces the signer's validity at stamps[j].genTime).
+				if stamps[j].trusted && stamps[j].covers &&
+					validateTSAChain(stamps[i].p7, v.TSARoots, stamps[j].genTime, allCerts...) == nil {
+					stamps[i].trusted, changed = true, true
+					break
 				}
 			}
+		}
+	}
+	for i := range stamps {
+		if !stamps[i].trusted {
+			continue
+		}
+		poe.addSig(stamps[i].genTime)
+		for _, der := range stamps[i].objs {
+			poe.add(der, stamps[i].genTime)
 		}
 	}
 
