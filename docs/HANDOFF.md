@@ -50,11 +50,18 @@ conversational decisions not otherwise written down.
   `BaselineLevel` presets + `Verifier.RequireBaseline` feeding SAV. Structural Table 2 checker;
   B-LT material completeness stays semantic (§5.6). Note: the signer omits `SigningTime` by default —
   a baseline-conformant signature must set `XAdESProperties.SigningTime` (the checker flags its absence).
-- **Next: 18** (XPath / XPath Filter 2.0 transforms — `transforms-xpath-xslt.md`), then 19 countersig;
-  20 V2 X-timestamps. The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production) and
+- **18 DEFERRED** (XPath / XPath Filter 2.0 transforms): user chose the vetted-library approach, but
+  antchfx/xpath v1.3.6 lacks the xmldsig `here()` function + custom-function registration; the dep was
+  backed out and XPath stays fail-closed (`ErrUnsupportedTransform`). Re-defer in `transforms-xpath-xslt.md`.
+- **19 done** (CounterSignature): 19.1/19.2 (`476e6e3`) sign+verify (`Signer.CounterSign`,
+  `VerifyCounterSignature` with element-identity binding, `counter_signature.go`); 19.3 (`ff81c3d`)
+  §5.5.2.4 distributed ArchiveTimeStamp (Include-driven validation in `archiveTimeStampInput`).
+- **Next: 20** (restore the XAdES-X **V2** timestamps `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`,
+  xadesv141 §A.1.5 — `xades-x-v2-restore.md`; re-derive the V2 imprint from §5.1.4, don't resurrect the
+  chunk-14 draft). The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production) and
   time-parameterized crypto constraints are the two cross-cutting blockers gating the remaining filed
   SVA refinements (`sva-x509-ordering`, `sva-55`, `sva-56`). The full EN 319 102-1 SVA (§5.3/§5.5/§5.6)
-  + EN 319 132-1 Table 2 conformance are now landed (17a-17e).
+  + EN 319 132-1 Table 2 conformance (17a-17e) + countersignatures (19) are landed.
 
 ## Spec / docs structure (changed this session)
 
