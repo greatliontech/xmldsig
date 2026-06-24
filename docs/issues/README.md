@@ -7,5 +7,4 @@ Tracked follow-ups. Each entry links a `docs/issues/<slug>.md` doc carrying a `L
 |---|---|---|
 | [transforms-xpath-xslt](transforms-xpath-xslt.md) | 18 | XPath / XPath Filter 2.0 deferred; XSLT refused by default |
 | [indirect-crl-issuer-binding](indirect-crl-issuer-binding.md) | when stricter indirect-CRL authorization / IDP scope is needed | Strict RFC 5280 §6.3.3 CRL-issuer binding + IDP distributionPoint/reason scoping (base indirect-CRL support landed, fail-safe) |
-| [timestamp-validation-strict-layers](timestamp-validation-strict-layers.md) | when the strict §5.4 model extends beyond the §5.6 LTA builder | Strict current-time timestamp validation in VerifyXAdES + §5.5 best-signature-time (the §5.6.3-step-5c POE chain landed in the §5.6 LTA builder) |
 | [sva-56-chain-model-path](sva-56-chain-model-path.md) | when a chain-model path validator is available | Chain model's full path-validity model (non-overlapping CA validity); revocation-reason gating already landed |

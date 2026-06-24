@@ -147,9 +147,14 @@ func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Poli
 		return nil, err
 	}
 	// The Basic timestamp validation (EN 319 102-1 §5.4 → §5.3) validates the TSA certificate at the
-	// token's generation time — the established (lenient) behaviour used by VerifyXAdES and the §5.5
-	// best-signature-time computation. The §5.6 LTA process (buildLTAContext) instead validates at the
-	// current time and recovers an expired-TSA token via the §5.6.3-step-5c POE chain.
+	// token's generation time — the established behaviour used by VerifyXAdES and the §5.5
+	// best-signature-time computation. This is a DELIBERATE design boundary, not a gap: the genTime model
+	// is sound (the genTime is the TSA's asserted time, not forgeable below a real request without a
+	// compromised TSA key), and validating at current time HERE would make a long-term B-T signature whose
+	// TSA certificate has expired (and which carries no archive timestamp to provide a POE) INDETERMINATE
+	// — a regression with no demonstrated fault. The strict §5.4 model (validate at current time, recover
+	// an expired-TSA token via the §5.6.3-step-5c POE chain) is realised in the §5.6 LTA process
+	// (buildLTAContext), where the archive-timestamp POE chain makes recovery actionable.
 	if tsaRoots != nil {
 		if err := validateTSAChain(p7, tsaRoots, info.Time, extraIntermediates...); err != nil {
 			return nil, err
