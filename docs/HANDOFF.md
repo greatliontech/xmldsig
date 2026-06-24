@@ -104,11 +104,9 @@ conversational decisions not otherwise written down.
   (`TestLTAStep5c*`, `TestLTAExpiredTSANotRecoveredWithoutPOE`).
 - **Remaining open** (per `issues/`), all fail-safe / faithfulness refinements (none a false-PASS):
   `timestamp-validation-strict-layers` (extend the strict §5.4 model to VerifyXAdES + §5.5
-  best-signature-time), `sva-56-chain-model-path` (chain-model full path-validity model), `indirect-crl-issuer-binding` (strict §6.3.3
-  cRLIssuer binding + IDP scope),
-  `distributed-ats-poe-scope`, `timestamp-set-strict-abort`. Plus `transforms-xpath-xslt` (XPath,
-  user-deferred).
-  - `transforms-xpath-xslt` — XPath (user-deferred).
+  best-signature-time), `indirect-crl-issuer-binding` (strict §6.3.3 cRLIssuer binding + IDP scope), and
+  `sva-56-chain-model-path` (the chain-model full path-validity model — large; Go's x509 cannot swap the
+  validity model). Plus `transforms-xpath-xslt` (XPath, user-deferred).
 - **Review status:** the four §5.6 refinements above each got a dedicated fresh-eyes adversarial pass.
   The EARLIER sweep changes (recovery-path SAV fixes, element-invariants, delay/coherence, §5.6
   REVOKED/external-rev/multi-archive, Manifest + RenewedDigestsV2) had thorough self-review + mutation

@@ -158,6 +158,62 @@ func TestBuildLTAContextDistributedArchiveNoObjectPOE(t *testing.T) {
 	}
 }
 
+func TestBuildLTAContextDistributedArchiveIncludedObjectPOE(t *testing.T) {
+	// §5.5.2.4 / §5.6.2.3: a DISTRIBUTED ArchiveTimeStamp grants a POE to the cert/CRL/OCSP objects within
+	// the elements its Include list references. Here the Include covers the RevocationValues, so the
+	// embedded CRL gets the archive timestamp's (earlier) generation time, not the current time.
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	tsa := newTestTSA(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{SigningTime: time.Unix(gSts, 0)}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlDER := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crlDER}})
+	qp := findQualifyingProperties(sigEl)
+	usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties")
+	xadesChild(usp, "RevocationValues").CreateAttr(attrID, "rv1")
+
+	sig, err := ParseSignature(sigEl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ats := etree.NewElement("xadesv141:ArchiveTimeStamp")
+	ats.CreateAttr("xmlns:xadesv141", NamespaceXAdES141)
+	ats.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(AlgExcC14N))
+	inc := etree.NewElement("xades:Include")
+	inc.CreateAttr(attrURI, "#rv1")
+	ats.InsertChildAt(0, inc)
+	enc := ats.CreateElement("xades:EncapsulatedTimeStamp")
+	usp.AddChild(ats)
+	input, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa.now = time.Unix(gAts, 0)
+	token, err := tsa.Timestamp(context.Background(), input, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc.SetText(base64.StdEncoding.EncodeToString(token))
+
+	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	crl, err := x509.ParseRevocationList(crlDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ctx.poe.poe(crl.Raw)
+	if !ok || !got.Equal(time.Unix(gAts, 0)) {
+		t.Errorf("included CRL POE = %v (set=%v), want the archive-timestamp time %v", got, ok, time.Unix(gAts, 0))
+	}
+}
+
 func TestArchiveTimeStampDistributedDanglingInclude(t *testing.T) {
 	// An Include referencing a non-existent property must be a hard error — never a fall-back to
 	// canonicalizing the whole document (which a nil apex would do).

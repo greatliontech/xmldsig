@@ -222,6 +222,11 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if len(xadesChildren(child, "Include")) == 0 {
 				rec.covers = true
 				rec.objs = append([][]byte(nil), seen...)
+			} else {
+				// DISTRIBUTED (§5.5.2.4): grant POEs only to the cert/CRL/OCSP objects within the elements
+				// the Include list references (the objects it actually covers). It is not a step-5c recovery
+				// source for arbitrary preceding timestamps (covers stays false — conservative).
+				rec.objs = includedObjectDER(doc, child, v.idAttrs())
 			}
 			stamps = append(stamps, rec)
 		}
@@ -285,6 +290,68 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	}
 
 	return &ltaContext{poe: poe, leaf: leaf, union: union, crls: crls, ocsps: ocsps, bestSig: poe.sig}, true
+}
+
+// includedObjectDER returns the DER of every certificate / CRL / OCSP response contained in the elements
+// a distributed ArchiveTimeStamp's xades:Include list references (§5.5.2.4) — the objects it covers, for
+// POE extraction. A dangling or non-values Include contributes nothing.
+func includedObjectDER(doc *etree.Document, ats *etree.Element, idAttrs []IDAttr) [][]byte {
+	var out [][]byte
+	for _, inc := range xadesChildren(ats, "Include") {
+		id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+		if err != nil {
+			continue
+		}
+		target, err := resolveID(doc.Root(), id, idAttrs)
+		if err != nil || target == nil {
+			continue
+		}
+		out = append(out, encapsulatedObjectDER(target)...)
+	}
+	return out
+}
+
+// encapsulatedObjectDER returns the DER of the certificates / CRLs / OCSP responses encapsulated in a
+// CertificateValues, RevocationValues or TimeStampValidationData element (keyed identically to the POE
+// set's `seen` entries, so a POE granted here matches the object).
+func encapsulatedObjectDER(el *etree.Element) [][]byte {
+	var out [][]byte
+	addRev := func(rs []*x509.RevocationList, os []*ocsp.Response) {
+		for _, r := range rs {
+			out = append(out, r.Raw)
+		}
+		for _, o := range os {
+			if len(o.Raw) > 0 {
+				out = append(out, o.Raw)
+			}
+		}
+	}
+	switch el.Tag {
+	case "CertificateValues":
+		if cs, err := parseEncapsulatedCerts(el); err == nil {
+			for _, c := range cs {
+				out = append(out, c.Raw)
+			}
+		}
+	case "RevocationValues":
+		if rs, os, err := parseEncapsulatedRevocation(el); err == nil {
+			addRev(rs, os)
+		}
+	case "TimeStampValidationData":
+		if cv := xadesChild(el, "CertificateValues"); cv != nil {
+			if cs, err := parseEncapsulatedCerts(cv); err == nil {
+				for _, c := range cs {
+					out = append(out, c.Raw)
+				}
+			}
+		}
+		if rv := xadesChild(el, "RevocationValues"); rv != nil {
+			if rs, os, err := parseEncapsulatedRevocation(rv); err == nil {
+				addRev(rs, os)
+			}
+		}
+	}
+	return out
 }
 
 // revInstance is one authenticated, in-scope revocation status instance selected for the validation
