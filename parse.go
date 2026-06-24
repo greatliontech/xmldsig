@@ -12,6 +12,10 @@ import (
 // XAdES documents; pass AllowDTD to accept them.
 var ErrDirectiveNotAllowed = xmltree.ErrDirectiveNotAllowed
 
+// ErrTraversalLimit is returned by Parse for a document whose element tree exceeds the configured
+// depth or node-count limit (a pathological deeply-nested or huge document). See WithLimits.
+var ErrTraversalLimit = xmltree.ErrTraversalLimit
+
 // ParseOption configures Parse.
 type ParseOption = xmltree.Option
 
@@ -19,6 +23,13 @@ type ParseOption = xmltree.Option
 // default). DTD-bearing documents are parsed unmodified, so the §3.3.3 attribute-value
 // normalization is not applied to them.
 func AllowDTD() ParseOption { return xmltree.AllowDTD() }
+
+// WithLimits bounds the parsed document's element tree against resource exhaustion (deeply-nested
+// or huge documents): at most maxDepth nested elements and maxNodes total elements; exceeding
+// either returns ErrTraversalLimit. A non-positive value keeps that dimension's default (5000
+// depth / 5,000,000 nodes). These default bounds are generous for real signed documents while
+// keeping the library's recursive tree walks within safe stack depth.
+func WithLimits(maxDepth, maxNodes int) ParseOption { return xmltree.WithLimits(maxDepth, maxNodes) }
 
 // Parse reads XML into an etree.Document with the corrections the W3C canonicalization input
 // model requires but encoding/xml (and thus a plain etree parse) omits:

@@ -51,10 +51,16 @@ business logic reads instead. Defenses:
 - External `URI` dereference and `RetrievalMethod` are **disabled by default**; enabling requires an
   explicit caller-supplied resolver with its own limits. Circular `RetrievalMethod` chains are
   detected and rejected.
-- Transform chains, node-set sizes, and tree traversal are bounded (traversal limit, à la
-  goxmldsig's `CheckLimit`), guarding against entity-expansion ("billion laughs") and pathological
-  inputs. etree is read in strict mode with `PreserveDuplicateAttrs` so duplicate-attribute attacks
-  are visible to the hashing layer, not silently collapsed.
+- Tree traversal is bounded at the parse boundary: `Parse` enforces a maximum element nesting depth
+  (default 5000) and total element count (default 5,000,000), returning `ErrTraversalLimit`;
+  `WithLimits(maxDepth, maxNodes)` overrides them. Because every document destined for signing or
+  verifying must go through `Parse`, bounding the tree's depth there keeps all the library's recursive
+  walks (signature discovery, ID resolution, canonicalization, node-set string-value) within safe
+  stack depth — the limit check itself walks iteratively, so it cannot recurse into the exhaustion it
+  guards against. Combined with DTD rejection (below), this closes the entity-expansion ("billion
+  laughs") and pathological-nesting surfaces. etree is read in strict mode with
+  `PreserveDuplicateAttrs` so duplicate-attribute attacks are visible to the hashing layer, not
+  silently collapsed.
 - **DTDs are rejected by default.** `internal/xmltree.Parse` refuses any document containing a
   DOCTYPE or other markup declaration (`ErrDirectiveNotAllowed`) unless the caller passes the
   explicit `AllowDTD()` opt-in. DTDs are the XXE / external-entity / entity-expansion attack

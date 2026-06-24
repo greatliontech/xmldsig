@@ -41,7 +41,8 @@ Legend: ☐ todo · ◐ in progress · ☑ done.
   external-deref off); reference + signature validation (constant-time); cert-chain trust binding
   (never system roots; basic key-usage check); signature-wrapping defenses (duplicate-ID resolved
   with the *same* attr set as the digest; validated-element identity). DSA redeferred to 9;
-  traversal-limit filed. *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS,
+  traversal-limit filed (later resolved in the hardening pass: `Parse` bounds element depth/count,
+  `ErrTraversalLimit`/`WithLimits`). *Lands INV-SIGNEDINFO-C14N-BEFORE-VERIFY (verify), INV-REF-IS-WHAT-APP-READS,
   INV-ALG-ALLOWLIST, INV-KEYINFO-UNTRUSTED.* **Core XML-DSig round-trip complete.** External
   interop vectors (xmlsec/ETSI) pending tool availability.
 - ☑ **9. KeyInfo (full).** `KeyValue` (RSA/DSA/EC parse; RSA/EC emit), `X509Data`
