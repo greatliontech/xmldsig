@@ -141,7 +141,7 @@ func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {
 // checks the token's CMS signature, that its message imprint equals digest(expectedInput) under
 // the token's hash (INV-TS-IMPRINT), that the hash is policy-allowed, and — when tsaRoots is set
 // — that the TSA certificate chains to a trusted root at the token's genTime.
-func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy, tsaRoots *x509.CertPool) (*TimeStampInfo, error) {
+func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy, tsaRoots *x509.CertPool, extraIntermediates ...*x509.Certificate) (*TimeStampInfo, error) {
 	enc := xadesChild(tsEl, "EncapsulatedTimeStamp")
 	if enc == nil {
 		return nil, errors.New("xmldsig: timestamp has no EncapsulatedTimeStamp")
@@ -173,6 +173,14 @@ func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Poli
 		intermediates := x509.NewCertPool()
 		for _, c := range p7.Certificates {
 			intermediates.AddCert(c)
+		}
+		// Additional intermediates (e.g. an older archive timestamp's TSA-chain certificates carried in
+		// a newer archive's TimeStampValidationData) let the TSA chain be built from the signature's
+		// accumulated validation data, not only the token's own embedded certs (§5.6 multi-archive).
+		for _, c := range extraIntermediates {
+			if c != nil {
+				intermediates.AddCert(c)
+			}
 		}
 		// RFC 3161 §2.3: the TSA certificate must carry the timeStamping extended key usage.
 		// pkcs7 defaults KeyUsages to ExtKeyUsageAny, so it MUST be set explicitly — otherwise

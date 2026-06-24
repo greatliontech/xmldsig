@@ -91,6 +91,26 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	poe := newPOESet()
 	poe.addSig(now) // §5.6.3 step 2: a POE for the signature value at the current time.
 
+	// Pre-collect every certificate the signature carries (KeyInfo ∪ CertificateValues ∪ every
+	// TimeStampValidationData), regardless of document order, so each timestamp's TSA chain can be built
+	// from the full validation-data set — a newer archive timestamp's TimeStampValidationData may carry
+	// an older archive timestamp's TSA-chain certificates (§5.6 multi-archive POE chain).
+	allCerts := append([]*x509.Certificate(nil), keyInfoCertificates(sig.KeyInfo)...)
+	for _, child := range usp.ChildElements() {
+		switch {
+		case child.NamespaceURI() == NamespaceXAdES && child.Tag == "CertificateValues":
+			if cs, err := parseEncapsulatedCerts(child); err == nil {
+				allCerts = append(allCerts, cs...)
+			}
+		case child.NamespaceURI() == NamespaceXAdES141 && child.Tag == "TimeStampValidationData":
+			if cv := xadesChild(child, "CertificateValues"); cv != nil {
+				if cs, err := parseEncapsulatedCerts(cv); err == nil {
+					allCerts = append(allCerts, cs...)
+				}
+			}
+		}
+	}
+
 	// The KeyInfo certificates precede every unsigned property, so every archive timestamp covers them.
 	union := []*x509.Certificate(nil)
 	var crls []*x509.RevocationList
@@ -157,7 +177,7 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if err != nil {
 				continue
 			}
-			if info, err := verifyTimeStampToken(child, input, policy, v.TSARoots); err == nil {
+			if info, err := verifyTimeStampToken(child, input, policy, v.TSARoots, allCerts...); err == nil {
 				poe.addSig(info.Time) // POE for the signature value at the timestamp's generation time
 			}
 		case tag == "ArchiveTimeStamp" && (ns == NamespaceXAdES || ns == NamespaceXAdES141):
@@ -166,7 +186,7 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if err != nil {
 				continue
 			}
-			info, err := verifyTimeStampToken(child, input, policy, v.TSARoots)
+			info, err := verifyTimeStampToken(child, input, policy, v.TSARoots, allCerts...)
 			if err != nil {
 				continue
 			}

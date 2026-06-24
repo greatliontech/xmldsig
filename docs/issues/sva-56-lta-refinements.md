@@ -49,13 +49,18 @@ The REMAINING continue cases return the §5.5 result unchanged:
 
 Each archive timestamp is validated against TSARoots at its OWN generation time (§5.4), so the process
 handles every archive timestamp whose TSA certificate chains to a trusted root and was valid when the
-token was generated — the overwhelmingly common case. The POE *chain* — where an archive timestamp's
-own TSA certificate has expired or been revoked and must be recovered by a POE from a NEWER archive
-timestamp (past signature validation of the timestamp token, §5.6.3 step 5c) — is not built; an
-archive timestamp whose TSA certificate cannot be validated at its generation time is simply skipped
-(no POE, conservative). **Lands: when archive-timestamp renewal across TSA-certificate expiry is
-exercised** (a B-LTA signature re-archived after its first archive-timestamp's TSA certificate
-expired).
+token was generated — including **renewal across TSA-certificate expiry**: a B-LTA re-archived after
+its first archive timestamp's TSA certificate has expired still validates that first timestamp at its
+(earlier) generation time. `buildLTAContext` also pre-collects every certificate the signature carries
+(KeyInfo ∪ CertificateValues ∪ every TimeStampValidationData) and supplies it to each timestamp's TSA
+chain build (`verifyTimeStampToken` extraIntermediates), so an older archive timestamp's TSA-chain
+certificates may live in a **newer** archive's TimeStampValidationData.
+
+The residual is the genuine POE *chain* for a token whose TSA certificate cannot be validated at its
+own generation time (revoked TSA, or unbuildable chain) and must be recovered by past signature
+validation of the timestamp token against a NEWER archive's POE (§5.6.3 step 5c). Such a token is
+currently skipped (no POE, conservative — never a false TOTAL-PASSED). **Lands: §5.6.3-step-5c
+timestamp-token past-validation pass.**
 
 ## Evidence Records (§5.6.3 step 1)
 

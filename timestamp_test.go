@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"errors"
 	"math/big"
 	"testing"
@@ -463,5 +464,72 @@ func TestXAdESSigningCertValidAtTimestampTime(t *testing.T) {
 	// ...but the timestamp at 2023 is after the cert expired.
 	if _, err := v.VerifyXAdES(doc, sigEl); err == nil {
 		t.Error("VerifyXAdES accepted a timestamp after the signing certificate expired")
+	}
+}
+
+// buildTSTokenChain builds an RFC 3161 token signed by signCert/signKey, embedding only `embed`
+// (plus the signing cert), over `input`.
+func buildTSTokenChain(t *testing.T, signCert *x509.Certificate, signKey crypto.Signer, embed []*x509.Certificate, when time.Time, input []byte) []byte {
+	t.Helper()
+	reqDER, err := timestamp.CreateRequest(bytes.NewReader(input), &timestamp.RequestOptions{Hash: crypto.SHA256, Certificates: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := timestamp.ParseRequest(reqDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := &timestamp.Timestamp{
+		HashAlgorithm: req.HashAlgorithm, HashedMessage: req.HashedMessage, Time: when,
+		SerialNumber: big.NewInt(1), Policy: asn1.ObjectIdentifier{1, 2, 3, 4, 1},
+		Certificates: embed, AddTSACertificate: true,
+	}
+	respDER, err := ts.CreateResponseWithOpts(signCert, signKey, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := timestamp.ParseResponse(respDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed.RawToken
+}
+
+func TestVerifyTimeStampTokenExtraIntermediates(t *testing.T) {
+	// §5.6 multi-archive: a TSA token whose chain has an intermediate the token does NOT embed validates
+	// only when that intermediate is supplied separately (e.g. from a newer archive's
+	// TimeStampValidationData) — the basis for chaining an older archive's TSA from accumulated validation data.
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "TSA Inter", 90, true, root, rootKey, time.Time{}, time.Time{})
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(91), Subject: pkix.Name{CommonName: "TSA Leaf"},
+		NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<31, 0), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtraExtensions: []pkix.Extension{criticalTimeStampingEKU(t)},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, inter, &leafKey.PublicKey, interKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	input := []byte("imprint input")
+	token := buildTSTokenChain(t, leaf, leafKey, nil, time.Unix(1700000000, 0), input) // embed only the leaf
+	el := etree.NewElement("xades:SignatureTimeStamp")
+	el.CreateAttr("xmlns:xades", NamespaceXAdES)
+	el.CreateElement("xades:EncapsulatedTimeStamp").SetText(base64.StdEncoding.EncodeToString(token))
+	roots := rootsOf(root)
+
+	if _, err := verifyTimeStampToken(el, input, DefaultPolicy(), roots); err == nil {
+		t.Error("token missing its intermediate should NOT validate without an extra intermediate")
+	}
+	if _, err := verifyTimeStampToken(el, input, DefaultPolicy(), roots, inter); err != nil {
+		t.Errorf("token validates once the intermediate is supplied: %v", err)
 	}
 }
