@@ -169,11 +169,12 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   imprint (§5.5.2.4) — `archiveTimeStampInput` drives step 5 from the ArchiveTimeStamp's `Include`
   elements when present (Include-driven validation, for interop with non-baseline indirect-incorporation
   signatures); generation stays not-distributed (baseline never distributes, §6.3 NOTE 1).
-- ☐ **20. Restore the XAdES-X V2 timestamps.** `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
-  (xadesv141, EN 319 132-1 §A.1.5) — the mandated legacy-X forms wrongly removed under the old
-  TS-101-903 framing (`docs/issues/xades-x-v2-restore.md`). Distinct from baseline (which omits the
-  C/X refs model entirely), so it is its own chunk, not folded into 17. Re-derive the V2 imprint
-  (explicit-`Include`/distributed mechanism) from the spec, not the removed draft.
+- ☑ **20. Restore the XAdES-X V2 timestamps.** `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
+  (xadesv141, EN 319 132-1 §A.1.5), `ExtendOptions.XUseV2`, verify-side. The not-distributed (implicit)
+  imprint reuses `collectTimestampedProps` with V2 covered lists (V2-ness = the `CompleteCertificateRefsV2`
+  names + the v1.4.1 namespace, NOT the Include mechanism — the old issue's framing was wrong; §A.1.5.1.2
+  is implicit, same shape as V1). Adjacent non-baseline gaps filed in `xades-cx-v2-refinements.md`
+  (extendC V2 ref *generation*; distributed-case V2 X-timestamps §A.1.5.1.3).
 
 ## Cross-cutting (each chunk)
 

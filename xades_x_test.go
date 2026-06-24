@@ -156,3 +156,79 @@ func TestXAdESExtendXRequiresTSA(t *testing.T) {
 		t.Error("LevelX without a TSA should error")
 	}
 }
+
+// addCompleteCertificateRefsV2 appends a minimal xadesv141:CompleteCertificateRefsV2 property (the V2
+// reference form the V2 X-timestamps cover) to the UnsignedSignatureProperties, returning its
+// tamperable content element.
+func addCompleteCertificateRefsV2(usp *etree.Element) *etree.Element {
+	ccr2 := usp.CreateElement("xadesv141:CompleteCertificateRefsV2")
+	ccr2.CreateAttr("xmlns:xadesv141", NamespaceXAdES141)
+	certRefs := ccr2.CreateElement("xades:CertRefs")
+	certRefs.SetText("v2-cert-ref-data")
+	return certRefs
+}
+
+func TestXAdESExtendXSigAndRefsV2(t *testing.T) {
+	tsa := newTestTSA(t)
+	doc, sigEl, roots := buildCTSignature(t, tsa)
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XUseV2: true}); err != nil {
+		t.Fatalf("extend X V2: %v", err)
+	}
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	v2 := xadesChild(usp, "SigAndRefsTimeStampV2")
+	if v2 == nil || v2.NamespaceURI() != NamespaceXAdES141 {
+		t.Fatalf("expected a SigAndRefsTimeStampV2 in the v1.4.1 namespace, got %v", v2)
+	}
+	if xadesChild(usp, "SigAndRefsTimeStamp") != nil {
+		t.Error("the V1 SigAndRefsTimeStamp must not be emitted for XUseV2")
+	}
+	res, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl)
+	if err != nil {
+		t.Fatalf("verify V2: %v", err)
+	}
+	if len(res.XTimeStamps) != 1 {
+		t.Errorf("XTimeStamps = %d, want 1", len(res.XTimeStamps))
+	}
+}
+
+func TestXAdESXTimeStampV2CoversV2CertRefs(t *testing.T) {
+	// The V2 X-timestamp covers the V2 reference property CompleteCertificateRefsV2 (not the V1
+	// CompleteCertificateRefs). Tampering the covered V2 cert refs after timestamping must be
+	// detected — this also proves the V2 covered set (not the V1 one) drives the imprint.
+	tsa := newTestTSA(t)
+	doc, sigEl, roots := buildCTSignature(t, tsa)
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	certRefs := addCompleteCertificateRefsV2(usp)
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XUseV2: true}); err != nil {
+		t.Fatalf("extend X V2: %v", err)
+	}
+	v := &Verifier{Roots: roots, TSARoots: tsa.roots}
+	if _, err := v.VerifyXAdES(doc, sigEl); err != nil {
+		t.Fatalf("verify V2: %v", err)
+	}
+	certRefs.SetText("TAMPERED")
+	if _, err := v.VerifyXAdES(doc, sigEl); !errors.Is(err, ErrTimestampImprintMismatch) {
+		t.Errorf("tampering the covered CompleteCertificateRefsV2 must break the V2 timestamp; got %v", err)
+	}
+}
+
+func TestXAdESExtendXRefsOnlyV2(t *testing.T) {
+	tsa := newTestTSA(t)
+	doc, sigEl, roots := buildCTSignature(t, tsa)
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	certRefs := addCompleteCertificateRefsV2(usp)
+	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly, XUseV2: true}); err != nil {
+		t.Fatalf("extend X RefsOnly V2: %v", err)
+	}
+	if xadesChild(usp, "RefsOnlyTimeStampV2") == nil {
+		t.Fatal("RefsOnlyTimeStampV2 not emitted")
+	}
+	v := &Verifier{Roots: roots, TSARoots: tsa.roots}
+	if _, err := v.VerifyXAdES(doc, sigEl); err != nil {
+		t.Fatalf("verify RefsOnly V2: %v", err)
+	}
+	certRefs.SetText("TAMPERED")
+	if _, err := v.VerifyXAdES(doc, sigEl); !errors.Is(err, ErrTimestampImprintMismatch) {
+		t.Errorf("RefsOnlyTimeStampV2 did not detect a tampered V2 reference, got %v", err)
+	}
+}

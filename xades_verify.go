@@ -189,31 +189,43 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			out.SignatureTimeStamps = append(out.SignatureTimeStamps, info)
 		}
 
-		// XAdES-X: SigAndRefsTimeStamp / RefsOnlyTimeStamp, each over the references appearing
-		// before it in document order (TS 101 903 §7.5).
-		for _, tsEl := range xadesChildren(usp, "SigAndRefsTimeStamp") {
-			c14n, prefixes := timestampC14N(tsEl)
-			input, err := sigAndRefsTimeStampInput(doc, res.Signature, usp, tsEl, c14n, prefixes)
-			if err != nil {
-				return err
+		// XAdES-X: SigAndRefsTimeStamp / RefsOnlyTimeStamp (V1, TS 101 903 §7.5) and their V2 forms
+		// (EN 319 132-1 §A.1.5), each over the SignatureValue (SigAndRefs only) and the reference
+		// properties appearing before it in document order (not-distributed, implicit mechanism).
+		verifyXTimeStamp := func(name string, covered []string, sigAndRefs bool) error {
+			for _, tsEl := range xadesChildren(usp, name) {
+				c14n, prefixes := timestampC14N(tsEl)
+				var input []byte
+				var err error
+				if sigAndRefs {
+					input, err = sigAndRefsTimeStampInput(doc, res.Signature, usp, tsEl, c14n, prefixes, covered)
+				} else {
+					input, err = refsOnlyTimeStampInput(doc, usp, tsEl, c14n, prefixes, covered)
+				}
+				if err != nil {
+					return err
+				}
+				info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+				if err != nil {
+					return fmt.Errorf("xmldsig: %s: %w", name, err)
+				}
+				out.XTimeStamps = append(out.XTimeStamps, info)
 			}
-			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
-			if err != nil {
-				return fmt.Errorf("xmldsig: SigAndRefsTimeStamp: %w", err)
-			}
-			out.XTimeStamps = append(out.XTimeStamps, info)
+			return nil
 		}
-		for _, tsEl := range xadesChildren(usp, "RefsOnlyTimeStamp") {
-			c14n, prefixes := timestampC14N(tsEl)
-			input, err := refsOnlyTimeStampInput(doc, usp, tsEl, c14n, prefixes)
-			if err != nil {
+		for _, x := range []struct {
+			name       string
+			covered    []string
+			sigAndRefs bool
+		}{
+			{"SigAndRefsTimeStamp", sigAndRefsCovered, true},
+			{"RefsOnlyTimeStamp", refsOnlyCovered, false},
+			{"SigAndRefsTimeStampV2", sigAndRefsV2Covered, true},
+			{"RefsOnlyTimeStampV2", refsOnlyV2Covered, false},
+		} {
+			if err := verifyXTimeStamp(x.name, x.covered, x.sigAndRefs); err != nil {
 				return err
 			}
-			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
-			if err != nil {
-				return fmt.Errorf("xmldsig: RefsOnlyTimeStamp: %w", err)
-			}
-			out.XTimeStamps = append(out.XTimeStamps, info)
 		}
 
 		// XAdES B-LTA: each ArchiveTimeStamp covers the whole signature up to (excluding) itself

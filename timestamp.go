@@ -115,6 +115,18 @@ func buildXAdESTimeStamp(name string, includes []string, c14n AlgorithmID, token
 	return ts
 }
 
+// buildXAdESTimeStampV141 constructs a XAdESTimeStampType element in the v1.4.1 namespace (the
+// EN 319 132-1 §A.1.5 V2 X-timestamp forms), not-distributed (no Include elements). The
+// CanonicalizationMethod (ds) and EncapsulatedTimeStamp (xades v1.3.2) children resolve their
+// prefixes against the bindings on the enclosing QualifyingProperties.
+func buildXAdESTimeStampV141(name string, c14n AlgorithmID, tokenDER []byte) *etree.Element {
+	ts := etree.NewElement("xadesv141:" + name)
+	ts.CreateAttr("xmlns:xadesv141", NamespaceXAdES141)
+	ts.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(c14n))
+	ts.CreateElement("xades:EncapsulatedTimeStamp").SetText(base64.StdEncoding.EncodeToString(tokenDER))
+	return ts
+}
+
 // timestampC14N reads a XAdESTimeStamp's ds:CanonicalizationMethod, defaulting to Canonical XML
 // 1.0 when absent (the XMLDSIG default, EN 319 132-1 §5.1.4).
 func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {

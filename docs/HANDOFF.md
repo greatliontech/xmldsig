@@ -56,10 +56,14 @@ conversational decisions not otherwise written down.
 - **19 done** (CounterSignature): 19.1/19.2 (`476e6e3`) sign+verify (`Signer.CounterSign`,
   `VerifyCounterSignature` with element-identity binding, `counter_signature.go`); 19.3 (`ff81c3d`)
   §5.5.2.4 distributed ArchiveTimeStamp (Include-driven validation in `archiveTimeStampInput`).
-- **Next: 20** (restore the XAdES-X **V2** timestamps `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`,
-  xadesv141 §A.1.5 — `xades-x-v2-restore.md`; re-derive the V2 imprint from §5.1.4, don't resurrect the
-  chunk-14 draft). The §5.2.6 ordering refinement (OUT_OF_BOUNDS_NOT_REVOKED production) and
-  time-parameterized crypto constraints are the two cross-cutting blockers gating the remaining filed
+- **20 done** (restore XAdES-X **V2** timestamps): `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
+  (xadesv141 §A.1.5, not-distributed/implicit), `ExtendOptions.XUseV2`, verify-side. The V2-ness is the
+  covered-property names (`CompleteCertificateRefsV2`) + the v1.4.1 namespace — NOT the Include
+  mechanism (the old issue's framing was wrong). Adjacent gaps filed in `xades-cx-v2-refinements.md`
+  (extendC V2 ref generation; distributed-case V2 X-timestamps — both non-baseline).
+- **Next: chunk 17 SVA refinements / hardening pass.** The §5.2.6 ordering refinement
+  (OUT_OF_BOUNDS_NOT_REVOKED production) and time-parameterized crypto constraints are the two
+  cross-cutting blockers gating the remaining filed
   SVA refinements (`sva-x509-ordering`, `sva-55`, `sva-56`). The full EN 319 102-1 SVA (§5.3/§5.5/§5.6)
   + EN 319 132-1 Table 2 conformance (17a-17e) + countersignatures (19) are landed.
 
@@ -126,9 +130,8 @@ Commits `192b2f4`→`25792ab`: (1) re-target to EN 319 132-1 + vendor all 14 spe
 paraphrases; (2) fix C14N **H** (comment/PI line endings not normalized — wired in `Parse`);
 (3) fix RFC 3161 TSA-EKU (sole+critical) + XAdES `referencedData="true"`; (4) fix C14N 1.1
 `xml:base` uniform modified join; (5) retarget ~37 code-comment cites to the real standards. Core
-XML-DSig audit was clean. **Follow-up filed:** `issues/xades-x-v2-restore.md` — the V2 timestamps
-removed in chunk 14 must be restored (they ARE in EN 319 132; re-derive the V2 imprint from §5.1.4,
-don't blindly resurrect the chunk-14 draft which used the wrong imprint).
+XML-DSig audit was clean. The V2 X-timestamps removed in chunk 14 were restored in chunk 20 (per
+EN 319 132 §A.1.5); residual non-baseline C/X V2 work is filed in `issues/xades-cx-v2-refinements.md`.
 
 ## Next: 17e (Table 2 baseline profile conformance)
 
