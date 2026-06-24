@@ -48,6 +48,16 @@ func extendLTA(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions
 		usp.AddChild(tsvd)
 	}
 
+	// §5.5.3: incorporate the RenewedDigestsV2 BEFORE the archive timestamp, so the archive timestamp
+	// (which covers every current unsigned property) protects the recomputed digests too.
+	if rd := opts.RenewManifestDigests; rd != nil {
+		renewed, err := buildRenewedDigestsV2(doc, sigEl, rd)
+		if err != nil {
+			return err
+		}
+		usp.AddChild(renewed)
+	}
+
 	// beforeElem nil: the ArchiveTimeStamp is not yet incorporated, so cover every current unsigned
 	// property (§5.5.2.3 NOTE 2).
 	input, err := archiveTimeStampInput(doc, sig, qp, usp, nil, c14n, nil, defaultIDAttrs)

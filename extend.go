@@ -55,6 +55,18 @@ type ExtendOptions struct {
 	// certificate/revocation material). Optional; omitted when that data is already in the
 	// signature or supplied out of band.
 	TimeStampValidationData *ValidationData
+
+	// RenewManifestDigests, when set on LevelLTA, incorporates a xadesv141:RenewedDigestsV2 unsigned
+	// property (EN 319 132-1 §5.5.3) BEFORE the archive timestamp: for every reference of every signed
+	// detached ds:Manifest, it records the detached object's digest recomputed under a stronger
+	// algorithm, so a substitution is detected even if the manifest's own digest algorithm is broken.
+	RenewManifestDigests *RenewedDigestsSpec
+}
+
+// RenewedDigestsSpec configures RenewedDigestsV2 generation (EN 319 132-1 §5.5.3).
+type RenewedDigestsSpec struct {
+	DigestMethod     AlgorithmID // the stronger digest algorithm for the recomputed values (required)
+	Canonicalization AlgorithmID // canonicalization for the OriginalRefDigest; default exclusive c14n
 }
 
 func (o ExtendOptions) c14n() AlgorithmID {
