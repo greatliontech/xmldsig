@@ -100,16 +100,48 @@ func archiveTimeStampInput(doc *etree.Document, sig *Signature, qp, usp, beforeE
 		buf = append(buf, c...)
 	}
 
-	// (5) unsigned signature properties before beforeElem, in document order.
-	for _, child := range usp.ChildElements() {
-		if beforeElem != nil && child == beforeElem {
-			break
+	// (5) the time-stamped unsigned signature properties. Two cases per the ArchiveTimeStamp being
+	// validated (EN 319 132-1 §5.5.2.2 step 2):
+	//   - DISTRIBUTED (§5.5.2.4): when the ArchiveTimeStamp carries Include elements, step 5 is driven
+	//     by them — each Include references one time-stamped unsigned qualifying property (by a
+	//     same-document #id), processed in order of appearance, wherever it lives in the document.
+	//   - NOT-DISTRIBUTED (§5.5.2.3): the implicit mechanism — every unsigned signature property that
+	//     appears before the ArchiveTimeStamp, in document order. Generation always builds this form
+	//     (beforeElem nil ⇒ all current children); baseline signatures use direct incorporation and
+	//     are therefore never distributed (EN 319 132-1 §6.3 NOTE 1).
+	if includes := xadesChildren(beforeElem, "Include"); len(includes) > 0 {
+		for _, inc := range includes {
+			id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: ArchiveTimeStamp Include: %w", err)
+			}
+			target, err := resolveID(doc.Root(), id, idAttrs)
+			if err != nil {
+				return nil, fmt.Errorf("xmldsig: ArchiveTimeStamp Include %q: %w", id, err)
+			}
+			if target == nil {
+				// resolveID returns (nil, nil) when the Id matches no element; a dangling Include means
+				// the referenced property is absent, so the imprint is undefined — fail, never fall back
+				// to a nil apex (which would canonicalize the whole document).
+				return nil, fmt.Errorf("xmldsig: ArchiveTimeStamp Include %q resolves to no element", id)
+			}
+			c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: target}, c14n, prefixes)
+			if err != nil {
+				return nil, err
+			}
+			buf = append(buf, c...)
 		}
-		c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: child}, c14n, prefixes)
-		if err != nil {
-			return nil, err
+	} else {
+		for _, child := range usp.ChildElements() {
+			if beforeElem != nil && child == beforeElem {
+				break
+			}
+			c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: child}, c14n, prefixes)
+			if err != nil {
+				return nil, err
+			}
+			buf = append(buf, c...)
 		}
-		buf = append(buf, c...)
 	}
 
 	// (6) every ds:Object except the one containing QualifyingProperties (it carries this very

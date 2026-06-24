@@ -163,10 +163,12 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
 
 - ☐ **18. XPath / XPath Filter 2.0 (+ XSLT decision).** XPath 1.0 engine for the two XPath
   transforms; resolve the XSLT foreclosure (implement vs explicit-refuse) per xmldsig-core1 §6.6.5.
-- ☐ **19. CounterSignature.** Nested `ds:Signature` over parent `ds:SignatureValue`
-  (`Type=…01903#CountersignedSignature`); sign + verify; XAdES counter-signatures. Also the
-  ArchiveTimeStamp **distributed-case** imprint (§5.5.2.4) becomes reachable here
-  (`docs/issues/archivetimestamp-distributed-case.md`).
+- ☑ **19. CounterSignature.** 19.1/19.2 (`476e6e3`): nested `ds:Signature` over the parent
+  `ds:SignatureValue` (`Type=…01903#CountersignedSignature`), sign (`Signer.CounterSign`) + verify
+  (`VerifyCounterSignature`, element-identity binding). 19.3: the ArchiveTimeStamp **distributed-case**
+  imprint (§5.5.2.4) — `archiveTimeStampInput` drives step 5 from the ArchiveTimeStamp's `Include`
+  elements when present (Include-driven validation, for interop with non-baseline indirect-incorporation
+  signatures); generation stays not-distributed (baseline never distributes, §6.3 NOTE 1).
 - ☐ **20. Restore the XAdES-X V2 timestamps.** `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
   (xadesv141, EN 319 132-1 §A.1.5) — the mandated legacy-X forms wrongly removed under the old
   TS-101-903 framing (`docs/issues/xades-x-v2-restore.md`). Distinct from baseline (which omits the
