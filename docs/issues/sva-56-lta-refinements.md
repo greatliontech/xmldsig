@@ -9,14 +9,18 @@ built from TSA-trusted archive timestamps (POE extraction §5.6.2.3), past certi
 model. The cases below are deferred. Each is **conservative** — its absence leaves an outcome at
 INDETERMINATE (or the §5.5 result); none can produce a false TOTAL-PASSED.
 
-## Cryptographic-constraints sliding (§5.6.2.2 step 2d, §5.6.2.4 step 4)
+## Cryptographic-constraints sliding (§5.6.2.2 step 2d)
 
-Validation-time sliding does not slide control-time on a cryptographic-constraints failure, and past
-signature validation does not implement the CRYPTO_CONSTRAINTS_FAILURE_NO_POE branch — both need a
-`Policy` that carries per-algorithm reliability dates (algorithm → date until which it is acceptable).
-The boolean allow-list cannot express "reliable at time t". **Lands: when `Policy` carries
-time-parameterized cryptographic constraints** (shared trigger with the §5.5 crypto recovery in
-`sva-55-time-process-refinements.md`).
+`Policy.AlgorithmExpiry` now carries per-algorithm reliability dates, so "reliable at time t" is
+expressible (`checkCryptoConstraintsAt`). The **§5.6.2.4 step 4** CRYPTO_CONSTRAINTS_FAILURE_NO_POE
+recovery has landed: `ValidateSignatureLTA` recovers to PASSED when a signature-value POE
+(`ctx.poe.sig`, e.g. an archive timestamp) places the material before the algorithm's sunset.
+
+The REMAINING item is the **§5.6.2.2 step 2d** control-time slide: validation-time sliding does not
+yet slide control-time *backward* on a cryptographic-constraints failure encountered mid-slide (it
+slides on revocation/expiry only). This matters only for a chain certificate whose own signature uses
+a now-weak algorithm — distinct from the signing-certificate-chain crypto already covered. **Lands:
+§5.6.2.2 crypto-slide pass.**
 
 ## Other §5.6.2.4 step-3 branches (REVOKED_NO_POE, REVOKED_CA_NO_POE, TRY_LATER-suspended)
 

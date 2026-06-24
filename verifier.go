@@ -24,6 +24,13 @@ type Policy struct {
 	Signature        map[AlgorithmID]bool // acceptable SignatureMethod
 	Transform        map[AlgorithmID]bool // acceptable transforms (besides canonicalization)
 	MinRSABits       int                  // minimum RSA modulus size; 0 disables the check
+	// AlgorithmExpiry optionally records, per signature/digest algorithm, the time up to which it is
+	// considered cryptographically reliable (a "sunset date", à la ETSI TS 119 312). An algorithm
+	// allowed by the lists above but used at or after its sunset is INDETERMINATE/
+	// CRYPTO_CONSTRAINTS_FAILURE_NO_POE in the Basic process (EN 319 102-1 §5.2.8), and recovers in the
+	// §5.5 / §5.6 processes when the signature is proven (best-signature-time / a POE) to predate the
+	// sunset. Absent ⇒ no sunset (the algorithm is reliable as long as it is on the allow-lists).
+	AlgorithmExpiry map[AlgorithmID]time.Time
 
 	RequireKeyInfo          bool // require a ds:KeyInfo
 	AllowExternalReferences bool // permit dereferencing non-same-document references

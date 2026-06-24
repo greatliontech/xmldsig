@@ -31,16 +31,6 @@ when `verifyTimeStamps`' Annex-G.2.2 timestamp-within-validity check moves out o
 block and into the §5.5 process, where step 4 can then issue FAILED/NOT_YET_VALID itself. Add the
 `NotYetValid` sub-indication then.
 
-## CRYPTO_CONSTRAINTS_FAILURE_NO_POE recovery (step 4)c)
-
-§5.5 recovers a disallowed-algorithm signature when the algorithm was still considered reliable at
-best-signature-time. The `Policy` allow-list is a boolean set with no per-algorithm sunset dates, so
-"reliable at time t" is not expressible. Recovery needs a time-parameterized cryptographic-constraints
-model (algorithm → date until which it is acceptable).
-
-**Lands: when `Policy` carries time-parameterized cryptographic constraints** (algorithm sunset
-dates). Until then the outcome stays INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE (conservative).
-
 ## Timestamp coherence (step 4)e) — TIMESTAMP_ORDER_FAILURE
 
 For the tokens remaining in the set, §5.5 checks the coherence of the times: a SignatureTimeStamp must

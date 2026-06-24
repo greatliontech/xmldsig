@@ -3,6 +3,7 @@ package xmldsig
 import (
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/beevik/etree"
@@ -169,6 +170,14 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		if sub := v.checkChainRevocation(res, v.now()); sub != NoSubIndication {
 			rep.Indication, rep.SubIndication = Indeterminate, sub
 		}
+		// §5.2.8 Signature Acceptance Validation (cryptographic constraints): an allow-listed algorithm
+		// used at or after its configured reliability sunset is INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_
+		// NO_POE — recoverable by the §5.5/§5.6 processes when the signature predates the sunset.
+		if rep.Indication == Passed {
+			if err := v.checkCryptoConstraintsAt(res.Signature.SignedInfo, v.now()); err != nil {
+				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, CryptoConstraintsFailureNoPOE, err.Error()
+			}
+		}
 		// §5.2.8 Signature Acceptance Validation: a configured baseline-level constraint is a
 		// signature-element constraint, so a non-conforming signature is INDETERMINATE/SIG_CONSTRAINTS_FAILURE.
 		if rep.Indication == Passed && v.RequireBaseline != nil {
@@ -219,6 +228,44 @@ func (v *Verifier) refineExpiredLeaf(doc *etree.Document, sigEl *etree.Element, 
 	default:
 		return OutOfBoundsNoPOE
 	}
+}
+
+// checkCryptoConstraintsAt is the time-relative cryptographic-constraints check (EN 319 102-1 §5.2.8):
+// every signature/digest algorithm the signature uses must be on the policy allow-list AND, if it has
+// a configured reliability sunset (Policy.AlgorithmExpiry), still be before that sunset at time t. It
+// returns ErrAlgorithmSunset on the first failure. The §5.5/§5.6 processes re-run it at
+// best-signature-time / a POE to recover a signature that was made while its algorithms were sound.
+//
+// It checks exactly the SignatureMethod and the reference DigestMethods — both of which live in
+// SignedInfo, which the signature value signs. That is what lets the §5.5/§5.6 recovery use the single
+// signature-value POE (best-signature-time / poe.sig) as a valid POE for EVERY algorithm checked here
+// (§5.5.4 step 4)c "the material concerned is the signature value or a signed attribute"; §5.6.2.4
+// step 4 "a POE for the material that uses this algorithm"): a POE of the signature value is a POE of
+// all of SignedInfo. If this ever grows to cover material NOT signed by the signature value (with an
+// independently-provable, possibly-later POE), the recovery must take a per-material POE instead.
+func (v *Verifier) checkCryptoConstraintsAt(si *SignedInfo, t time.Time) error {
+	if si == nil {
+		return nil
+	}
+	p := v.policy()
+	check := func(alg AlgorithmID, allowed map[AlgorithmID]bool) error {
+		if !allowed[alg] {
+			return fmt.Errorf("%w: %q is not an allowed algorithm", ErrAlgorithmSunset, alg)
+		}
+		if sunset, ok := p.AlgorithmExpiry[alg]; ok && !t.Before(sunset) {
+			return fmt.Errorf("%w: %q reliable only until %s (validating at %s)", ErrAlgorithmSunset, alg, sunset.Format(time.RFC3339), t.Format(time.RFC3339))
+		}
+		return nil
+	}
+	if err := check(si.SignatureMethod, p.Signature); err != nil {
+		return err
+	}
+	for _, ref := range si.References {
+		if err := check(ref.DigestMethod, p.Digest); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // signatureValidationMaterial assembles the certificate union (KeyInfo ∪ CertificateValues ∪
@@ -277,7 +324,10 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 	// not to have been revoked — recovers on the validity window alone (no revocation re-check; the
 	// "not revoked" status already holds and revocation is monotone).
 	oobRecoverable := rep.Indication == Indeterminate && rep.SubIndication == OutOfBoundsNotRevoked
-	if rep.Indication != Passed && !recoverable && !oobRecoverable {
+	// §5.5.4 step 4)c): CRYPTO_CONSTRAINTS_FAILURE_NO_POE recovers if the algorithm(s) were still
+	// reliable at best-signature-time.
+	cryptoRecoverable := rep.Indication == Indeterminate && rep.SubIndication == CryptoConstraintsFailureNoPOE
+	if rep.Indication != Passed && !recoverable && !oobRecoverable && !cryptoRecoverable {
 		return rep
 	}
 
@@ -312,6 +362,14 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 					rep.Indication, rep.SubIndication = Passed, NoSubIndication
 				}
 			}
+		}
+	}
+	// §5.5.4 step 4)c: recover CRYPTO_CONSTRAINTS_FAILURE_NO_POE when every algorithm was still reliable
+	// at best-signature-time (re-running the constraints check at that time; an off-allow-list algorithm
+	// has no sunset and so never clears).
+	if cryptoRecoverable {
+		if sig, err := ParseSignature(sigEl); err == nil && v.checkCryptoConstraintsAt(sig.SignedInfo, bst) == nil {
+			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 	}
 	return rep

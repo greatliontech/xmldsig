@@ -405,7 +405,7 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 // continue cases (REVOKED_NO_POE, crypto constraints) are deferred (docs/issues/sva-56-lta-refinements.md).
 func ltaRecoverable(sub SubIndication) bool {
 	switch sub {
-	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE:
+	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, CryptoConstraintsFailureNoPOE:
 		return true
 	default:
 		return false
@@ -433,6 +433,15 @@ func (v *Verifier) ValidateSignatureLTA(doc *etree.Document, sigEl *etree.Elemen
 		return rep // no LTA material / no TSA trust — only the §5.5 result is available
 	}
 	rep.BestSignatureTime, rep.HasBestSignatureTime = ctx.bestSig, true
+	// §5.6.2.4 step 4: CRYPTO_CONSTRAINTS_FAILURE_NO_POE recovers when a POE places the signature value
+	// before the algorithm's sunset (the POE may be earlier than best-signature-time — e.g. an archive
+	// timestamp's — so §5.6 can recover where §5.5 could not).
+	if rep.SubIndication == CryptoConstraintsFailureNoPOE {
+		if sig, err := ParseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sig.SignedInfo, ctx.poe.sig) == nil {
+			rep.Indication, rep.SubIndication = Passed, NoSubIndication
+		}
+		return rep
+	}
 	// §5.6.3 steps 6, 7: past signature validation with the accumulated POEs and best-signature-time.
 	rep.Indication, rep.SubIndication = v.pastSignatureValidation(rep.SubIndication, ctx)
 	return rep

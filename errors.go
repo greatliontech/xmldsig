@@ -21,4 +21,9 @@ var (
 	// ErrNoSigningCertificate indicates the signing certificate could not be identified (no
 	// certificate in KeyInfo and none supplied). Maps to EN 319 102-1 NO_SIGNING_CERTIFICATE_FOUND.
 	ErrNoSigningCertificate = errors.New("xmldsig: signing certificate not found")
+	// ErrAlgorithmSunset indicates a signature/digest algorithm was used at or after its configured
+	// reliability sunset (Policy.AlgorithmExpiry), or is not on the allow-list. Maps to EN 319 102-1
+	// CRYPTO_CONSTRAINTS_FAILURE_NO_POE — time-relative, so it recovers in the §5.5/§5.6 processes when
+	// the signature is proven to predate the sunset.
+	ErrAlgorithmSunset = errors.New("xmldsig: algorithm past its reliability sunset")
 )
