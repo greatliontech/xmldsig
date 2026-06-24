@@ -264,6 +264,131 @@ func TestLTANotYetValidDominatesRevocationOutOfBounds(t *testing.T) {
 	}
 }
 
+func TestPastSignatureValidationRevokedCA(t *testing.T) {
+	// §5.6.2.4 step-3 REVOKED_CA branch (white-box). Chain leaf ← inter ← root, the intermediate CA
+	// revoked at caRev by a root-signed CRL. The signature value and the leaf's (inter-signed) good-status
+	// CRL both have a POE at gAts, BEFORE caRev — so the leaf status was asserted before the CA was
+	// revoked. Validation-time sliding slides control to caRev and selects the leaf CRL only because its
+	// POE is ≤ caRev, enforcing the step-3a guarantee; best-signature-time within the leaf's validity →
+	// recover.
+	const caRev = 1620000000 // between gAts (2020-09) and leafNA (2022-01)
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "RevCA Inter", 20, true, root, rootKey, time.Time{}, time.Time{})
+	leaf, _ := issuedCert(t, "RevCA Leaf", 21, false, inter, interKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	caCRL, err := x509.ParseRevocationList(revokingCRL(t, root, rootKey, time.Unix(caRev, 0), time.Unix(revFuture, 0), inter.SerialNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCRL, err := x509.ParseRevocationList(revokingCRL(t, inter, interKey, time.Unix(leafNB+1000, 0), time.Unix(revFuture, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &Verifier{Roots: rootsOf(root), Now: fixedNow(tNow)}
+	build := func(leafCRLPOE int64) *ltaContext {
+		poe := newPOESet()
+		poe.addSig(time.Unix(gAts, 0))
+		poe.add(caCRL.Raw, time.Unix(gAts, 0))
+		poe.add(leafCRL.Raw, time.Unix(leafCRLPOE, 0))
+		poe.add(inter.Raw, time.Unix(gAts, 0)) // §5.6.2.4 step 1: issuer within its validity
+		return &ltaContext{poe: poe, leaf: leaf, union: []*x509.Certificate{leaf, inter}, crls: []*x509.RevocationList{caCRL, leafCRL}, bestSig: time.Unix(gAts, 0)}
+	}
+	// Leaf CRL POE before the CA revocation ⇒ recover to PASSED.
+	if ind, sub := v.pastSignatureValidation(RevokedCANoPOE, build(gAts)); ind != Passed || sub != NoSubIndication {
+		t.Errorf("leaf status asserted before CA revocation: got %s/%s, want TOTAL-PASSED", ind, sub)
+	}
+	// Leaf CRL POE AFTER the CA revocation ⇒ sliding cannot select it at the slid control-time, so the
+	// leaf status is NOT proven to predate the CA revocation: no recovery.
+	if ind, sub := v.pastSignatureValidation(RevokedCANoPOE, build(tNow)); ind == Passed {
+		t.Errorf("leaf status asserted only AFTER CA revocation must not recover; got %s/%s", ind, sub)
+	}
+}
+
+func TestPastSignatureValidationRevokedCAChainModel(t *testing.T) {
+	// §5.6.2.4 REVOKED_CA under the CHAIN model. The leaf's good-status CRL has its only POE at tNow,
+	// AFTER the CA's revocation time — so the shell-model step-3a guard would reject it. Under the chain
+	// model the outcome depends on the CA's revocation REASON: an administrative reason does not slide
+	// control-time (the CA key is uncompromised by premise) and recovery is tolerated; a key-compromise /
+	// unknown reason slides control to caRev and the late leaf POE is then rejected (no recovery).
+	const caRev = 1620000000
+	root, rootKey := testCA(t)
+	inter, interKey := issuedCert(t, "ChainRevCA Inter", 40, true, root, rootKey, time.Time{}, time.Time{})
+	leaf, _ := issuedCert(t, "ChainRevCA Leaf", 41, false, inter, interKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	leafCRL, err := x509.ParseRevocationList(revokingCRL(t, inter, interKey, time.Unix(leafNB+1000, 0), time.Unix(revFuture, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := DefaultPolicy()
+	pol.ValidationModel = ChainModel
+	v := &Verifier{Policy: pol, Roots: rootsOf(root), Now: fixedNow(tNow)}
+	run := func(caReason int) (Indication, SubIndication) {
+		caCRL, err := x509.ParseRevocationList(revokingCRLWithReason(t, root, rootKey, time.Unix(caRev, 0), time.Unix(revFuture, 0), caReason, inter.SerialNumber))
+		if err != nil {
+			t.Fatal(err)
+		}
+		poe := newPOESet()
+		poe.addSig(time.Unix(gAts, 0))
+		poe.add(caCRL.Raw, time.Unix(gAts, 0))
+		poe.add(leafCRL.Raw, time.Unix(tNow, 0)) // leaf good-status POE AFTER caRev
+		poe.add(inter.Raw, time.Unix(gAts, 0))
+		ctx := &ltaContext{poe: poe, leaf: leaf, union: []*x509.Certificate{leaf, inter}, crls: []*x509.RevocationList{caCRL, leafCRL}, bestSig: time.Unix(gAts, 0)}
+		return v.pastSignatureValidation(RevokedCANoPOE, ctx)
+	}
+	// Administrative CA revocation (superseded): chain model tolerates the late leaf POE → recover.
+	if ind, sub := run(ocsp.Superseded); ind != Passed || sub != NoSubIndication {
+		t.Errorf("chain model / superseded CA: got %s/%s, want TOTAL-PASSED (tolerated)", ind, sub)
+	}
+	// Key-compromise CA revocation: control slides to caRev, the late leaf POE is rejected → no recover.
+	if ind, sub := run(ocsp.KeyCompromise); ind == Passed {
+		t.Errorf("chain model / keyCompromise CA with a post-revocation leaf POE must not recover; got %s/%s", ind, sub)
+	}
+}
+
+func TestPastSignatureValidationSuspended(t *testing.T) {
+	// §5.6.2.4 step-3 suspended-TRY_LATER branch (white-box). The leaf is suspended (certificateHold) at
+	// holdTime; the signature value's POE (gAts) predates the hold, so the signature is proven to predate
+	// the suspension → recover. A non-suspended (good) leaf passed as TRY_LATER must NOT recover (it is the
+	// distinct step-5 freshness case).
+	const holdTime = 1620000000 // between gAts and leafNA
+	ca, caKey := testCA(t)
+	leaf, _ := issuedCert(t, "Suspended Leaf", 30, false, ca, caKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
+	ctxFor := func(crlDER []byte) *ltaContext {
+		crl, err := x509.ParseRevocationList(crlDER)
+		if err != nil {
+			t.Fatal(err)
+		}
+		poe := newPOESet()
+		poe.addSig(time.Unix(gAts, 0))
+		poe.add(crl.Raw, time.Unix(gAts, 0))
+		return &ltaContext{poe: poe, leaf: leaf, union: []*x509.Certificate{leaf}, crls: []*x509.RevocationList{crl}, bestSig: time.Unix(gAts, 0)}
+	}
+	// Suspended leaf, signature predates the hold ⇒ recover.
+	held := ctxFor(revokingCRLWithReason(t, ca, caKey, time.Unix(holdTime, 0), time.Unix(revFuture, 0), crlReasonCertificateHold, leaf.SerialNumber))
+	if ind, sub := v.pastSignatureValidation(TryLater, held); ind != Passed || sub != NoSubIndication {
+		t.Errorf("suspended leaf, signature predates hold: got %s/%s, want TOTAL-PASSED", ind, sub)
+	}
+	// A good (not suspended) leaf passed as TRY_LATER is the non-fresh step-5 case ⇒ no recovery here.
+	good := ctxFor(revokingCRL(t, ca, caKey, time.Unix(leafNB+1000, 0), time.Unix(revFuture, 0)))
+	if ind, sub := v.pastSignatureValidation(TryLater, good); ind != Indeterminate || sub != TryLater {
+		t.Errorf("non-suspended TRY_LATER must not recover here; got %s/%s, want INDETERMINATE/TRY_LATER", ind, sub)
+	}
+}
+
+func TestLTARecoverableIncludesRevokedCAAndTryLater(t *testing.T) {
+	// The §5.6 routing gate must admit the REVOKED_CA / suspended-TRY_LATER sub-indications so they reach
+	// past signature validation.
+	for _, sub := range []SubIndication{RevokedCANoPOE, TryLater, RevokedNoPOE, OutOfBoundsNoPOE} {
+		if !ltaRecoverable(sub) {
+			t.Errorf("ltaRecoverable(%s) = false, want true", sub)
+		}
+	}
+	for _, sub := range []SubIndication{HashFailure, SigCryptoFailure, NoCertificateChainFound} {
+		if ltaRecoverable(sub) {
+			t.Errorf("ltaRecoverable(%s) = true, want false", sub)
+		}
+	}
+}
+
 func TestLTARecoversExpiredCertOCSP(t *testing.T) {
 	// The headline recovery driven by an OCSP "good" response rather than a CRL (exercises the OCSP
 	// branch of validation-time sliding's data selection).

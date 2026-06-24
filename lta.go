@@ -465,13 +465,15 @@ func poeWithinValidity(poe *poeSet, cert *x509.Certificate) bool {
 	return ok && !t.Before(cert.NotBefore) && !t.After(cert.NotAfter)
 }
 
-// pastSignatureValidation runs the EN 319 102-1 §5.6.2.4 past signature validation building block for
-// the OUT_OF_BOUNDS_NO_POE case (an expired signing certificate): it confirms the issuer was reliable
-// when the revocation data was used (step 1), runs past certificate validation (step 2), and — when a
-// proof of existence of the signature value precedes the resulting validation time — recovers to
-// PASSED if best-signature-time falls within the signing certificate's validity, or FAILED/
-// NOT_YET_VALID if it predates the certificate's issuance (step 3). Other current-time sub-indications
-// are returned unchanged (their §5.6 branches are deferred; see docs/issues/sva-56-lta-refinements.md).
+// pastSignatureValidation runs the EN 319 102-1 §5.6.2.4 past signature validation building block: it
+// confirms the issuer was reliable when the revocation data was used (step 1), runs past certificate
+// validation (step 2), and — when a proof of existence of the signature value precedes the resulting
+// validation time — applies the step-3 branches for the recoverable current-time sub-indications: the
+// OUT_OF_BOUNDS family, REVOKED_NO_POE / REVOCATION_OUT_OF_BOUNDS_NO_POE, REVOKED_CA_NO_POE (with the
+// step-3a CA-revocation-POE requirement enforced by sliding) and a suspended TRY_LATER. It recovers to
+// PASSED when best-signature-time falls within the signing certificate's validity, returns FAILED/
+// NOT_YET_VALID when it predates the certificate's issuance, or downgrades to OUT_OF_BOUNDS_NOT_REVOKED
+// after expiry (step 3c). A non-fresh TRY_LATER (the step-5 freshness case) is returned unchanged.
 func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaContext) (Indication, SubIndication) {
 	// §5.6.2.4 step 2: past certificate validation. On failure, return the current-time status (step 2
 	// returns "the current time status and sub-indication with an explanation of the failure").
@@ -524,6 +526,51 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 			return Indeterminate, sigCertStatus
 		}
 		return Passed, NoSubIndication
+	case TryLater:
+		// §5.6.2.4 step 3: a SUSPENDED signing certificate (certificateHold) is treated like
+		// REVOKED_NO_POE. A TRY_LATER from non-fresh revocation data is the distinct step-5 freshness
+		// case (not recovered here — conservative; the §5.5 process already re-checks freshness at
+		// best-signature-time). Distinguish them by re-reading the leaf's status: only a suspension
+		// recovers here. The recovery is sound for the same reason as REVOKED_NO_POE — sliding slid
+		// control-time to the suspension time and the step-3 POE guard requires the signature to predate
+		// it.
+		if certRevocationStatus(ctx.leaf, issuer, ctx.crls, ctx.ocsps, v.now()) != revOnHold {
+			return Indeterminate, currentSub
+		}
+		switch {
+		case ctx.bestSig.Before(ctx.leaf.NotBefore):
+			return Failed, NotYetValid
+		case ctx.bestSig.After(ctx.leaf.NotAfter):
+			return Indeterminate, OutOfBoundsNotRevoked
+		}
+		if sigCertStatus != NoSubIndication {
+			return Indeterminate, sigCertStatus
+		}
+		return Passed, NoSubIndication
+	case RevokedCANoPOE:
+		// §5.6.2.4 step 3 REVOKED_CA branch. The step-3a requirement — a POE for the signer's revocation
+		// data at or before the CA's revocation time — is satisfied by past certificate validation, with
+		// the soundness argument differing by validity model:
+		//   - Shell model (default): validation-time sliding ALWAYS slides control-time to (at most) the
+		//     revoked CA's revocation time, and the leaf step of the slide selected the leaf's revocation
+		//     data only because that data had a POE ≤ control (≤ the CA's revocation time). So reaching
+		//     here means the leaf's good status was asserted before the CA was revoked — a CRL forged with
+		//     the compromised CA key after the revocation has no POE that early.
+		//   - Chain model: an administrative-reason CA revocation does NOT slide (slidesOnRevocation), so
+		//     control is not bounded by the CA's revocation time and a later leaf CRL can be accepted. That
+		//     is sound precisely BECAUSE the non-sliding reasons (affiliationChanged, superseded,
+		//     cessationOfOperation, privilegeWithdrawn) are exactly the ones whose premise is that the CA
+		//     key was never compromised — so a post-revocation leaf CRL is not attacker-forgeable. A
+		//     compromise/unknown CA revocation DOES slide, falling back to the shell argument above.
+		// Within the signing certificate's validity → recover (step 3a-i → step 7); otherwise →
+		// OUT_OF_BOUNDS_NOT_REVOKED (step 3a-ii; this branch has no NOT_YET_VALID sub-case).
+		if ctx.bestSig.Before(ctx.leaf.NotBefore) || ctx.bestSig.After(ctx.leaf.NotAfter) {
+			return Indeterminate, OutOfBoundsNotRevoked
+		}
+		if sigCertStatus != NoSubIndication {
+			return Indeterminate, sigCertStatus
+		}
+		return Passed, NoSubIndication
 	default:
 		return Indeterminate, currentSub
 	}
@@ -531,12 +578,15 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 
 // ltaRecoverable reports whether the §5.6 process can improve a §5.5 outcome with this sub-indication:
 // the OUT_OF_BOUNDS family (an expired signing certificate, with revocation status unknown or confirmed
-// good) and REVOCATION_OUT_OF_BOUNDS_NO_POE (the revocation data's issuer expired) — all recovered via
-// the §5.6.2.4 step-3 OUT_OF_BOUNDS / REVOCATION_OUT_OF_BOUNDS branches. The remaining §5.6.3-step-3
-// continue cases (REVOKED_CA_NO_POE, suspended TRY_LATER) are deferred (docs/issues/sva-56-lta-refinements.md).
+// good), REVOCATION_OUT_OF_BOUNDS_NO_POE (the revocation data's issuer expired), REVOKED_NO_POE /
+// REVOKED_CA_NO_POE (the signing certificate / a CA revoked), TRY_LATER (a suspended signing
+// certificate), and CRYPTO_CONSTRAINTS_FAILURE_NO_POE — all recovered via the §5.6.2.4 step-3/step-4
+// branches. A TRY_LATER from non-fresh revocation data enters the process but is not recovered here
+// (the step-5 freshness case; see pastSignatureValidation).
 func ltaRecoverable(sub SubIndication) bool {
 	switch sub {
-	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, RevokedNoPOE, CryptoConstraintsFailureNoPOE:
+	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, RevokedNoPOE,
+		RevokedCANoPOE, TryLater, CryptoConstraintsFailureNoPOE:
 		return true
 	default:
 		return false

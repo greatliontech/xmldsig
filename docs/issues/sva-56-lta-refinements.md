@@ -35,16 +35,24 @@ certificate revoked before signing cannot recover — mutation-tested); in this 
 is never earlier than §5.5's best-signature-time, and an archived revoking CRL's revocation time is
 never after that POE.
 
-The REMAINING continue cases return the §5.5 result unchanged:
+**REVOKED_CA_NO_POE** and **suspended TRY_LATER** have now landed (`ltaRecoverable` admits both;
+`pastSignatureValidation` has the two branches):
 
-- **REVOKED_CA_NO_POE** (an intermediate CA revoked) needs the §5.6.2.4-step-3 CA-revocation-POE check
-  — that a POE places the leaf's revocation data *before* the CA's revocation, so the leaf status was
-  not asserted by a post-revocation (potentially compromised) CA. Adding it naively to the shared
-  branch WOULD risk a false PASS, so it stays conservatively unrecovered (INDETERMINATE) until that
-  check is implemented.
-- **TRY_LATER (suspended)** — the on-hold suspension-time nuance.
+- **REVOKED_CA_NO_POE** recovers via the §5.6.2.4-step-3 REVOKED_CA branch. The step-3a requirement (a
+  POE for the leaf's revocation data at/before the CA's revocation time) is **enforced by sliding** in
+  the shell model: validation-time sliding slides control to the CA's revocation time, and the leaf step
+  selects the leaf's revocation data only if its POE is ≤ control — a CRL forged with the compromised CA
+  key after the revocation has no POE that early (mutation-tested, white-box positive + negative). Under
+  the chain model an administrative-reason CA revocation does not slide; recovery is then sound because
+  those reasons are exactly the ones whose premise is an uncompromised CA key (tested).
+- **Suspended TRY_LATER** recovers like REVOKED_NO_POE; the leaf's `revOnHold` status is re-checked so a
+  non-fresh TRY_LATER (the distinct step-5 case) is **not** recovered here.
 
-**Lands: §5.6 REVOKED_CA / suspension pass.**
+**RESOLVED.** Residual: the §5.6.2.4-**step-5** non-fresh-TRY_LATER recovery (re-run the freshness
+checker at the earliest POE) is not implemented — conservative (the §5.5 process already re-checks
+freshness at best-signature-time; the step-5 earliest-POE refinement only helps when an archive
+timestamp proves the data was fresh relative to an even earlier proven-existence time). See
+`sva-56-trylater-freshness.md`.
 
 ## Multi-archive-timestamp POE chain (§5.6.3 step 5, §5.6.2.4 applied to timestamps)
 
