@@ -42,13 +42,6 @@ content-timestamps or multiple signature-timestamps.
 **Lands: 17d** (with the LTA timestamp-chain coherence work, which checks the same kind of ordering
 across the archive-timestamp chain). Add the `TimestampOrderFailure` sub-indication then.
 
-## Time-stamp delay (step 5)
-
-If the validation constraints specify a time-stamp delay, §5.5 checks the claimed signing-time plus
-the delay is after best-signature-time. There is no time-stamp-delay constraint in the policy model.
-
-**Lands: when validation constraints carry a time-stamp-delay policy.**
-
 ## SAV at best-signature-time + current-time crypto re-check (steps 8–10)
 
 Step 8 re-runs Signature Acceptance Validation with best-signature-time as the validation time, and

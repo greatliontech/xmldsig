@@ -31,6 +31,12 @@ type Policy struct {
 	// §5.5 / §5.6 processes when the signature is proven (best-signature-time / a POE) to predate the
 	// sunset. Absent ⇒ no sunset (the algorithm is reliable as long as it is on the allow-lists).
 	AlgorithmExpiry map[AlgorithmID]time.Time
+	// TimeStampDelay optionally bounds how long after the claimed SigningTime the signature may first be
+	// timestamped (EN 319 102-1 §5.5.4 step 5 / §5.6.3 step 8). When > 0 and the signature carries a
+	// SigningTime, the §5.5/§5.6 processes require best-signature-time < SigningTime + TimeStampDelay;
+	// otherwise the signature is INDETERMINATE/SIG_CONSTRAINTS_FAILURE (the claimed time is not credibly
+	// close to the proven one). Zero disables the check.
+	TimeStampDelay time.Duration
 
 	RequireKeyInfo          bool // require a ds:KeyInfo
 	AllowExternalReferences bool // permit dereferencing non-same-document references

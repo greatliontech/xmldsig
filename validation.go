@@ -4,11 +4,26 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/beevik/etree"
 	"golang.org/x/crypto/ocsp"
 )
+
+// parseSigningTime reads the signature's signed xades:SigningTime (SignedProperties /
+// SignedSignatureProperties / SigningTime), independently of a full XAdES verification.
+func parseSigningTime(sigEl *etree.Element) (time.Time, bool) {
+	ssp := xadesChild(xadesChild(xadesChild(findQualifyingProperties(sigEl), "SignedProperties"), "SignedSignatureProperties"), "SigningTime")
+	if ssp == nil {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(ssp.Text()))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
 
 // Indication is the main status of the EN 319 102-1 signature validation process (§5.1.3). The
 // zero value is Indeterminate, so an unpopulated report never reads as valid.
@@ -379,10 +394,25 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 	}
-	// §5.5.4 step 8 (SAV at best-signature-time): a recovery must not reach PASSED while skipping a
-	// configured baseline constraint (which the Basic process skips once an earlier step set INDETERMINATE).
-	v.applyBaselineSAV(rep, sigEl)
+	// §5.5.4 steps 5, 8: the post-recovery SAV — time-stamp delay and the baseline constraint.
+	v.applyPostRecoverySAV(rep, sigEl, bst)
 	return rep
+}
+
+// applyPostRecoverySAV applies the §5.5.4-step-5 / §5.6.3-step-8 time-stamp-delay check (best-
+// signature-time within Policy.TimeStampDelay after the claimed SigningTime) and the §5.5.4-step-8 /
+// §5.6.3-steps-9-10 baseline SAV to a PASSED outcome of the §5.5/§5.6 processes, so neither a recovery
+// nor an already-passed signature reaches TOTAL-PASSED while skipping a configured time-independent
+// SAV constraint. bst is the best-signature-time (§5.5) or earliest signature-value POE (§5.6).
+func (v *Verifier) applyPostRecoverySAV(rep *ValidationReport, sigEl *etree.Element, bst time.Time) {
+	if rep.Indication == Passed {
+		if d := v.policy().TimeStampDelay; d > 0 {
+			if st, ok := parseSigningTime(sigEl); ok && !bst.Before(st.Add(d)) {
+				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, "xmldsig: best-signature-time exceeds the configured time-stamp delay after SigningTime"
+			}
+		}
+	}
+	v.applyBaselineSAV(rep, sigEl)
 }
 
 // bestSignatureTime returns the earliest generation time among the signature's trusted
