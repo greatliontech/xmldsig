@@ -23,7 +23,7 @@ func facturaeShapedSigner(leaf *x509.Certificate, key any, digest, sig Algorithm
 				Identifier:   "http://www.facturae.es/politica_de_firma_formato_facturae/politica_de_firma_formato_facturae_v3_1.pdf",
 				DigestMethod: digest,
 				// A placeholder SigPolicyHash: it is signed content; the verifier checks it against a real
-				// policy document only when Verifier.RequiredSignaturePolicy is set (not exercised here).
+				// policy document only when Verifier.RequireSignaturePolicy is set (not exercised here).
 				DigestValue: make([]byte, 20),
 			},
 		},

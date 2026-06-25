@@ -66,7 +66,7 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   signing-cert binding, CertDigest allow-listed). *Enforced INV-XADES-SIGNEDPROPS-COVERED,
   INV-XADES-SIGNINGCERT-BINDING.* XSD vendoring still pending (uri.etsi.org returns 403).
 - ☑ **11. EPES + SignedDataObjectProperties.** `SignaturePolicyIdentifier` (explicit
-  `SignaturePolicyId`+`SigPolicyHash`+`SPURI` / implied); `Verifier.RequiredSignaturePolicy`
+  `SignaturePolicyId`+`SigPolicyHash`+`SPURI` / implied); `Verifier.RequireSignaturePolicy`
   matching; `DataObjectFormat`, `CommitmentTypeIndication` with `ObjectReference` resolution.
   All signed (ride INV-XADES-SIGNEDPROPS-COVERED). The data-object *timestamps*
   (`AllDataObjects`/`IndividualDataObjects`) moved to **chunk 12** (need the RFC 3161 TSA client).

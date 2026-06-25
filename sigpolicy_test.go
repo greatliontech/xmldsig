@@ -41,19 +41,19 @@ func TestSignaturePolicyHashVerification(t *testing.T) {
 	doc, sigEl := sign(t, AlgSHA256, dv)
 
 	// 1. The correct policy document: the SigPolicyHash verifies.
-	v := &Verifier{Roots: roots, RequiredSignaturePolicy: polID, SignaturePolicyDocument: policyDoc, Now: fixedNow(tNow)}
+	v := &Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: polID, Document: policyDoc}, Now: fixedNow(tNow)}
 	if _, err := v.VerifyXAdES(doc, sigEl); err != nil {
 		t.Errorf("matching policy document: %v", err)
 	}
 
 	// 2. A different policy document: the hash must not match.
-	vWrong := &Verifier{Roots: roots, RequiredSignaturePolicy: polID, SignaturePolicyDocument: []byte("a different policy"), Now: fixedNow(tNow)}
+	vWrong := &Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: polID, Document: []byte("a different policy")}, Now: fixedNow(tNow)}
 	if _, err := vWrong.VerifyXAdES(doc, sigEl); err == nil || !strings.Contains(err.Error(), "policy hash") {
 		t.Errorf("mismatched policy document: got %v, want a policy-hash mismatch error", err)
 	}
 
 	// 3. No document supplied: identifier is matched, hash not checked (prior behavior preserved).
-	vNoDoc := &Verifier{Roots: roots, RequiredSignaturePolicy: polID, Now: fixedNow(tNow)}
+	vNoDoc := &Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: polID}, Now: fixedNow(tNow)}
 	if _, err := vNoDoc.VerifyXAdES(doc, sigEl); err != nil {
 		t.Errorf("no policy document (hash not checked): %v", err)
 	}
@@ -64,8 +64,16 @@ func TestSignaturePolicyHashVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	docSHA1, sigSHA1 := sign(t, AlgSHA1, dv1)
-	vSHA1 := &Verifier{Roots: roots, RequiredSignaturePolicy: polID, SignaturePolicyDocument: policyDoc, Now: fixedNow(tNow)}
+	vSHA1 := &Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: polID, Document: policyDoc}, Now: fixedNow(tNow)}
 	if _, err := vSHA1.VerifyXAdES(docSHA1, sigSHA1); !errors.Is(err, ErrAlgorithmNotAllowed) {
 		t.Errorf("SHA-1 SigPolicyHash: got %v, want ErrAlgorithmNotAllowed", err)
+	}
+
+	// 5. A non-nil requirement with an empty ID is a configuration error, not a silent
+	// match-nothing: it fails closed with a clear message rather than rejecting on a misleading
+	// `policy "" not satisfied`.
+	vEmpty := &Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{Document: policyDoc}, Now: fixedNow(tNow)}
+	if _, err := vEmpty.VerifyXAdES(doc, sigEl); err == nil || !strings.Contains(err.Error(), "RequireSignaturePolicy.ID must be set") {
+		t.Errorf("empty requirement ID: got %v, want a RequireSignaturePolicy.ID config error", err)
 	}
 }

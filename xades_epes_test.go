@@ -47,11 +47,11 @@ func TestXAdESEPESExplicitPolicy(t *testing.T) {
 		t.Errorf("SPURI = %q", res.SignaturePolicy.SPURI)
 	}
 
-	// RequiredSignaturePolicy: match accepts, mismatch rejects.
-	if _, err := (&Verifier{Roots: roots, RequiredSignaturePolicy: "urn:example:policy:v1"}).VerifyXAdES(doc, sigEl); err != nil {
+	// RequireSignaturePolicy: match accepts, mismatch rejects.
+	if _, err := (&Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: "urn:example:policy:v1"}}).VerifyXAdES(doc, sigEl); err != nil {
 		t.Errorf("matching required policy failed: %v", err)
 	}
-	if _, err := (&Verifier{Roots: roots, RequiredSignaturePolicy: "urn:other"}).VerifyXAdES(doc, sigEl); err == nil {
+	if _, err := (&Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: "urn:other"}}).VerifyXAdES(doc, sigEl); err == nil {
 		t.Error("mismatched required policy accepted")
 	}
 }
@@ -64,7 +64,7 @@ func TestXAdESRequiredPolicyRejectsBES(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&Verifier{Roots: roots, RequiredSignaturePolicy: "urn:x"}).VerifyXAdES(doc, sigEl); err == nil {
+	if _, err := (&Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: "urn:x"}}).VerifyXAdES(doc, sigEl); err == nil {
 		t.Error("required policy accepted a BES signature with no policy")
 	}
 }
@@ -84,7 +84,7 @@ func TestXAdESSignaturePolicyImplied(t *testing.T) {
 		t.Error("implied policy not reported")
 	}
 	// An implied policy cannot satisfy a required explicit identifier.
-	if _, err := (&Verifier{Roots: roots, RequiredSignaturePolicy: "urn:x"}).VerifyXAdES(doc, sigEl); err == nil {
+	if _, err := (&Verifier{Roots: roots, RequireSignaturePolicy: &SignaturePolicyRequirement{ID: "urn:x"}}).VerifyXAdES(doc, sigEl); err == nil {
 		t.Error("required explicit policy satisfied by an implied policy")
 	}
 }

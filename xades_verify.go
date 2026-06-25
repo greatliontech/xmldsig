@@ -106,13 +106,16 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 		out.SignaturePolicy = policy
 	}
 
-	if v.RequiredSignaturePolicy != "" {
-		p := out.SignaturePolicy
-		if p == nil || p.Implied || p.Identifier != v.RequiredSignaturePolicy {
-			return nil, fmt.Errorf("xmldsig: required signature policy %q not satisfied", v.RequiredSignaturePolicy)
+	if req := v.RequireSignaturePolicy; req != nil {
+		if req.ID == "" {
+			return nil, errors.New("xmldsig: RequireSignaturePolicy.ID must be set")
 		}
-		if v.SignaturePolicyDocument != nil {
-			if err := verifySignaturePolicyHash(p, v.SignaturePolicyDocument, v.policy()); err != nil {
+		p := out.SignaturePolicy
+		if p == nil || p.Implied || p.Identifier != req.ID {
+			return nil, fmt.Errorf("xmldsig: required signature policy %q not satisfied", req.ID)
+		}
+		if req.Document != nil {
+			if err := verifySignaturePolicyHash(p, req.Document, v.policy()); err != nil {
 				return nil, err
 			}
 		}
@@ -481,7 +484,7 @@ func signedPropertiesCovered(res *Result, sp *etree.Element) bool {
 // document: the signed DigestValue must equal digest(DigestMethod, doc). The DigestMethod is signed
 // content but still held to the policy digest allow-list, so a weak SigPolicyHash (e.g. SHA-1) is not
 // honored under a strict policy. Declared ds:Transforms are NOT applied here — the caller supplies the
-// octets the hash is computed over (see Verifier.SignaturePolicyDocument); when transforms are present
+// octets the hash is computed over (see SignaturePolicyRequirement.Document); when transforms are present
 // and the supplied octets are untransformed the digests simply will not match (a safe false-reject).
 func verifySignaturePolicyHash(p *ParsedSignaturePolicy, doc []byte, policy Policy) error {
 	if p.DigestMethod == "" || len(p.DigestValue) == 0 {

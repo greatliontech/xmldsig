@@ -116,18 +116,11 @@ type Verifier struct {
 	TrustedKeys []crypto.PublicKey
 	// IDAttributes augments the recognized ID attributes for "#id" resolution (e.g. SAML "ID").
 	IDAttributes []IDAttr
-	// RequiredSignaturePolicy, when non-empty, requires a XAdES-EPES signature whose
-	// SignaturePolicyIdentifier names this exact SigPolicyId/Identifier; VerifyXAdES fails if the
-	// policy is absent, implied, or different. Empty ⇒ no policy requirement.
-	RequiredSignaturePolicy string
-	// SignaturePolicyDocument, when non-nil (and RequiredSignaturePolicy is set), additionally verifies
-	// the signed EPES SigPolicyHash: the signature's SigPolicyHash DigestValue must equal the digest of
-	// these octets under its DigestMethod, binding the signature to the verifier's own trusted copy of
-	// the policy. Supply the exact octets the hash is computed over — for a PDF signature policy (the
-	// common eIDAS/Facturae case) the raw PDF bytes; if the SigPolicyHash declares ds:Transforms,
-	// supply the already-transformed octets (the transforms are not applied here). Nil ⇒ the policy
-	// identifier is matched but its hash is not checked.
-	SignaturePolicyDocument []byte
+	// RequireSignaturePolicy, when non-nil, requires a XAdES-EPES signature committed to a specific
+	// signature policy (its identifier, and optionally its hash): a signature whose SignaturePolicyIdentifier
+	// is absent, implied, or different fails VerifyXAdES. Nil ⇒ no policy requirement. See
+	// SignaturePolicyRequirement.
+	RequireSignaturePolicy *SignaturePolicyRequirement
 	// TSARoots are the trust anchors for timestamp (TSA) certificates: each timestamp token's TSA
 	// certificate is chain-validated against these at the token's genTime. A signature that carries
 	// timestamp tokens cannot validate those tokens when TSARoots is nil.
@@ -149,6 +142,23 @@ type Verifier struct {
 	// INDETERMINATE/SIG_CONSTRAINTS_FAILURE (§5.2.8 Signature Acceptance Validation). Nil ⇒ no
 	// baseline-conformance requirement.
 	RequireBaseline *BaselineLevel
+}
+
+// SignaturePolicyRequirement requires a XAdES-EPES signature to be committed to a specific signature
+// policy. A Verifier with a non-nil RequireSignaturePolicy fails VerifyXAdES unless the signature's
+// SignaturePolicyIdentifier names exactly ID (and, when Document is set, its SigPolicyHash matches).
+type SignaturePolicyRequirement struct {
+	// ID is the exact SigPolicyId/Identifier the signature's SignaturePolicyIdentifier must name;
+	// VerifyXAdES fails if the signature's policy is absent, implied, or different. Required — a
+	// non-nil requirement with an empty ID is a configuration error.
+	ID string
+	// Document, when non-nil, additionally verifies the signed EPES SigPolicyHash: the signature's
+	// SigPolicyHash DigestValue must equal the digest of these octets under its DigestMethod, binding
+	// the signature to the verifier's own trusted copy of the policy. Supply the exact octets the hash
+	// is computed over — for a PDF signature policy (the common eIDAS/Facturae case) the raw PDF bytes;
+	// if the SigPolicyHash declares ds:Transforms, supply the already-transformed octets (the transforms
+	// are not applied here). Nil ⇒ the policy identifier is matched but its hash is not checked.
+	Document []byte
 }
 
 // Result reports what a successful verification established.
