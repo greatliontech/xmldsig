@@ -164,8 +164,18 @@ B-LTA creation also supplies the timestamps' validation material through
 - Digest. SHA-1, SHA-256, SHA-384, and SHA-512. SHA-1 is outside the default policy.
 - Canonicalization. Canonical XML 1.0 and 1.1, and Exclusive XML Canonicalization, each with and
   without comments.
-- Transforms. Enveloped signature, canonicalization, and base64. XPath, XPath Filter 2.0, and XSLT are
-  not run and are refused rather than skipped.
+- Transforms. Enveloped signature, canonicalization, and base64. The XPath filter runs only the
+  `not(ancestor-or-self::ds:Signature)` enveloped-equivalent idiom (the form the Spanish AutoFirma
+  stack emits), and only when the policy opts in by allowing the XPath transform; general XPath, XPath
+  Filter 2.0, and XSLT are not run and are refused rather than skipped.
+
+## Spanish e-invoicing (Facturae)
+
+`FacturaePolicy` returns a verification policy tuned for Spanish Facturae invoices. Modern Facturae
+(SHA-256/512, Canonical XML 1.0, V1 `SigningCertificate`, enveloped) verifies under the strict default
+policy; pass `FacturaePolicy(true)` to also accept legacy invoices signed with SHA-1. Signatures
+produced by AutoFirma that wrap the enveloped transform in the `not(ancestor-or-self::ds:Signature)`
+XPath idiom verify once the policy allows the XPath transform (`Policy.Transform[AlgXPath] = true`).
 
 ## Security
 

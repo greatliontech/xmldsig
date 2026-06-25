@@ -5,14 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 
 	"github.com/beevik/etree"
+
+	"github.com/greatliontech/xmldsig/internal/xmltree"
 )
 
-// ErrUnsupportedTransform is returned for a transform this library does not run: XPath and
-// XPath Filter 2.0 (deferred to chunk 18) and XSLT (refused — arbitrary computation in a
-// signed document, xmldsig-core1 §6.6.5).
+// ErrUnsupportedTransform is returned for a transform this library does not run: general XPath
+// filtering (only the bounded not(ancestor-or-self::ds:Signature) idiom is supported, see
+// transformXPath), XPath Filter 2.0, and XSLT (refused — arbitrary computation in a signed
+// document, xmldsig-core1 §6.6.5).
 var ErrUnsupportedTransform = errors.New("xmldsig: unsupported transform")
 
 // dataObject is the value flowing through a Reference's transform chain: either an XML
@@ -85,8 +89,10 @@ func applyTransform(in *dataObject, t Transform) (*dataObject, error) {
 		return transformBase64(in)
 	case t.Algorithm == AlgXSLT:
 		return nil, fmt.Errorf("%w: XSLT is refused (arbitrary computation in a signed document)", ErrUnsupportedTransform)
-	case t.Algorithm == AlgXPath, t.Algorithm == AlgXPathFilter2:
-		return nil, fmt.Errorf("%w: %s (chunk 18)", ErrUnsupportedTransform, t.Algorithm)
+	case t.Algorithm == AlgXPath:
+		return transformXPath(in, t)
+	case t.Algorithm == AlgXPathFilter2:
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedTransform, t.Algorithm)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedTransform, t.Algorithm)
 	}
@@ -103,6 +109,90 @@ func transformEnveloped(in *dataObject, transformEl *etree.Element) (*dataObject
 		return nil, errors.New("xmldsig: enveloped-signature transform is not within a Signature")
 	}
 	return nodeData(in.nodes.withExcluded(sig)), nil
+}
+
+// xpathSignatureExclusion matches the one XPath expression this library runs: the enveloped-
+// equivalent "exclude every ds:Signature subtree" idiom emitted by the Spanish @firma / AutoFirma
+// stack (and the only XPath form seen in that ecosystem). The capture is the namespace prefix, which
+// MUST resolve — in the ds:XPath element's namespace context — to the XML-DSig namespace; a prefix
+// bound elsewhere denotes a different element and fails closed.
+var xpathSignatureExclusion = regexp.MustCompile(`^not\(\s*ancestor-or-self::\s*([A-Za-z_][\w.\-]*):Signature\s*\)$`)
+
+// transformXPath runs an XPath-filter transform (xmldsig-core1 §6.6.3). This library has no general
+// XPath engine, so it runs ONLY the bounded not(ancestor-or-self::ds:Signature) idiom — the
+// enveloped-equivalent node-set membership predicate "drop every node within a ds:Signature subtree",
+// which the Spanish e-government signing stack (AutoFirma) emits on the document reference. Any other
+// XPath expression is refused (fail closed). The transform is opt-in: AlgXPath is absent from
+// DefaultPolicy.Transform, so reaching here means the caller's policy explicitly allowed it.
+//
+// The transform accepts octet input (re-parsing it per xmldsig-core1 §4.4.3.2): the AutoFirma
+// document reference is the chain [enveloped-signature, c14n, xpath], where the c14n transform yields
+// octets that this node-set transform must parse back. (The trifásico [c14n, enveloped, xpath] shape
+// is NOT supported: the enveloped-signature transform there runs on octets and needs here() resolved
+// against the original signature, which a detached re-parsed node-set cannot provide — it fails
+// closed at the enveloped step.)
+func transformXPath(in *dataObject, t Transform) (*dataObject, error) {
+	if !isSignatureExclusionXPath(t.El) {
+		return nil, fmt.Errorf("%w: %s (only not(ancestor-or-self::ds:Signature) is supported)", ErrUnsupportedTransform, AlgXPath)
+	}
+	ns := in.nodes
+	if in.isOctets {
+		// §4.4.3.2: a node-set transform fed octets (here, a preceding canonicalization transform)
+		// MUST parse them via well-formed XML processing. xmltree.Parse rejects DTDs and bounds
+		// traversal, so this adds no entity/DoS surface. The result retains comments (withComments
+		// true): §6.6.3 yields a node-set "suitable for Canonical XML with Comments", deferring the
+		// keep/drop decision to the subsequent canonicalization (the final implicit Canonical XML 1.0
+		// here drops them anyway, so the common [enveloped, c14n, xpath] chain is unaffected).
+		doc, err := xmltree.Parse(in.octets)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: XPath transform re-parsing octets: %w", err)
+		}
+		ns = &nodeSet{doc: doc, withComments: true}
+	}
+	root := ns.apex
+	if root == nil {
+		root = ns.doc.Root()
+	}
+	out := ns
+	for _, sig := range FindSignatures(root) {
+		out = out.withExcluded(sig) // the idiom's membership predicate: every ds:Signature subtree
+	}
+	return nodeData(out), nil
+}
+
+// isSignatureExclusionXPath reports whether transformEl is an XPath transform carrying exactly the
+// not(ancestor-or-self::PREFIX:Signature) idiom with PREFIX bound to the XML-DSig namespace.
+func isSignatureExclusionXPath(transformEl *etree.Element) bool {
+	if transformEl == nil {
+		return false
+	}
+	xp := childElem(transformEl, NamespaceDS, "XPath")
+	if xp == nil {
+		return false
+	}
+	m := xpathSignatureExclusion.FindStringSubmatch(strings.TrimSpace(xp.Text()))
+	if m == nil {
+		return false
+	}
+	ns, ok := resolveNamespacePrefix(xp, m[1])
+	return ok && ns == NamespaceDS
+}
+
+// resolveNamespacePrefix resolves an XML namespace prefix to its URI within el's in-scope
+// declarations (el and its ancestors) — the namespace context a signed XPath expression is read
+// under. The reserved xml prefix is always the XML namespace.
+func resolveNamespacePrefix(el *etree.Element, prefix string) (string, bool) {
+	if prefix == "xml" {
+		return "http://www.w3.org/XML/1998/namespace", true
+	}
+	for e := el; e != nil; e = e.Parent() {
+		for _, a := range e.Attr {
+			if a.Space == "xmlns" && a.Key == prefix {
+				return a.Value, true
+			}
+		}
+	}
+	return "", false
 }
 
 // transformCanonicalize canonicalizes a node-set into octets.

@@ -8,8 +8,15 @@
 base64, and enveloped-signature. Chunk 6 implements the latter three; this issue tracks the
 remaining three, all of which currently return `ErrUnsupportedTransform`:
 
-- **XPath filtering** (`http://www.w3.org/TR/1999/REC-xpath-19991116`) — deferred; needs an
-  XPath 1.0 evaluator producing a node-set membership predicate.
+- **XPath filtering** (`http://www.w3.org/TR/1999/REC-xpath-19991116`) — **partially implemented.**
+  The bounded `not(ancestor-or-self::ds:Signature)` enveloped-equivalent idiom (the only XPath form
+  the Spanish @firma / AutoFirma e-government stack emits, on the document reference) is supported as
+  an opt-in transform (`transformXPath` in `transform.go`; tests `TestXPathIdiom*`,
+  `TestXPathTransformOptIn`). It is refused unless the verifier policy allows `AlgXPath`, and any other
+  XPath expression still fails closed. The **general** XPath-1.0 case (arbitrary expressions, the
+  `here()` function, per-node evaluation) remains deferred — it needs a full XPath 1.0 evaluator, and
+  the AutoFirma "trifásico" `[c14n, enveloped, xpath]` shape (enveloped-signature on a re-parsed
+  detached node-set, which needs `here()`) is out of scope for the same reason.
 - **XPath Filter 2.0** (`http://www.w3.org/2002/06/xmldsig-filter2`) — deferred; set-operation
   (intersect/subtract/union) node selection over XPath.
 - **XSLT** (`http://www.w3.org/TR/1999/REC-xslt-19991116`) — **refused by default** per spec
