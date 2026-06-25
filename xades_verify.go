@@ -111,6 +111,11 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 		if p == nil || p.Implied || p.Identifier != v.RequiredSignaturePolicy {
 			return nil, fmt.Errorf("xmldsig: required signature policy %q not satisfied", v.RequiredSignaturePolicy)
 		}
+		if v.SignaturePolicyDocument != nil {
+			if err := verifySignaturePolicyHash(p, v.SignaturePolicyDocument, v.policy()); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := validateDataObjectReferences(res.Signature, sp); err != nil {
 		return nil, err
@@ -470,6 +475,33 @@ func signedPropertiesCovered(res *Result, sp *etree.Element) bool {
 		}
 	}
 	return false
+}
+
+// verifySignaturePolicyHash checks the EPES SigPolicyHash against the caller's trusted policy
+// document: the signed DigestValue must equal digest(DigestMethod, doc). The DigestMethod is signed
+// content but still held to the policy digest allow-list, so a weak SigPolicyHash (e.g. SHA-1) is not
+// honored under a strict policy. Declared ds:Transforms are NOT applied here — the caller supplies the
+// octets the hash is computed over (see Verifier.SignaturePolicyDocument); when transforms are present
+// and the supplied octets are untransformed the digests simply will not match (a safe false-reject).
+func verifySignaturePolicyHash(p *ParsedSignaturePolicy, doc []byte, policy Policy) error {
+	if p.DigestMethod == "" || len(p.DigestValue) == 0 {
+		return errors.New("xmldsig: signature policy has no SigPolicyHash to verify against the supplied policy document")
+	}
+	if !policy.Digest[p.DigestMethod] {
+		return fmt.Errorf("%w: SigPolicyHash %q", ErrAlgorithmNotAllowed, p.DigestMethod)
+	}
+	sum, err := digest(p.DigestMethod, doc)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare(sum, p.DigestValue) != 1 {
+		hint := ""
+		if len(p.Transforms) > 0 {
+			hint = " (SigPolicyHash declares ds:Transforms; supply the transformed policy octets)"
+		}
+		return fmt.Errorf("xmldsig: signature policy hash does not match the supplied policy document%s", hint)
+	}
+	return nil
 }
 
 // checkSigningCertificateBinding confirms the first Cert in SigningCertificate(V2) digests the
