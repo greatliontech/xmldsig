@@ -30,7 +30,7 @@ func TestValidateOutOfBoundsNotRevoked(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)) // fresh at tNow, non-revoking
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
 		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -42,7 +42,7 @@ func TestValidateExpiredAndRevoked(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -60,10 +60,10 @@ func TestValidateLTVRecoversOutOfBoundsNotRevoked(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)) // fresh at tNow
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.SubIndication != OutOfBoundsNotRevoked {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.SubIndication != OutOfBoundsNotRevoked {
 		t.Fatalf("basic: got %s/%s, want OUT_OF_BOUNDS_NOT_REVOKED", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -75,7 +75,7 @@ func TestValidateLTVOutOfBoundsNotRevokedNoTimestampStays(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -87,7 +87,7 @@ func TestValidateExpiredStaleRevocationStaysNoPOE(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0)) // nextUpdate 2020 ≪ tNow → stale
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
 		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -113,12 +113,12 @@ func TestXAdESStructureCheckedOnRecovery(t *testing.T) {
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
 
 	// Sanity: untampered, it recovers to PASSED.
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("untampered: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 	// Tamper the (unsigned) @Target.
 	findQualifyingProperties(sigEl).CreateAttr(attrTarget, "#wrong")
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("tampered @Target: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (must not recover)", rep.Indication, rep.SubIndication)
 	}
 }

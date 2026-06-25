@@ -135,14 +135,14 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   - ◑ **17c. Validation with Time / LTV (§5.5) + time-stamp validation (§5.4) + POE.** POE from
     SignatureTimeStamps; past/historical-time validation; the §5.5 process. 17c.1 (`200f4f0`):
     time-parameterized `validateChain` / `certRevocationStatus` / `checkChainRevocation`; revocation
-    is time-aware. 17c.2: `ValidateSignatureLTV` = the §5.5 process — best-signature-time from trusted
+    is time-aware. 17c.2: the §5.5 process (`Validate` with `ProcessWithTime`) — best-signature-time from trusted
     SignatureTimeStamps (`bestSignatureTime`), REVOKED_* / TRY_LATER recovery at best-signature-time
     (§5.5.4 step 4)a)/6/7), `ValidationReport.BestSignatureTime`; §5.2.5 freshness corrected to the
     spec's no-lower-bound predicate. The §5.5 steps deferred here (NOT_YET_VALID precision,
     OUT_OF_BOUNDS_NOT_REVOKED recovery, CRYPTO recovery, coherence, delay, SAV-at-best-sig-time) have
     all since landed.
   - ◑ **17d. LTA validation (§5.6) + past-signature-validation (§5.6.2.4) + ArchiveTimeStamp POE chain.**
-    `ValidateSignatureLTA` = the §5.6 process: a POE set built from TSA-trusted archive timestamps (POE
+    the §5.6 process (`Validate` with `ProcessArchival`): a POE set built from TSA-trusted archive timestamps (POE
     extraction §5.6.2.3, validated independently of the expired signing chain), past certificate
     validation (§5.6.2.1) with validation-time sliding (§5.6.2.2, shell model), and past signature
     validation (§5.6.2.4). Recovers an **expired** signing certificate (OUT_OF_BOUNDS_NO_POE → PASSED)

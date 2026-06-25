@@ -70,10 +70,10 @@ func TestLTARecoversExpiredCert(t *testing.T) {
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
 
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
-	rep := v.ValidateSignatureLTA(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessArchival)
 	if rep.Indication != Passed {
 		t.Fatalf("LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
@@ -116,7 +116,7 @@ func TestLTANoRecoveryWithoutSignatureTimestamp(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, 0, crl, gAts) // gSts=0 ⇒ no signature timestamp
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
 		t.Fatalf("LTA: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
 	}
 }
@@ -127,7 +127,7 @@ func TestLTANoRecoveryWithoutTSARoots(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: nil, Now: fixedNow(tNow)} // no TSA trust anchors
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("LTA without TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
 }
@@ -143,7 +143,7 @@ func TestLTARevokedBeforeSigningNotRecovered(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(revBefore, 0), time.Unix(crlNext, 0), leaf.SerialNumber)
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication == Passed {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication == Passed {
 		t.Fatalf("a certificate revoked before signing must not recover; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 }
@@ -158,7 +158,7 @@ func TestLTANotYetValid(t *testing.T) {
 	const beforeNB = leafNB - 1000000
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, beforeNB, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Failed || rep.SubIndication != NotYetValid {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Failed || rep.SubIndication != NotYetValid {
 		t.Fatalf("LTA: got %s/%s, want TOTAL-FAILED/NOT_YET_VALID (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -205,10 +205,10 @@ func TestLTARecoversThroughExpiredIntermediate(t *testing.T) {
 	// The leaf's revocation data is signed by the (also expired) intermediate, so at the verifier's
 	// current time the revocation data's issuer is out of validity — §5.2.6 step 8 → the §5.5 process
 	// reports REVOCATION_OUT_OF_BOUNDS_NO_POE (which §5.5 cannot recover; only §5.6, via the archive POE).
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Passed {
 		t.Fatalf("LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -219,7 +219,7 @@ func TestLTARevocationOutOfBoundsNoPOE(t *testing.T) {
 	// issuer within its validity → INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE (not a recovery).
 	doc, sigEl, roots, tsaRoots := signBLTA3(t, false, gSts)
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Indeterminate || rep.SubIndication != RevocationOutOfBoundsNoPOE {
 		t.Fatalf("LTA: got %s/%s, want INDETERMINATE/REVOCATION_OUT_OF_BOUNDS_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -249,7 +249,7 @@ func TestLTARevocationOutOfBoundsAfterExpiryIsNotRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(root), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNotRevoked {
 		t.Fatalf("got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NOT_REVOKED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -261,7 +261,7 @@ func TestLTANotYetValidDominatesRevocationOutOfBounds(t *testing.T) {
 	// (expired intermediate ⇒ unreliable issuer) with a signature timestamp before the leaf's notBefore.
 	doc, sigEl, roots, tsaRoots := signBLTA3(t, false, leafNB-1000000)
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Failed || rep.SubIndication != NotYetValid {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Failed || rep.SubIndication != NotYetValid {
 		t.Fatalf("LTA: got %s/%s, want TOTAL-FAILED/NOT_YET_VALID (NOT_YET_VALID must pre-empt the held status)", rep.Indication, rep.SubIndication)
 	}
 }
@@ -278,13 +278,13 @@ func TestValidateNotYetValidSignatureTimestamp(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, nil, 0) // SignatureTimeStamp at gSts, no archive
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Failed || rep.SubIndication != NotYetValid {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Failed || rep.SubIndication != NotYetValid {
 		t.Fatalf("got %s/%s, want TOTAL-FAILED/NOT_YET_VALID (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 	// Without configured TSA roots the timestamp is not trusted (its time is attacker-controllable), so
 	// the definitive FAILED/NOT_YET_VALID must NOT be drawn — it stays the conservative INDETERMINATE.
 	vNoTSA := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
-	if rep := vNoTSA.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+	if rep := vNoTSA.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("no TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (untrusted timestamp)", rep.Indication, rep.SubIndication)
 	}
 }
@@ -512,7 +512,7 @@ func TestLTARecoversExpiredCertOCSP(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Passed {
 		t.Fatalf("LTA via OCSP: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -1134,7 +1134,7 @@ func TestLTAPassedPassthrough(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Passed {
 		t.Fatalf("valid B-LTA: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }

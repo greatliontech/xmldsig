@@ -39,11 +39,11 @@ func TestCryptoConstraintsSunsetBasicFailure(t *testing.T) {
 	// INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE in the Basic process; with no sunset it passes.
 	doc, sigEl, ca, _ := signValidBES(t)
 	v := &Verifier{Roots: rootsOf(ca), Policy: sunsetPolicy(AlgRSASHA256, sunset2021), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
 		t.Fatalf("got %s/%s, want INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 	v2 := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)} // default policy: no sunset
-	if rep := v2.ValidateSignature(doc, sigEl); rep.Indication != Passed {
+	if rep := v2.Validate(doc, sigEl, ProcessBasic); rep.Indication != Passed {
 		t.Fatalf("without a sunset: got %s/%s, want PASSED", rep.Indication, rep.SubIndication)
 	}
 }
@@ -58,10 +58,10 @@ func TestCryptoConstraintsSunsetLTVRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2021), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.SubIndication != CryptoConstraintsFailureNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.SubIndication != CryptoConstraintsFailureNoPOE {
 		t.Fatalf("basic: got %s/%s, want CRYPTO_CONSTRAINTS_FAILURE_NO_POE", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (best-sig-time 2020 < sunset 2021; detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -76,7 +76,7 @@ func TestCryptoConstraintsSunsetLTVNoRecoveryWhenSunsetTooEarly(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2019), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE", rep.Indication, rep.SubIndication)
 	}
 }
@@ -92,10 +92,10 @@ func TestCryptoConstraintsSunsetLTARecoversViaArchivePOE(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2021), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.SubIndication != CryptoConstraintsFailureNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.SubIndication != CryptoConstraintsFailureNoPOE {
 		t.Fatalf("LTV: got %s/%s, want CRYPTO_CONSTRAINTS_FAILURE_NO_POE (best-sig-time = now)", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Passed {
 		t.Fatalf("LTA: got %s/%s, want TOTAL-PASSED (archive POE 2020 < sunset 2021; detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -114,7 +114,7 @@ func TestCryptoConstraintsOffAllowlistNeverRecovers(t *testing.T) {
 	policy := DefaultPolicy()
 	delete(policy.Signature, AlgRSASHA256) // remove the signature algorithm from the allow-list
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: policy, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE (off-allow-list must not recover)", rep.Indication, rep.SubIndication)
 	}
 }
@@ -130,10 +130,10 @@ func TestCryptoConstraintsDigestSunsetLTVRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgSHA256, sunset2021), Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.SubIndication != CryptoConstraintsFailureNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.SubIndication != CryptoConstraintsFailureNoPOE {
 		t.Fatalf("basic: got %s/%s, want CRYPTO_CONSTRAINTS_FAILURE_NO_POE (digest sunset)", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (digest reliable at best-sig-time)", rep.Indication, rep.SubIndication)
 	}
 }
@@ -150,7 +150,7 @@ func TestBaselineSAVEnforcedOnRecovery(t *testing.T) {
 	}
 	blta := BaselineBLTA
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2021), RequireBaseline: &blta, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (a recovered signature must still meet the configured baseline)", rep.Indication, rep.SubIndication)
 	}
 }

@@ -146,8 +146,8 @@ type ValidationReport struct {
 	Chain []*x509.Certificate
 	// BestSignatureTime is the earliest time the signature is proven to have existed (EN 319 102-1
 	// §5.5.3 / §5.5.4): the earliest trusted SignatureTimeStamp generation time, else the current
-	// time. Set only by the §5.5 process (ValidateSignatureLTV); HasBestSignatureTime reports whether
-	// it was populated.
+	// time. Set only by the §5.5 process (Validate with ProcessWithTime); HasBestSignatureTime reports
+	// whether it was populated.
 	BestSignatureTime    time.Time
 	HasBestSignatureTime bool
 	// Detail is a human-readable explanation. It never carries cryptographic secrets (the
@@ -155,20 +155,62 @@ type ValidationReport struct {
 	Detail string
 }
 
-// ValidateSignature runs the EN 319 102-1 Basic Signature validation process (§5.3) over the XAdES
-// signature sigEl: Format Checking (§5.2.2), Identification of the signing certificate (§5.2.3),
-// X.509 Certificate Validation (§5.2.6), Cryptographic Verification (§5.2.7) and Signature
-// Acceptance Validation (§5.2.8), composed via the existing VerifyXAdES path. It always returns a
-// report; the Indication/SubIndication encode the outcome (validation failures are not Go errors).
+// ValidationProcess selects which EN 319 102-1 signature validation process Validate runs. The
+// processes nest, each building on the previous: Basic (§5.3) ⊂ WithTime (§5.5) ⊂ Archival (§5.6).
+type ValidationProcess int
+
+const (
+	// ProcessBasic runs the §5.3 Basic Signature validation process: Format Checking (§5.2.2),
+	// signing-certificate identification (§5.2.3), X.509 Certificate Validation (§5.2.6),
+	// Cryptographic Verification (§5.2.7) and Signature Acceptance Validation (§5.2.8), with
+	// certificate validation at the verifier's current time. The zero value.
+	ProcessBasic ValidationProcess = iota
+	// ProcessWithTime runs the §5.5 process for Signatures with Time and Signatures with Long-Term
+	// Validation Material: it starts from the Basic result and uses best-signature-time — the earliest
+	// time the signature is proven to have existed, from trusted SignatureTimeStamp tokens — to recover
+	// the revocation / expiry / crypto-sunset INDETERMINATE outcomes a proof of existence resolves.
+	ProcessWithTime
+	// ProcessArchival runs the §5.6 process for Signatures providing Long Term Availability and
+	// Integrity of Validation Material: it starts from the §5.5 result and, with the proof-of-existence
+	// set accumulated from TSA-trusted archive timestamps, runs past signature validation.
+	ProcessArchival
+)
+
+// Validate runs the selected EN 319 102-1 signature validation process over the XAdES signature
+// sigEl in doc, returning a ValidationReport whose Indication/SubIndication encode the outcome —
+// validation failures are reported in the status, not as Go errors (the three-valued
+// PASSED/FAILED/INDETERMINATE model is why Validate* return a report while Verify* return an error).
+// Each process starts from the previous one's result (see ValidationProcess): a higher process can
+// RECOVER the recoverable INDETERMINATE outcomes of a lower one (a revocation/expiry/crypto-sunset the
+// signature is proven to predate), but it also applies the additional acceptance checks its tier
+// mandates (e.g. time-stamp delay and timestamp coherence in §5.5), so it is not a pure refinement —
+// a higher process may report INDETERMINATE where the Basic process PASSED.
+func (v *Verifier) Validate(doc *etree.Document, sigEl *etree.Element, process ValidationProcess) *ValidationReport {
+	switch process {
+	case ProcessBasic:
+		return v.validateBasic(doc, sigEl)
+	case ProcessWithTime:
+		return v.validateWithTime(doc, sigEl)
+	case ProcessArchival:
+		return v.validateArchival(doc, sigEl)
+	default:
+		return &ValidationReport{Indication: Indeterminate, Detail: fmt.Sprintf("xmldsig: unknown validation process %d", int(process))}
+	}
+}
+
+// validateBasic runs the EN 319 102-1 Basic Signature validation process (§5.3) over the XAdES
+// signature sigEl: Format Checking (§5.2.2), signing-certificate identification (§5.2.3), X.509
+// Certificate Validation (§5.2.6), Cryptographic Verification (§5.2.7) and Signature Acceptance
+// Validation (§5.2.8), composed over VerifyXAdES. It always returns a report; the
+// Indication/SubIndication encode the outcome (validation failures are not Go errors).
 //
-// This is the Basic-Signature foundation. Scope note: it composes over VerifyXAdES, which also
-// validates any SignatureTimeStamp / archive timestamp / embedded values the signature carries — so
-// for a B-T+ signature a timestamp or value failure currently surfaces conservatively as
-// INDETERMINATE (never a false PASS). The faithful Time/LTV/LTA processes (§5.5/§5.6) — proofs of
-// existence from timestamps, revocation status, and the historical validation time they bring, with
-// their own sub-indications — are layered on in later sub-chunks, where the Basic process becomes a
-// pure building block. Here certificate validation is at the verifier's current time.
-func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
+// It composes over VerifyXAdES, which also validates any SignatureTimeStamp / archive timestamp /
+// embedded values the signature carries — so for a B-T+ signature a timestamp or value failure
+// surfaces conservatively as INDETERMINATE (never a false PASS); the §5.5/§5.6 processes
+// (validateWithTime, validateArchival) recover those with proofs of existence. Certificate
+// validation here is at the verifier's current time. It is the building block behind
+// Validate(…, ProcessBasic).
+func (v *Verifier) validateBasic(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
 	if err := checkVerificationDocument(doc); err != nil {
 		return &ValidationReport{Indication: Failed, SubIndication: FormatFailure, Detail: err.Error()}
 	}
@@ -347,9 +389,9 @@ func (v *Verifier) signatureValidationMaterial(sig *Signature, sigEl *etree.Elem
 	return union, crls, ocsps
 }
 
-// ValidateSignatureLTV runs the EN 319 102-1 §5.5 validation process for Signatures with Time and
+// validateWithTime runs the EN 319 102-1 §5.5 validation process for Signatures with Time and
 // Signatures with Long-Term Validation Material. It starts from the Basic Signature result
-// (ValidateSignature, §5.3 = step 2) and, for the recoverable INDETERMINATE outcomes, uses
+// (validateBasic, §5.3 = step 2) and, for the recoverable INDETERMINATE outcomes, uses
 // best-signature-time — the earliest time the signature is *proven* to have existed, established by
 // the signature's trusted SignatureTimeStamp tokens — to re-judge the certificate's revocation
 // status: a revocation (or suspension) effective only AFTER best-signature-time did not apply when
@@ -364,8 +406,8 @@ func (v *Verifier) signatureValidationMaterial(sig *Signature, sigEl *etree.Elem
 // applyBaselineSAV — TestBaselineSAVEnforcedOnRecovery). A backdated SignatureTimeStamp
 // (best-signature-time before the signing certificate's notBefore) yields FAILED/NOT_YET_VALID via
 // VerifyXAdES's Annex-G.2.2 check (ErrTimestampBeforeIssuance, classifyValidation).
-func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
-	rep := v.ValidateSignature(doc, sigEl)
+func (v *Verifier) validateWithTime(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
+	rep := v.validateBasic(doc, sigEl)
 	// §5.5.4 step 2: only the outcomes a proof of existence can improve are processed further. A
 	// revoked or suspended certificate can recover if the signing is proven to predate the event;
 	// everything else (TOTAL-FAILED, PASSED, the other INDETERMINATE sub-indications) is returned as

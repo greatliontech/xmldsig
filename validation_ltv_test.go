@@ -98,9 +98,9 @@ func TestLTVForbiddenAlgorithmNotRecovered(t *testing.T) {
 			}
 			tamper(t, sigEl)
 			v := &Verifier{Roots: rootsOf(ca), Policy: tc.pol(), Now: fixedNow(tNow)}
-			notPassed(t, "Basic", v.ValidateSignature(doc, sigEl))
-			notPassed(t, "LTV", v.ValidateSignatureLTV(doc, sigEl))
-			notPassed(t, "LTA", v.ValidateSignatureLTA(doc, sigEl))
+			notPassed(t, "Basic", v.Validate(doc, sigEl, ProcessBasic))
+			notPassed(t, "LTV", v.Validate(doc, sigEl, ProcessWithTime))
+			notPassed(t, "LTA", v.Validate(doc, sigEl, ProcessArchival))
 		})
 	}
 }
@@ -121,15 +121,15 @@ func TestLTVForbiddenCertDigestMethodNotRecovered(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)} // strict default policy: SHA-1 not allowed
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication == Passed {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication == Passed {
 		t.Fatalf("Basic unexpectedly PASSED with a SHA-1 CertDigest")
 	}
 	for _, tc := range []struct {
 		name string
 		rep  *ValidationReport
 	}{
-		{"LTV", v.ValidateSignatureLTV(doc, sigEl)},
-		{"LTA", v.ValidateSignatureLTA(doc, sigEl)},
+		{"LTV", v.Validate(doc, sigEl, ProcessWithTime)},
+		{"LTA", v.Validate(doc, sigEl, ProcessArchival)},
 	} {
 		if tc.rep.Indication == Passed {
 			t.Errorf("%s recovered a forbidden SHA-1 CertDigest binding to PASSED: %s/%s", tc.name, tc.rep.Indication, tc.rep.SubIndication)
@@ -166,7 +166,7 @@ func TestForbiddenTimestampC14NRejectedEndToEnd(t *testing.T) {
 	if _, err := allow.VerifyXAdES(doc, sigEl); err != nil {
 		t.Fatalf("control (c14n allowed): VerifyXAdES unexpected error %v", err)
 	}
-	if rep := allow.ValidateSignature(doc, sigEl); rep.Indication != Passed {
+	if rep := allow.Validate(doc, sigEl, ProcessBasic); rep.Indication != Passed {
 		t.Fatalf("control: got %s/%s, want PASSED", rep.Indication, rep.SubIndication)
 	}
 
@@ -178,8 +178,8 @@ func TestForbiddenTimestampC14NRejectedEndToEnd(t *testing.T) {
 	if _, err := deny.VerifyXAdES(doc, sigEl); !errors.Is(err, ErrAlgorithmNotAllowed) {
 		t.Fatalf("forbidden timestamp c14n: VerifyXAdES got %v, want ErrAlgorithmNotAllowed", err)
 	}
-	if rep := deny.ValidateSignature(doc, sigEl); rep.Indication == Passed {
-		t.Fatalf("forbidden timestamp c14n: ValidateSignature must not be PASSED, got %s/%s",
+	if rep := deny.Validate(doc, sigEl, ProcessBasic); rep.Indication == Passed {
+		t.Fatalf("forbidden timestamp c14n: Validate must not be PASSED, got %s/%s",
 			rep.Indication, rep.SubIndication)
 	}
 }
@@ -262,10 +262,10 @@ func TestLTVRecoversRevokedAfterTimestamp(t *testing.T) {
 	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tEarly, 0), time.Unix(tMid, 0))
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
 
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("basic: got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
-	rep := v.ValidateSignatureLTV(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
@@ -282,7 +282,7 @@ func TestLTVRecoversRevokedAfterTimestampRequireRevocation(t *testing.T) {
 	// future-thisUpdate guard this returned INDETERMINATE/TRY_LATER.)
 	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tEarly, 0), time.Unix(tMid, 0))
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, RequireRevocation: true, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV+RequireRevocation: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -293,7 +293,7 @@ func TestLTVKeepsRevokedBeforeTimestamp(t *testing.T) {
 	// (§5.5.4 step 4)a)b).
 	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tMid, 0), time.Unix(tEarly, 0))
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
-	rep := v.ValidateSignatureLTV(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
@@ -305,7 +305,7 @@ func TestLTVNoRecoveryWithoutTrustedTimestamp(t *testing.T) {
 	// validated, so the present timestamp is reported as a signature constraint failure rather than
 	// silently removed from the proof set.
 	v := &Verifier{Roots: roots, TSARoots: nil, Now: fixedNow(tNow)}
-	rep := v.ValidateSignatureLTV(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("no TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
@@ -319,7 +319,7 @@ func TestLTVRevokedSignatureWithoutTimestampNotRecovered(t *testing.T) {
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	tsa := newTestTSA(t)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("no timestamp: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
 	}
 }
@@ -330,7 +330,7 @@ func TestLTVFutureTimestampDoesNotRecover(t *testing.T) {
 	// current time (tNow), so the future token cannot mask the revocation: stays REVOKED.
 	doc, sigEl, roots, tsaRoots := btLtRevoked(t, time.Unix(tLate, 0), time.Unix(tMid, 0))
 	v := &Verifier{Roots: roots, TSARoots: tsaRoots, Now: fixedNow(tNow)}
-	rep := v.ValidateSignatureLTV(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("future timestamp: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
 	}
@@ -355,7 +355,7 @@ func TestLTVPassedReportsBestSignatureTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	rep := v.ValidateSignatureLTV(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Passed {
 		t.Fatalf("clean B-T: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
@@ -373,7 +373,7 @@ func TestLTVNonRecoverableReturnedUnchanged(t *testing.T) {
 	// Tamper with the signed content so the reference digest no longer matches.
 	doc.Root().SelectElement("content").SetText("tampered")
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
-	rep := v.ValidateSignatureLTV(doc, sigEl)
+	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Failed || rep.SubIndication != HashFailure {
 		t.Fatalf("tampered: got %s/%s, want TOTAL-FAILED/HASH_FAILURE", rep.Indication, rep.SubIndication)
 	}
@@ -403,10 +403,10 @@ func TestLTVRecoversRevokedIntermediateAfterTimestamp(t *testing.T) {
 	crl := revokingCRL(t, root, rootKey, time.Unix(tMid, 0), time.Unix(revFuture, 0), inter.SerialNumber)
 	extendLTWith(t, doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}, CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(root), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedCANoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != RevokedCANoPOE {
 		t.Fatalf("basic: got %s/%s, want INDETERMINATE/REVOKED_CA_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -423,10 +423,10 @@ func TestLTVRecoversRevokedByOCSPAfterTimestamp(t *testing.T) {
 	}
 	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{revokedOCSPAt(t, ca, caKey, leaf.SerialNumber, time.Unix(tMid, 0))}})
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("basic: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -442,10 +442,10 @@ func TestLTVRecoversSuspendedAfterTimestamp(t *testing.T) {
 	}
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{holdingCRL(t, ca, caKey, time.Unix(tMid, 0), leaf.SerialNumber)}})
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
 		t.Fatalf("basic: got %s/%s, want INDETERMINATE/TRY_LATER (suspended)", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
@@ -463,10 +463,10 @@ func TestLTVRecoversStaleThenFreshRequireRevocation(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(tStaleThis, 0), time.Unix(tStaleNext, 0)) // covers issuer, revokes nothing
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, RequireRevocation: true, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
+	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
 		t.Fatalf("basic: got %s/%s, want INDETERMINATE/TRY_LATER (stale)", rep.Indication, rep.SubIndication)
 	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("LTV: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }

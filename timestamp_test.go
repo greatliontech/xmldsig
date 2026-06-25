@@ -264,7 +264,7 @@ func TestRecoveredSignatureStillRejectsBadTimestamp(t *testing.T) {
 	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).AddChild(buildXAdESTimeStamp("SignatureTimeStamp", nil, AlgExcC14N, badToken))
 	crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
-	rep := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}).ValidateSignatureLTV(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}).Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication == Passed || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("bad present timestamp must block recovery; got %s/%s (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}

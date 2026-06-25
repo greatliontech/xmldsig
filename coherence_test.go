@@ -28,7 +28,7 @@ func TestTimestampCoherence(t *testing.T) {
 			t.Fatal(err)
 		}
 		v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: func() time.Time { return time.Unix(tContent+1000000, 0) }}
-		return v.ValidateSignatureLTV(doc, sigEl)
+		return v.Validate(doc, sigEl, ProcessWithTime)
 	}
 
 	// SignatureTimeStamp BEFORE the content timestamp → incoherent.

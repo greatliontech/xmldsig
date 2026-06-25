@@ -28,7 +28,7 @@ func TestTimeStampDelay(t *testing.T) {
 		policy := DefaultPolicy()
 		policy.TimeStampDelay = delay
 		v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: policy, Now: func() time.Time { return signingTime.Add(48 * time.Hour) }}
-		rep := v.ValidateSignatureLTV(doc, sigEl)
+		rep := v.Validate(doc, sigEl, ProcessWithTime)
 		if wantPassed {
 			if rep.Indication != Passed {
 				t.Errorf("timestamp at +%v: got %s/%s, want TOTAL-PASSED (detail: %s)", tsOffset, rep.Indication, rep.SubIndication, rep.Detail)
@@ -59,7 +59,7 @@ func TestTimeStampDelayNoSigningTime(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.TimeStampDelay = time.Hour
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: policy, Now: func() time.Time { return time.Unix(1700000000+48*3600, 0) }}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("timestamp + delay + no SigningTime: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
 }
@@ -77,7 +77,7 @@ func TestTimeStampDelayNotAppliedWithoutTimestamp(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.TimeStampDelay = time.Hour
 	v := &Verifier{Roots: rootsOf(ca), Policy: policy, Now: func() time.Time { return time.Unix(1700000000+48*3600, 0) }}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Passed {
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Passed {
 		t.Fatalf("B-B + configured delay (no timestamp): got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }

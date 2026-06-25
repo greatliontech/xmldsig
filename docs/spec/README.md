@@ -122,9 +122,16 @@ type Canonicalizer interface {
 type Signer struct { /* key, cert chain, c14n, digest+sig algs, packaging, xades opts */ }
 func (s *Signer) Sign(doc *etree.Document, opts ...Option) error
 
-// Verifying
+// Verifying — two surfaces over the same trust core:
+//   Verify*   → (*Result, error)        boolean/error contract (XML-DSig + XAdES)
+//   Validate* → *ValidationReport        EN 319 102-1 three-valued PASSED/FAILED/INDETERMINATE
 type Verifier struct { /* trust roots, allowed algorithms, time source, revocation policy */ }
 func (v *Verifier) Verify(doc *etree.Document) (*Result, error)
+
+// One Validate entry point selects the EN 319 102-1 process (§5.3 / §5.5 / §5.6) via an argument,
+// rather than three near-identical methods:
+func (v *Verifier) Validate(doc *etree.Document, sigEl *etree.Element, process ValidationProcess) *ValidationReport
+// ValidationProcess: ProcessBasic (§5.3) ⊂ ProcessWithTime (§5.5) ⊂ ProcessArchival (§5.6)
 ```
 
 The concrete API is settled chunk by chunk; this block only fixes the top-level entry points.

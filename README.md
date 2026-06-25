@@ -118,7 +118,7 @@ For a status-based result rather than a Go error, use the validation process. It
 
 ```go
 verifier := &xmldsig.Verifier{Roots: roots}
-report := verifier.ValidateSignature(doc, sig)
+report := verifier.Validate(doc, sig, xmldsig.ProcessBasic)
 switch report.Indication {
 case xmldsig.Passed:
 	// the signature is valid and meets the policy
@@ -129,13 +129,18 @@ default:
 }
 ```
 
-Three entry points cover the standard processes.
+A single `Validate` entry point selects the standard process via a `ValidationProcess` argument.
 
-- `ValidateSignature` runs the Basic Signature validation process (clause 5.3).
-- `ValidateSignatureLTV` runs the Validation with Time process (clause 5.5), recovering an expired or
+- `ProcessBasic` runs the Basic Signature validation process (clause 5.3).
+- `ProcessWithTime` runs the Validation with Time process (clause 5.5), recovering an expired or
   revoked status through the best signature time established by trusted timestamps.
-- `ValidateSignatureLTA` runs the Validation with Archival Data process (clause 5.6), using the proof
+- `ProcessArchival` runs the Validation with Archival Data process (clause 5.6), using the proof
   of existence chain from archive timestamps.
+
+Each process starts from the previous one's result, so a higher process can *recover* the recoverable
+indeterminate outcomes of a lower one — but it also applies the additional acceptance checks its
+clause mandates (e.g. the time-stamp delay and timestamp coherence of clause 5.5), so a higher
+process may report indeterminate where Basic passed.
 
 Set `Verifier.TSARoots` to anchor timestamp certificates; timestamp-bearing signatures fail closed
 when those roots are not configured. Set `Verifier.CRLs` and `Verifier.OCSPResponses` to supply

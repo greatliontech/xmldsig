@@ -918,16 +918,17 @@ func ltaRecoverable(sub SubIndication) bool {
 	}
 }
 
-// ValidateSignatureLTA runs the EN 319 102-1 §5.6 validation process for Signatures providing Long
+// validateArchival runs the EN 319 102-1 §5.6 validation process for Signatures providing Long
 // Term Availability and Integrity of Validation Material. It starts from the §5.5 result
-// (ValidateSignatureLTV) and, when that is an INDETERMINATE outcome a proof of existence can resolve,
+// (validateWithTime) and, when that is an INDETERMINATE outcome a proof of existence can resolve,
 // builds a POE set from the signature's TSA-trusted archive timestamps and runs past signature
 // validation (§5.6.2.4) — recovering, in particular, a signature whose signing certificate has expired
 // but which is proven (by the archive-timestamp POE chain plus historical revocation data) to have
 // been valid and non-revoked while it still existed. It never turns a TOTAL-FAILED, or a
-// non-recoverable INDETERMINATE, into TOTAL-PASSED.
-func (v *Verifier) ValidateSignatureLTA(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
-	rep := v.ValidateSignatureLTV(doc, sigEl) // §5.6.3 step 3 = the §5.5 process
+// non-recoverable INDETERMINATE, into TOTAL-PASSED. It is the building block behind
+// Validate(…, ProcessArchival).
+func (v *Verifier) validateArchival(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
+	rep := v.validateWithTime(doc, sigEl) // §5.6.3 step 3 = the §5.5 process
 	if rep.Indication == Passed {
 		return rep // §5.6.3 step 3: PASSED with no constraint mandating LTA-attribute validation
 	}

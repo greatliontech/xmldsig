@@ -154,7 +154,7 @@ func TestRevocationLeafRevokedByCRL(t *testing.T) {
 	doc, sigEl, ca, caKey, leaf := besWithCA(t)
 	crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
-	rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Errorf("got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
 	}
@@ -163,7 +163,7 @@ func TestRevocationLeafRevokedByCRL(t *testing.T) {
 func TestRevocationLeafRevokedByOCSP(t *testing.T) {
 	doc, sigEl, ca, caKey, leaf := besWithCA(t)
 	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{revokedOCSP(t, ca, caKey, leaf.SerialNumber)}})
-	rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Errorf("got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
 	}
@@ -180,7 +180,7 @@ func TestRevocationCARevoked(t *testing.T) {
 	}
 	crl := revokingCRL(t, root, rootKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), inter.SerialNumber) // root revokes the intermediate
 	extendLTWith(t, doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}, CRLs: [][]byte{crl}})
-	rep := (&Verifier{Roots: rootsOf(root)}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(root)}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Indeterminate || rep.SubIndication != RevokedCANoPOE {
 		t.Errorf("got %s/%s, want INDETERMINATE/REVOKED_CA_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
@@ -194,7 +194,7 @@ func TestRevocationForgedCRLIgnored(t *testing.T) {
 	attacker, attackerKey := testCA(t) // same Subject CN "Test CA", different key
 	forged := revokingCRL(t, attacker, attackerKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{forged}})
-	rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Passed {
 		t.Errorf("a forged (wrong-key) revoking CRL must be ignored; got %s/%s", rep.Indication, rep.SubIndication)
 	}
@@ -207,7 +207,7 @@ func TestRevocationForgedOCSPIgnored(t *testing.T) {
 	attacker, attackerKey := testCA(t) // same Subject CN, different key
 	forged := revokedOCSP(t, attacker, attackerKey, leaf.SerialNumber)
 	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{forged}})
-	rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Passed {
 		t.Errorf("a forged (wrong-key) OCSP response must be ignored; got %s/%s", rep.Indication, rep.SubIndication)
 	}
@@ -219,7 +219,7 @@ func TestRevocationDelegatedResponderRequiresEKU(t *testing.T) {
 	doc, sigEl, ca, caKey, leaf := besWithCA(t)
 	bad, badKey := ocspResponder(t, ca, caKey, false) // no OCSPSigning EKU
 	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{signedOCSP(t, ca, bad, badKey, leaf.SerialNumber, ocsp.Revoked)}})
-	if rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl); rep.Indication != Passed {
+	if rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic); rep.Indication != Passed {
 		t.Errorf("non-OCSPSigning responder must be ignored; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 
@@ -227,7 +227,7 @@ func TestRevocationDelegatedResponderRequiresEKU(t *testing.T) {
 	doc2, sig2, ca2, ca2Key, leaf2 := besWithCA(t)
 	good, goodKey := ocspResponder(t, ca2, ca2Key, true)
 	extendLTWith(t, doc2, sig2, &ValidationData{OCSPResponses: [][]byte{signedOCSP(t, ca2, good, goodKey, leaf2.SerialNumber, ocsp.Revoked)}})
-	if rep := (&Verifier{Roots: rootsOf(ca2)}).ValidateSignature(doc2, sig2); rep.SubIndication != RevokedNoPOE {
+	if rep := (&Verifier{Roots: rootsOf(ca2)}).Validate(doc2, sig2, ProcessBasic); rep.SubIndication != RevokedNoPOE {
 		t.Errorf("OCSPSigning responder should be honoured; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 }
@@ -238,7 +238,7 @@ func TestRevocationDelegatedResponderMustBeValid(t *testing.T) {
 	expired, expiredKey := ocspResponderWithValidity(t, ca, caKey, true, time.Unix(0, 0), time.Unix(revStaleU, 0))
 	freshGood := signedOCSPAt(t, ca, expired, expiredKey, leaf.SerialNumber, ocsp.Good, time.Unix(tNow, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{leafRevoked}, OCSPResponses: [][]byte{freshGood}})
-	if rep := (&Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}).ValidateSignature(doc, sigEl); rep.SubIndication != RevokedNoPOE {
+	if rep := (&Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}).Validate(doc, sigEl, ProcessBasic); rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("expired delegated responder must be ignored so CRL revocation wins; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 }
@@ -250,7 +250,7 @@ func TestRevocationDelegatedResponderMustNotBeRevoked(t *testing.T) {
 	responderRevoked := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), responder.SerialNumber)
 	freshGood := signedOCSPAt(t, ca, responder, responderKey, leaf.SerialNumber, ocsp.Good, time.Unix(tNow, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{leafRevoked, responderRevoked}, OCSPResponses: [][]byte{freshGood}})
-	if rep := (&Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}).ValidateSignature(doc, sigEl); rep.SubIndication != RevokedNoPOE {
+	if rep := (&Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}).Validate(doc, sigEl, ProcessBasic); rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("revoked delegated responder must be ignored so CRL revocation wins; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 }
@@ -265,7 +265,7 @@ func TestRevocationOnHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{der}})
-	if rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
+	if rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != TryLater {
 		t.Errorf("on-hold: got %s/%s, want INDETERMINATE/TRY_LATER", rep.Indication, rep.SubIndication)
 	}
 }
@@ -277,7 +277,7 @@ func TestRevocationLatestInstanceWins(t *testing.T) {
 	oldGood := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0))                          // 2020, revokes nothing
 	newRevoked := revokingCRL(t, ca, caKey, time.Unix(1700000000, 0), time.Unix(revFuture, 0), leaf.SerialNumber) // 2023, revokes leaf
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{oldGood, newRevoked}})
-	if rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl); rep.SubIndication != RevokedNoPOE {
+	if rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic); rep.SubIndication != RevokedNoPOE {
 		t.Errorf("newer revoked CRL must win over older good; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 }
@@ -311,7 +311,7 @@ func TestRevocationTimeAware(t *testing.T) {
 
 func TestRevocationRequireNoData(t *testing.T) {
 	doc, sigEl, ca, _, _ := besWithCA(t)
-	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Indeterminate || rep.SubIndication != TryLater {
 		t.Errorf("RequireRevocation with no data: got %s/%s, want INDETERMINATE/TRY_LATER", rep.Indication, rep.SubIndication)
 	}
@@ -321,7 +321,7 @@ func TestRevocationGoodFreshSatisfiesRequire(t *testing.T) {
 	doc, sigEl, ca, caKey, _ := besWithCA(t)
 	crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0)) // covers the leaf's issuer, revokes nothing, fresh
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
-	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Passed {
 		t.Errorf("good fresh CRL should satisfy RequireRevocation; got %s/%s (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
@@ -331,12 +331,12 @@ func TestRevocationStaleRequired(t *testing.T) {
 	doc, sigEl, ca, caKey, _ := besWithCA(t)
 	stale := revokingCRL(t, ca, caKey, time.Unix(900000000, 0), time.Unix(revStaleU, 0)) // thisUpdate 2001-ish, nextUpdate 2001 ⇒ both past ⇒ stale
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{stale}})
-	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: rootsOf(ca), RequireRevocation: true}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Indeterminate || rep.SubIndication != TryLater {
 		t.Errorf("stale CRL with RequireRevocation: got %s/%s, want INDETERMINATE/TRY_LATER", rep.Indication, rep.SubIndication)
 	}
 	// Without RequireRevocation, stale data does not downgrade.
-	if rep := (&Verifier{Roots: rootsOf(ca)}).ValidateSignature(doc, sigEl); rep.Indication != Passed {
+	if rep := (&Verifier{Roots: rootsOf(ca)}).Validate(doc, sigEl, ProcessBasic); rep.Indication != Passed {
 		t.Errorf("stale CRL without RequireRevocation: got %s/%s, want TOTAL-PASSED", rep.Indication, rep.SubIndication)
 	}
 }

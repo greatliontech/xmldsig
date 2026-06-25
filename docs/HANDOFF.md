@@ -22,8 +22,8 @@ conversational decisions not otherwise written down.
 - **Chunk 17 — full EN 319 102-1 SVA, IN PROGRESS.** User chose the *faithful* model (status
   taxonomy PASSED/FAILED/INDETERMINATE + sub-indications + ValidationReport + the §5.3/§5.5/§5.6
   processes), decomposed into 17a–e (see `plan.md`). **17a done** (`a5f16ba`): status model
-  (`validation.go`) + `ValidateSignature` = the §5.3 Basic Signature validation process over the
-  existing verify path, mapping outcomes to sub-indications. EN 319 102-1 V1.4.1 vendored at
+  (`validation.go`) + the §5.3 Basic Signature validation process (`Validate` with `ProcessBasic`)
+  over the existing verify path, mapping outcomes to sub-indications. EN 319 102-1 V1.4.1 vendored at
   `docs/refs/en-319102-1-v141.txt`.
 - **17b — X.509 validation (§5.2.6) + revocation (§5.2.5).**
   - **17b.1 done** (`ca58d9f`): split `resolveKey` → `extractSigningKey` + `validateChain`; `verify`
@@ -38,9 +38,9 @@ conversational decisions not otherwise written down.
     SigningCertificate binding + X-timestamp imprint (chunk 14) + authentic revocation (17b.2);
     rationale promoted into `validateRefValueConsistency`'s doc-comment.
 - **17c done** (Time/LTV §5.5 + POE): 17c.1 (`200f4f0`) time-parameterized the chain/revocation
-  checks; 17c.2 (`50728eb`) landed `ValidateSignatureLTV` (the §5.5 process — best-signature-time
+  checks; 17c.2 (`50728eb`) landed the §5.5 process (`Validate` with `ProcessWithTime` — best-signature-time
   recovery of REVOKED_*/TRY_LATER). The deferred §5.5 sub-steps have all since landed.
-- **17d done** (LTA §5.6): `ValidateSignatureLTA` (`lta.go`) — POE set from TSA-trusted archive
+- **17d done** (LTA §5.6): the §5.6 process (`Validate` with `ProcessArchival`, `lta.go`) — POE set from TSA-trusted archive
   timestamps (POE extraction §5.6.2.3), past certificate validation (§5.6.2.1) + validation-time
   sliding (§5.6.2.2 shell model), past signature validation (§5.6.2.4). Recovers an EXPIRED signing
   cert (OUT_OF_BOUNDS_NO_POE → PASSED) via the archive-timestamp POE chain + historical revocation;

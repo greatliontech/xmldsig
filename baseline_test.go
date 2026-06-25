@@ -189,7 +189,7 @@ func TestCheckBaselineInvalidLevel(t *testing.T) {
 	}
 	// And through the verifier (RequireBaseline) it surfaces as a constraint failure, not a panic.
 	bad := BaselineLevel(99)
-	rep := (&Verifier{Roots: roots, RequireBaseline: &bad}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{Roots: roots, RequireBaseline: &bad}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Errorf("invalid RequireBaseline level: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
@@ -199,12 +199,12 @@ func TestRequireBaselineFeedsSAV(t *testing.T) {
 	// A B-T requirement on a B-B signature (no SignatureTimeStamp) is a §5.2.8 SAV failure.
 	bb, sigBB, rootsBB, _ := baselineSig(t, BaselineBB)
 	bt := BaselineBT
-	if rep := (&Verifier{Roots: rootsBB, RequireBaseline: &bt}).ValidateSignature(bb, sigBB); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+	if rep := (&Verifier{Roots: rootsBB, RequireBaseline: &bt}).Validate(bb, sigBB, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Errorf("RequireBaseline B-T on a B-B signature: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
 	// A B-T signature satisfies the same requirement.
 	doc, sigBT, roots, tsaRoots := baselineSig(t, BaselineBT)
-	if rep := (&Verifier{Roots: roots, TSARoots: tsaRoots, RequireBaseline: &bt}).ValidateSignature(doc, sigBT); rep.Indication != Passed {
+	if rep := (&Verifier{Roots: roots, TSARoots: tsaRoots, RequireBaseline: &bt}).Validate(doc, sigBT, ProcessBasic); rep.Indication != Passed {
 		t.Errorf("RequireBaseline B-T on a B-T signature: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }

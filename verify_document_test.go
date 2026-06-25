@@ -61,9 +61,9 @@ func TestXAdESEntryPointsRejectDirectEtreeOverLimit(t *testing.T) {
 	if _, err := (&Verifier{}).VerifyXAdES(doc, sigEl); !errors.Is(err, ErrTraversalLimit) {
 		t.Fatalf("VerifyXAdES on over-deep direct etree document got %v, want ErrTraversalLimit", err)
 	}
-	rep := (&Verifier{}).ValidateSignature(doc, sigEl)
+	rep := (&Verifier{}).Validate(doc, sigEl, ProcessBasic)
 	if rep.Indication != Failed || rep.SubIndication != FormatFailure || !strings.Contains(rep.Detail, ErrTraversalLimit.Error()) {
-		t.Fatalf("ValidateSignature on over-deep direct etree document got %s/%s (%q), want FAILED/FORMAT_FAILURE with ErrTraversalLimit", rep.Indication, rep.SubIndication, rep.Detail)
+		t.Fatalf("Validate on over-deep direct etree document got %s/%s (%q), want FAILED/FORMAT_FAILURE with ErrTraversalLimit", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 }
 
