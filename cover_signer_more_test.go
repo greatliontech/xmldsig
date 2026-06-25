@@ -234,13 +234,13 @@ func sgcovBESSig(t *testing.T, doc *etree.Document) *etree.Element {
 	return sigEl
 }
 
-// TestSgcovExtendTNilTSA covers extendT's TSA-nil guard (extend.go:124): LevelT without a TSA
+// TestSgcovExtendTNilTSA covers extendT's TSA-nil guard (extend.go:124): ExtendT without a TSA
 // client must be rejected, never silently producing no timestamp.
 func TestSgcovExtendTNilTSA(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl := sgcovBESSig(t, doc)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{}); err == nil {
-		t.Fatal("LevelT extend succeeded with no TSA client")
+	if err := ExtendT(doc, sigEl, nil, ExtendTOptions{}); err == nil {
+		t.Fatal("ExtendT extend succeeded with no TSA client")
 	}
 }
 
@@ -252,10 +252,9 @@ func TestSgcovExtendTNilTSA(t *testing.T) {
 func TestSgcovExtendTUnsupportedImprintDigest(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl := sgcovBESSig(t, doc)
-	opts := ExtendOptions{TSA: newTestTSA(t), ImprintDigest: "urn:sgcov:no-such-digest"}
-	err := Extend(doc, sigEl, LevelT, opts)
+	err := ExtendT(doc, sigEl, newTestTSA(t), ExtendTOptions{ImprintDigest: "urn:sgcov:no-such-digest"})
 	if err == nil {
-		t.Fatal("LevelT extend succeeded with an unsupported imprint digest")
+		t.Fatal("ExtendT succeeded with an unsupported imprint digest")
 	}
 	if !strings.Contains(err.Error(), "unsupported imprint digest") {
 		t.Errorf("error = %q, want the imprintHash unsupported-digest rejection", err)
@@ -271,8 +270,8 @@ func TestSgcovExtendTUnsupportedImprintDigest(t *testing.T) {
 func TestSgcovExtendTTSAFailure(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl := sgcovBESSig(t, doc)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: sgcovFailTSA{}}); err == nil {
-		t.Fatal("LevelT extend succeeded despite a failing TSA")
+	if err := ExtendT(doc, sigEl, sgcovFailTSA{}, ExtendTOptions{}); err == nil {
+		t.Fatal("ExtendT succeeded despite a failing TSA")
 	}
 	// No SignatureTimeStamp must have been added on failure.
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")

@@ -29,12 +29,11 @@ func ltSigner(t *testing.T) (doc *etree.Document, sigEl *etree.Element, roots *x
 func TestXAdESExtendLTRoundTrip(t *testing.T) {
 	doc, sigEl, roots, ca, crlDER, ocspDER, leaf := ltSigner(t)
 
-	opts := ExtendOptions{ValidationData: &ValidationData{
+	if err := ExtendLT(doc, sigEl, &ValidationData{
 		Certificates:  []*x509.Certificate{ca},
 		CRLs:          [][]byte{crlDER},
 		OCSPResponses: [][]byte{ocspDER},
-	}}
-	if err := Extend(doc, sigEl, LevelLT, opts); err != nil {
+	}); err != nil {
 		t.Fatalf("extend LT: %v", err)
 	}
 
@@ -60,21 +59,21 @@ func TestXAdESExtendLTRoundTrip(t *testing.T) {
 
 func TestXAdESExtendLTRequiresData(t *testing.T) {
 	doc, sigEl, _, _, _, _, _ := ltSigner(t)
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{}); err == nil {
-		t.Error("LevelLT with no ValidationData should error")
+	if err := ExtendLT(doc, sigEl, nil); err == nil {
+		t.Error("ExtendLT with no ValidationData should error")
 	}
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{}}); err == nil {
-		t.Error("LevelLT with empty ValidationData should error")
+	if err := ExtendLT(doc, sigEl, &ValidationData{}); err == nil {
+		t.Error("ExtendLT with empty ValidationData should error")
 	}
 }
 
 func TestXAdESExtendLTRejectsMalformedBuildInput(t *testing.T) {
 	// INV-XADES-VALUE-WELLFORMED, build side: a non-DER CRL/OCSP must not be embedded.
 	doc, sigEl, _, _, _, _, _ := ltSigner(t)
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{CRLs: [][]byte{[]byte("not a crl")}}}); err == nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{CRLs: [][]byte{[]byte("not a crl")}}); err == nil {
 		t.Error("embedding a malformed CRL should error")
 	}
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{OCSPResponses: [][]byte{[]byte("not an ocsp")}}}); err == nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{OCSPResponses: [][]byte{[]byte("not an ocsp")}}); err == nil {
 		t.Error("embedding a malformed OCSP response should error")
 	}
 }
@@ -92,7 +91,7 @@ func TestXAdESValueWellformedOnVerify(t *testing.T) {
 	// INV-XADES-VALUE-WELLFORMED, verify side: a value element whose base64 is not a DER object of
 	// its declared type is rejected.
 	doc, sigEl, roots, ca, _, _, _ := ltSigner(t)
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{ca}}}); err != nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{ca}}); err != nil {
 		t.Fatal(err)
 	}
 	cv := xadesChild(ltUSP(t, sigEl), "CertificateValues")
@@ -117,10 +116,10 @@ func TestXAdESRefValueConsistency(t *testing.T) {
 			return []*x509.Certificate{ca}, [][]byte{crlDER}, [][]byte{ocspDER}
 		}
 		c, cr, o := material()
-		if err := Extend(doc, sigEl, LevelC, ExtendOptions{CompleteRefs: &CompleteRefs{Certificates: c, CRLs: cr, OCSPResponses: o}}); err != nil {
+		if err := ExtendC(doc, sigEl, &CompleteRefs{Certificates: c, CRLs: cr, OCSPResponses: o}, ExtendCOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: c, CRLs: cr, OCSPResponses: o}}); err != nil {
+		if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: c, CRLs: cr, OCSPResponses: o}); err != nil {
 			t.Fatal(err)
 		}
 		return doc, sigEl, roots

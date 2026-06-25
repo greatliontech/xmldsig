@@ -12,7 +12,7 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
-// CompleteRefs configures XAdES-C (Extend LevelC): references to the CA certificates and the
+// CompleteRefs configures XAdES-C (ExtendC): references to the CA certificates and the
 // revocation data (CRLs / OCSP responses) that validate the signing certificate's chain. These
 // are unsigned properties; they store digests and identifiers (the values themselves land in
 // X-L). The caller supplies the chain and revocation material (fetching lands with X-L).
@@ -115,13 +115,13 @@ func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef,
 
 // extendC adds the XAdES-C unsigned properties: CompleteCertificateRefs and
 // CompleteRevocationRefs.
-func extendC(qp *etree.Element, opts ExtendOptions) error {
+func extendC(qp *etree.Element, opts extendConfig) error {
 	cr := opts.CompleteRefs
 	if cr == nil {
-		return fmt.Errorf("xmldsig: LevelC requires ExtendOptions.CompleteRefs")
+		return fmt.Errorf("xmldsig: ExtendC requires non-nil refs")
 	}
 	if len(cr.Certificates) == 0 && len(cr.CRLs) == 0 && len(cr.OCSPResponses) == 0 {
-		return fmt.Errorf("xmldsig: LevelC needs certificate and/or revocation references")
+		return fmt.Errorf("xmldsig: ExtendC needs certificate and/or revocation references")
 	}
 	usp := ensureUnsignedSignatureProperties(qp)
 	if len(cr.Certificates) > 0 {

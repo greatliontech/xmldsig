@@ -157,7 +157,7 @@ func TestForbiddenTimestampC14NRejectedEndToEnd(t *testing.T) {
 	tsa.now = time.Unix(tEarly, 0)
 	// The SignatureTimeStamp is canonicalized with C14N 1.1 — recognized, but not the exclusive
 	// default the SignedInfo/references use.
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa, Canonicalization: AlgC14N11}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{Canonicalization: AlgC14N11}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -232,7 +232,7 @@ func btLtRevoked(t *testing.T, tsTime, revTime time.Time) (*etree.Document, *etr
 	}
 	tsa := newTestTSA(t)
 	tsa.now = tsTime
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatalf("extend T: %v", err)
 	}
 	crl := revokingCRL(t, ca, caKey, revTime, time.Unix(revFuture, 0), leaf.SerialNumber)
@@ -351,7 +351,7 @@ func TestLTVPassedReportsBestSignatureTime(t *testing.T) {
 	}
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(tEarly, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
@@ -397,7 +397,7 @@ func TestLTVRecoversRevokedIntermediateAfterTimestamp(t *testing.T) {
 	}
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(tEarly, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	crl := revokingCRL(t, root, rootKey, time.Unix(tMid, 0), time.Unix(revFuture, 0), inter.SerialNumber)
@@ -418,7 +418,7 @@ func TestLTVRecoversRevokedByOCSPAfterTimestamp(t *testing.T) {
 	doc, sigEl, ca, caKey, leaf := besWithCA(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(tEarly, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{revokedOCSPAt(t, ca, caKey, leaf.SerialNumber, time.Unix(tMid, 0))}})
@@ -437,7 +437,7 @@ func TestLTVRecoversSuspendedAfterTimestamp(t *testing.T) {
 	doc, sigEl, ca, caKey, leaf := besWithCA(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(tEarly, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{holdingCRL(t, ca, caKey, time.Unix(tMid, 0), leaf.SerialNumber)}})
@@ -457,7 +457,7 @@ func TestLTVRecoversStaleThenFreshRequireRevocation(t *testing.T) {
 	doc, sigEl, ca, caKey, _ := besWithCA(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(tEarly, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	crl := revokingCRL(t, ca, caKey, time.Unix(tStaleThis, 0), time.Unix(tStaleNext, 0)) // covers issuer, revokes nothing

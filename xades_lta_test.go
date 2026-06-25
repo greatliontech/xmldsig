@@ -29,7 +29,7 @@ func ltaSigner(t *testing.T) (doc *etree.Document, sigEl *etree.Element, roots *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatalf("extend T: %v", err)
 	}
 	return doc, sigEl, roots, tsa, ca, leaf, crlDER, ocspDER
@@ -39,13 +39,12 @@ func TestXAdESExtendLTARoundTrip(t *testing.T) {
 	doc, sigEl, roots, tsa, ca, _, crlDER, ocspDER := ltaSigner(t)
 
 	// Embed B-LT signer values and B-LTA timestamp-validation values, then the archive timestamp.
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{ca}}}); err != nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{ca}}); err != nil {
 		t.Fatal(err)
 	}
-	opts := ExtendOptions{TSA: tsa, TimeStampValidationData: &ValidationData{
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{TimeStampValidationData: &ValidationData{
 		Certificates: []*x509.Certificate{tsa.caCert, tsa.cert}, CRLs: [][]byte{crlDER}, OCSPResponses: [][]byte{ocspDER},
-	}}
-	if err := Extend(doc, sigEl, LevelLTA, opts); err != nil {
+	}}); err != nil {
 		t.Fatalf("extend LTA: %v", err)
 	}
 
@@ -157,7 +156,7 @@ func TestXAdESArchiveTimeStampChaining(t *testing.T) {
 	// each one's imprint over the prefix ending at that timestamp (not the whole, post-second set).
 	doc, sigEl, roots, tsa, _, _, _, _ := ltaSigner(t)
 	for i := 0; i < 2; i++ {
-		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+		if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 			t.Fatalf("extend LTA #%d: %v", i+1, err)
 		}
 	}
@@ -186,10 +185,10 @@ func TestXAdESArchiveTimeStampCoversUnsignedProperty(t *testing.T) {
 	// Substituting an embedded CertificateValues certificate (still well-formed, no C refs to fail)
 	// after the archive timestamp must break it.
 	doc, sigEl, roots, tsa, ca, leaf, _, _ := ltaSigner(t)
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{ca}}}); err != nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{ca}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err != nil {
@@ -214,7 +213,7 @@ func TestXAdESArchiveTimeStampCoversObject(t *testing.T) {
 	obj.CreateAttr(attrID, "extra-obj")
 	obj.SetText("original payload")
 
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err != nil {

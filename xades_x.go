@@ -7,7 +7,7 @@ import (
 	"github.com/beevik/etree"
 )
 
-// XTimeStamp selects the XAdES-X timestamp variant (Extend LevelX, EN 319 132-1 §5.1.4 / §6).
+// XTimeStamp selects the XAdES-X timestamp variant (ExtendX, EN 319 132-1 §5.1.4 / §6).
 type XTimeStamp int
 
 const (
@@ -112,12 +112,12 @@ func uspHasReferences(usp *etree.Element, covered []string) bool {
 }
 
 // extendX adds an XAdES-X timestamp over the certificate/revocation references: the V1
-// SigAndRefsTimeStamp / RefsOnlyTimeStamp (TS 101 903 §7.5) or, with ExtendOptions.UseV2, the V2
+// SigAndRefsTimeStamp / RefsOnlyTimeStamp (TS 101 903 §7.5) or, with ExtendXOptions.UseV2, the V2
 // forms SigAndRefsTimeStampV2 / RefsOnlyTimeStampV2 (EN 319 132-1 §A.1.5, xadesv141). The signature
 // must already carry the references the chosen form covers (XAdES-C). Not-distributed (implicit) case.
-func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) error {
+func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig) error {
 	if opts.TSA == nil {
-		return errors.New("xmldsig: LevelX requires a TSA client (ExtendOptions.TSA)")
+		return errors.New("xmldsig: ExtendX requires a non-nil TSA client")
 	}
 	sig, err := ParseSignature(sigEl)
 	if err != nil {
@@ -154,7 +154,7 @@ func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) 
 	// without them the imprint would cover no references (RefsOnly would be empty). Require C, with the
 	// matching V1/V2 reference set.
 	if !uspHasReferences(usp, covered) {
-		return errors.New("xmldsig: LevelX requires certificate/revocation references (run LevelC first)")
+		return errors.New("xmldsig: ExtendX requires certificate/revocation references (run ExtendC first)")
 	}
 
 	token, err := opts.TSA.Timestamp(opts.ctx(), input, hash)

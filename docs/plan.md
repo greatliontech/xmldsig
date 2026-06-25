@@ -71,28 +71,28 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   All signed (ride INV-XADES-SIGNEDPROPS-COVERED). The data-object *timestamps*
   (`AllDataObjects`/`IndividualDataObjects`) moved to **chunk 12** (need the RFC 3161 TSA client).
 - ☑ **12. XAdES-T (+ data-object timestamps).** `TSAClient` interface + `HTTPTSAClient` (RFC 3161
-  over HTTP) wiring `digitorus/timestamp` + `digitorus/pkcs7`; `Extend(doc, sig, LevelT, opts)`
+  over HTTP) wiring `digitorus/timestamp` + `digitorus/pkcs7`; `ExtendT(doc, sig, tsa, opts)`
   adds the unsigned `SignatureTimeStamp` over the canonicalized `ds:SignatureValue`; signed
   `AllDataObjectsTimeStamp`/`IndividualDataObjectsTimeStamp` built at signing time (`Signer.TSA`).
   `VerifyXAdES` validates every token: CMS signature, imprint (INV-TS-IMPRINT), policy-gated hash,
   TSA chain to `Verifier.TSARoots` with the timeStamping EKU, and signing-cert-valid-at-genTime.
   *Enforced INV-TS-IMPRINT.* The `XAdESTimeStampType` container + imprint engine are generic so X/A
   timestamps collapse onto them.
-- ☑ **13. XAdES-C.** `Extend(LevelC, opts)` adds the unsigned `CompleteCertificateRefs`
+- ☑ **13. XAdES-C.** `ExtendC` adds the unsigned `CompleteCertificateRefs`
   (`CertRefs`/`Cert`/`CertDigest`/`IssuerSerial[V2]`) and `CompleteRevocationRefs`
   (`CRLRefs`/`CRLRef` with `CRLIdentifier`; `OCSPRefs`/`OCSPRef` with `OCSPIdentifier`), digesting
   the CA-chain certs, CRLs (`x509.ParseRevocationList`), and OCSP responses
   (`golang.org/x/crypto/ocsp`). Parsed into `XAdESResult.CertificateRefs`/`RevocationRefs`.
   Construction correctness (digest over the right DER) mutation-tested; `OCSPRef`'s optional
   `DigestAlgAndValue` handled. `Attribute*Refs`/`OtherRefs`/ref-vs-value validation → X-L (15).
-- ☑ **14. XAdES-X.** `Extend(LevelX, opts)` adds `SigAndRefsTimeStamp` (type 1) / `RefsOnlyTimeStamp`
+- ☑ **14. XAdES-X.** `ExtendX` adds `SigAndRefsTimeStamp` (type 1) / `RefsOnlyTimeStamp`
   (type 2), binding the (unsigned) C references. Imprint per **TS 101 903 §7.5.1.1 / §7.5.2.1**
   (Implicit/not-distributed: canonicalized `ds:SignatureValue` [SigAndRefs only] ++ the covered
   unsigned properties before the timestamp, in document order). Governed by the enforced
   INV-TS-IMPRINT; X requires prior C refs. Imprint matches EN 319 132 §5.1.4 / TS 101 903 §7.5.1.1.
   *Follow-up:* restore the V2 forms (`SigAndRefsTimeStampV2`/`RefsOnlyTimeStampV2`, EN 319 132 — the
   mandated forms) wrongly removed under the prior TS-101-903-only framing.
-- ☑ **15. B-LT — validation-data values.** `Extend(LevelLT, {ValidationData})` embeds
+- ☑ **15. B-LT — validation-data values.** `ExtendLT(…, data)` embeds
   `CertificateValues` (`EncapsulatedX509Certificate`) and `RevocationValues`
   (`CRLValues`/`EncapsulatedCRLValue`, `OCSPValues`/`EncapsulatedOCSPValue`) — the actual DER
   material, EN 319 132-1 §5.4.2/§5.4.3, §5.1.3. Standalone (skips the C/X refs model, the baseline
@@ -106,7 +106,7 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   status is actually checked. Attribute-cert value variants (`AttrAuthoritiesCertValues`,
   `AttributeRevocationValues`, §5.4.4/§5.4.5) ride the same `EncapsulatedPKIDataType` plumbing and
   land with SignerRole/attribute-certificate support.
-- ☑ **16. B-LTA — archive timestamps.** `Extend(LevelLTA, {TimeStampValidationData?})` adds a
+- ☑ **16. B-LTA — archive timestamps.** `ExtendLTA(…, opts)` adds a
   `xadesv141:ArchiveTimeStamp` over the whole signature (EN 319 132-1 §5.5.2.3 not-distributed
   imprint: every SignedInfo reference incl. SignedProperties ++ c14n SignedInfo/SignatureValue/
   KeyInfo? ++ each UnsignedSignatureProperties child before the ATS, in doc order ++ each ds:Object
@@ -171,7 +171,7 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
   elements when present (Include-driven validation, for interop with non-baseline indirect-incorporation
   signatures); generation stays not-distributed (baseline never distributes, §6.3 NOTE 1).
 - ☑ **20. Restore the XAdES-X V2 timestamps.** `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
-  (xadesv141, EN 319 132-1 §A.1.5), `ExtendOptions.XUseV2`, verify-side. The not-distributed (implicit)
+  (xadesv141, EN 319 132-1 §A.1.5), `ExtendXOptions.UseV2`, verify-side. The not-distributed (implicit)
   imprint reuses `collectTimestampedProps` with V2 covered lists (V2-ness = the `CompleteCertificateRefsV2`
   names + the v1.4.1 namespace, NOT the Include mechanism — the old issue's framing was wrong; §A.1.5.1.2
   is implicit, same shape as V1). The adjacent non-baseline gaps (extendC V2 ref generation; distributed-case V2 X-timestamps §A.1.5.1.3) were subsequently completed.

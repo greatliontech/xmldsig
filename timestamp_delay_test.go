@@ -22,7 +22,7 @@ func TestTimeStampDelay(t *testing.T) {
 		}
 		tsa := newTestTSA(t)
 		tsa.now = signingTime.Add(tsOffset)
-		if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		policy := DefaultPolicy()
@@ -53,7 +53,7 @@ func TestTimeStampDelayNoSigningTime(t *testing.T) {
 	}
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(1700000000, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	policy := DefaultPolicy()

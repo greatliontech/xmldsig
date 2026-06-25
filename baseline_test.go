@@ -23,18 +23,18 @@ func baselineSig(t *testing.T, level BaselineLevel) (*etree.Document, *etree.Ele
 	}
 	tsa := newTestTSA(t)
 	if level >= BaselineBT {
-		if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 			t.Fatalf("extend T: %v", err)
 		}
 	}
 	if level >= BaselineBLT {
 		crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0))
-		if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{ca}, CRLs: [][]byte{crl}}}); err != nil {
+		if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{ca}, CRLs: [][]byte{crl}}); err != nil {
 			t.Fatalf("extend LT: %v", err)
 		}
 	}
 	if level >= BaselineBLTA {
-		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, TimeStampValidationData: &ValidationData{Certificates: []*x509.Certificate{tsa.caCert, tsa.cert}}}); err != nil {
+		if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{TimeStampValidationData: &ValidationData{Certificates: []*x509.Certificate{tsa.caCert, tsa.cert}}}); err != nil {
 			t.Fatalf("extend LTA: %v", err)
 		}
 	}

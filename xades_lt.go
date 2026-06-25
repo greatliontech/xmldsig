@@ -14,7 +14,7 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
-// ValidationData configures XAdES B-LT (Extend LevelLT): the certificate and revocation VALUES
+// ValidationData configures XAdES B-LT (ExtendLT): the certificate and revocation VALUES
 // embedded into the signature for long-term validation (EN 319 132-1 §5.4.2 CertificateValues,
 // §5.4.3 RevocationValues). Unlike the XAdES-C/X references (which store digests), B-LT embeds the
 // actual DER material so the signature is self-contained. B-LT does not require a prior C/X step.
@@ -29,13 +29,13 @@ func (vd *ValidationData) empty() bool {
 }
 
 // extendLT adds the XAdES B-LT unsigned properties: CertificateValues and/or RevocationValues.
-func extendLT(qp *etree.Element, opts ExtendOptions) error {
+func extendLT(qp *etree.Element, opts extendConfig) error {
 	vd := opts.ValidationData
 	if vd == nil {
-		return fmt.Errorf("xmldsig: LevelLT requires ExtendOptions.ValidationData")
+		return fmt.Errorf("xmldsig: ExtendLT requires non-nil validation data")
 	}
 	if vd.empty() {
-		return fmt.Errorf("xmldsig: LevelLT needs certificate and/or revocation values")
+		return fmt.Errorf("xmldsig: ExtendLT needs certificate and/or revocation values")
 	}
 	usp := ensureUnsignedSignatureProperties(qp)
 	if len(vd.Certificates) > 0 {

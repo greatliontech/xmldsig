@@ -145,7 +145,7 @@ func revokedOCSP(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateK
 
 func extendLTWith(t *testing.T, doc *etree.Document, sigEl *etree.Element, vd *ValidationData) {
 	t.Helper()
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: vd}); err != nil {
+	if err := ExtendLT(doc, sigEl, vd); err != nil {
 		t.Fatal(err)
 	}
 }

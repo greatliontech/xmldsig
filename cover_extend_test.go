@@ -9,8 +9,8 @@ import (
 )
 
 // extcovCtxTSA is a TSAClient that fails unless the context it is handed carries a sentinel value.
-// It pins ExtendOptions.ctx() (extend.go:91): when the caller supplies a non-nil Context, Extend must
-// thread *that* context (not context.Background()) down to TSAClient.Timestamp.
+// It pins extendConfig.ctx(): when the caller supplies a non-nil Context, ExtendT must thread *that*
+// context (not context.Background()) down to TSAClient.Timestamp.
 type extcovCtxTSA struct {
 	inner TSAClient
 	key   extcovCtxKey
@@ -30,27 +30,8 @@ func (t *extcovCtxTSA) Timestamp(ctx context.Context, input []byte, hash crypto.
 	return t.inner.Timestamp(ctx, input, hash)
 }
 
-// TestTSACovExtendUnsupportedLevel covers Extend's default switch arm (extend.go:118): an unknown
-// Level value must be rejected, never silently accepted.
-func TestTSACovExtendUnsupportedLevel(t *testing.T) {
-	ca, caKey := testCA(t)
-	leaf, leafKey := testLeaf(t, ca, caKey)
-	doc := parseDoc(t, `<doc><content>x</content></doc>`)
-	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
-		SignEnveloped(doc, doc.Root())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 0 is below LevelT (iota+1); 99 is above LevelLTA. Both must be rejected by the default arm.
-	for _, lvl := range []Level{Level(0), Level(99)} {
-		if err := Extend(doc, sigEl, lvl, ExtendOptions{}); err == nil {
-			t.Errorf("Extend with unsupported level %d should error", lvl)
-		}
-	}
-}
-
-// TestTSACovExtendNoQualifyingProperties covers Extend's guard for a non-XAdES signature
-// (extend.go:103): without QualifyingProperties, Extend must refuse rather than dereference nil.
+// TestTSACovExtendNoQualifyingProperties covers the Extend* guard for a non-XAdES signature
+// (extendQP): without QualifyingProperties, ExtendT must refuse rather than dereference nil.
 func TestTSACovExtendNoQualifyingProperties(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -64,14 +45,14 @@ func TestTSACovExtendNoQualifyingProperties(t *testing.T) {
 	if findQualifyingProperties(sigEl) != nil {
 		t.Skip("signer unexpectedly produced QualifyingProperties; guard not reachable here")
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: newTestTSA(t)}); err == nil {
-		t.Error("Extend on a non-XAdES signature should error (no QualifyingProperties)")
+	if err := ExtendT(doc, sigEl, newTestTSA(t), ExtendTOptions{}); err == nil {
+		t.Error("ExtendT on a non-XAdES signature should error (no QualifyingProperties)")
 	}
 }
 
-// TestTSACovExtendTNonDefaultCanonicalization covers ExtendOptions.c14n()'s non-default branch
-// (extend.go:73): when Canonicalization is set, the emitted SignatureTimeStamp's
-// ds:CanonicalizationMethod must carry that algorithm, not the AlgExcC14N default.
+// TestTSACovExtendTNonDefaultCanonicalization covers extendConfig.c14n()'s non-default branch:
+// when Canonicalization is set, the emitted SignatureTimeStamp's ds:CanonicalizationMethod must
+// carry that algorithm, not the AlgExcC14N default.
 func TestTSACovExtendTNonDefaultCanonicalization(t *testing.T) {
 	signer, _, _ := besSignerTS(t)
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
@@ -79,8 +60,7 @@ func TestTSACovExtendTNonDefaultCanonicalization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := ExtendOptions{TSA: newTestTSA(t), Canonicalization: AlgC14N11}
-	if err := Extend(doc, sigEl, LevelT, opts); err != nil {
+	if err := ExtendT(doc, sigEl, newTestTSA(t), ExtendTOptions{Canonicalization: AlgC14N11}); err != nil {
 		t.Fatalf("extend T: %v", err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -97,8 +77,8 @@ func TestTSACovExtendTNonDefaultCanonicalization(t *testing.T) {
 	}
 }
 
-// TestTSACovExtendTContextThreaded covers ExtendOptions.ctx()'s non-default branch (extend.go:92):
-// a non-nil Context must be threaded through to the TSA, not replaced by context.Background().
+// TestTSACovExtendTContextThreaded covers extendConfig.ctx()'s non-default branch: a non-nil
+// Context must be threaded through to the TSA, not replaced by context.Background().
 func TestTSACovExtendTContextThreaded(t *testing.T) {
 	signer, _, _ := besSignerTS(t)
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
@@ -108,8 +88,7 @@ func TestTSACovExtendTContextThreaded(t *testing.T) {
 	}
 	tsa := &extcovCtxTSA{inner: newTestTSA(t)}
 	ctx := context.WithValue(context.Background(), tsa.key, "carried")
-	opts := ExtendOptions{TSA: tsa, Context: ctx}
-	if err := Extend(doc, sigEl, LevelT, opts); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{Context: ctx}); err != nil {
 		t.Fatalf("extend T with supplied context: %v", err)
 	}
 	if !tsa.saw {
@@ -130,12 +109,12 @@ func TestTSACovCompleteRefsDigestOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := ExtendOptions{CompleteRefs: &CompleteRefs{
+	refs := &CompleteRefs{
 		Certificates: []*x509.Certificate{ca},
 		CRLs:         [][]byte{crlDER},
 		Digest:       AlgSHA512,
-	}}
-	if err := Extend(doc, sigEl, LevelC, opts); err != nil {
+	}
+	if err := ExtendC(doc, sigEl, refs, ExtendCOptions{}); err != nil {
 		t.Fatalf("extend C: %v", err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")

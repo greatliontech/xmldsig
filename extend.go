@@ -9,59 +9,77 @@ import (
 	"github.com/beevik/etree"
 )
 
-// Level identifies a XAdES level that Extend can raise an existing signature to by adding
-// unsigned qualifying properties (EN 319 132-1 §6). Levels are added post-signing because
-// they annotate or timestamp the already-computed SignatureValue.
-type Level int
+// The XAdES levels are raised post-signing by the per-level Extend* functions, because they
+// annotate or timestamp the already-computed SignatureValue (EN 319 132-1 §6). Each function takes
+// its required input as a parameter and a level-specific *Options struct for the rest, so a field
+// that does not apply to a level is unrepresentable:
+//
+//   ExtendT   — B-T: a SignatureTimeStamp over the canonicalized ds:SignatureValue.
+//   ExtendC   — XAdES-C: CompleteCertificateRefs + CompleteRevocationRefs (references to the CA
+//               chain and revocation data).
+//   ExtendX   — XAdES-X: a SigAndRefsTimeStamp / RefsOnlyTimeStamp over the references (and, for
+//               SigAndRefs, the signature value and signature timestamps).
+//   ExtendLT  — B-LT: the validation-data VALUES (CertificateValues, RevocationValues) embedded so
+//               the signature is self-contained; independent of ExtendC/ExtendX.
+//   ExtendLTA — B-LTA: an archive timestamp (xadesv141:ArchiveTimeStamp) over the whole signature;
+//               repeatable for timestamp renewal (each archive timestamp covers the properties and
+//               earlier archive timestamps preceding it).
 
-const (
-	// LevelT adds a SignatureTimeStamp over the canonicalized ds:SignatureValue.
-	LevelT Level = iota + 1
-	// LevelC adds CompleteCertificateRefs and CompleteRevocationRefs (references to the CA chain
-	// and revocation data). Requires ExtendOptions.CompleteRefs.
-	LevelC
-	// LevelX adds a SigAndRefsTimeStamp or RefsOnlyTimeStamp over the references (and, for
-	// SigAndRefs, the signature value and signature timestamps). Requires a TSA client.
-	LevelX
-	// LevelLT adds the B-LT validation-data values (CertificateValues, RevocationValues): the
-	// actual cert/CRL/OCSP material embedded so the signature is self-contained. Requires
-	// ExtendOptions.ValidationData. Independent of LevelC/LevelX (B-LT skips the refs model).
-	LevelLT
-	// LevelLTA adds the B-LTA archive timestamp (xadesv141:ArchiveTimeStamp) over the whole
-	// signature, plus TimeStampValidationData carrying the timestamps' validation data when
-	// ExtendOptions.TimeStampValidationData is supplied. BaselineBLTA conformance requires that
-	// TimeStampValidationData be present, so a baseline-conformant first LTA extension supplies it;
-	// renewal calls can leave it nil to avoid duplicating validation material. Requires a TSA client.
-	// Repeatable for timestamp renewal: each archive timestamp covers all properties (and earlier
-	// archive timestamps) preceding it.
-	LevelLTA
-)
-
-// ExtendOptions configures Extend.
-type ExtendOptions struct {
-	TSA              TSAClient       // required for timestamp levels (LevelT, LevelX)
-	Canonicalization AlgorithmID     // c14n for timestamp imprints; default exclusive c14n
+// ExtendTOptions carries the optional knobs for ExtendT; the required TSA client is a parameter.
+type ExtendTOptions struct {
+	Canonicalization AlgorithmID     // c14n for the timestamp imprint; default exclusive c14n
 	ImprintDigest    AlgorithmID     // digest the TSA imprints; default SHA-256
 	Context          context.Context // default context.Background()
-	CompleteRefs     *CompleteRefs   // required for LevelC (certificate/revocation references)
-	XTimeStamp       XTimeStamp      // LevelX variant: XSigAndRefs (default) or XRefsOnly
-	// UseV2 selects the EN 319 132-1 V2 forms for the legacy XAdES-C/X building blocks: LevelC emits
-	// CompleteCertificateRefsV2 (xadesv141, with IssuerSerialV2 certificate references) and LevelX
-	// emits SigAndRefsTimeStampV2 / RefsOnlyTimeStampV2 (§A.1.5, covering the V2 reference properties).
-	// Default (false) emits the legacy TS 101 903 V1 forms.
-	UseV2          bool
-	ValidationData *ValidationData // required for LevelLT (embedded cert/CRL/OCSP values)
+}
 
-	// TimeStampValidationData is the timestamps' validation data embedded by LevelLTA (the TSU
-	// certificate/revocation material). BaselineBLTA conformance requires it to be present, though
-	// renewal calls can omit it when the signature already carries that material.
+// ExtendCOptions carries the optional knobs for ExtendC; the required CompleteRefs is a parameter.
+type ExtendCOptions struct {
+	// UseV2 emits the EN 319 132-1 V2 form CompleteCertificateRefsV2 (xadesv141, with IssuerSerialV2
+	// certificate references). Default (false) emits the legacy TS 101 903 V1 CompleteCertificateRefs.
+	UseV2 bool
+}
+
+// ExtendXOptions carries the optional knobs for ExtendX; the required TSA client is a parameter.
+type ExtendXOptions struct {
+	XTimeStamp       XTimeStamp      // variant: XSigAndRefs (default) or XRefsOnly
+	Canonicalization AlgorithmID     // c14n for the timestamp imprint; default exclusive c14n
+	ImprintDigest    AlgorithmID     // digest the TSA imprints; default SHA-256
+	Context          context.Context // default context.Background()
+	// UseV2 emits the EN 319 132-1 V2 forms SigAndRefsTimeStampV2 / RefsOnlyTimeStampV2 (§A.1.5,
+	// covering the V2 reference properties). Default (false) emits the legacy TS 101 903 V1 forms.
+	UseV2 bool
+}
+
+// ExtendLTAOptions carries the optional knobs for ExtendLTA; the required TSA client is a parameter.
+type ExtendLTAOptions struct {
+	// TimeStampValidationData is the timestamps' validation data embedded with the archive timestamp
+	// (the TSU certificate/revocation material). BaselineBLTA conformance requires it to be present, so
+	// a baseline-conformant first LTA extension supplies it; renewal calls can omit it when the
+	// signature already carries that material.
 	TimeStampValidationData *ValidationData
-
-	// RenewManifestDigests, when set on LevelLTA, incorporates a xadesv141:RenewedDigestsV2 unsigned
-	// property (EN 319 132-1 §5.5.3) BEFORE the archive timestamp: for every reference of every signed
-	// detached ds:Manifest, it records the detached object's digest recomputed under a stronger
-	// algorithm, so a substitution is detected even if the manifest's own digest algorithm is broken.
+	// RenewManifestDigests, when set, incorporates a xadesv141:RenewedDigestsV2 unsigned property
+	// (EN 319 132-1 §5.5.3) BEFORE the archive timestamp: for every reference of every signed detached
+	// ds:Manifest, it records the detached object's digest recomputed under a stronger algorithm, so a
+	// substitution is detected even if the manifest's own digest algorithm is broken.
 	RenewManifestDigests *RenewedDigestsSpec
+	Canonicalization     AlgorithmID     // c14n for the timestamp imprint; default exclusive c14n
+	ImprintDigest        AlgorithmID     // digest the TSA imprints; default SHA-256
+	Context              context.Context // default context.Background()
+}
+
+// extendConfig is the internal union the per-level Extend* functions populate and the internal
+// extend* builders consume; it is never exposed.
+type extendConfig struct {
+	TSA                     TSAClient
+	Canonicalization        AlgorithmID
+	ImprintDigest           AlgorithmID
+	Context                 context.Context
+	CompleteRefs            *CompleteRefs
+	XTimeStamp              XTimeStamp
+	UseV2                   bool
+	ValidationData          *ValidationData
+	TimeStampValidationData *ValidationData
+	RenewManifestDigests    *RenewedDigestsSpec
 }
 
 // RenewedDigestsSpec configures RenewedDigestsV2 generation (EN 319 132-1 §5.5.3).
@@ -70,14 +88,14 @@ type RenewedDigestsSpec struct {
 	Canonicalization AlgorithmID // canonicalization for the OriginalRefDigest; default exclusive c14n
 }
 
-func (o ExtendOptions) c14n() AlgorithmID {
+func (o extendConfig) c14n() AlgorithmID {
 	if o.Canonicalization == "" {
 		return AlgExcC14N
 	}
 	return o.Canonicalization
 }
 
-func (o ExtendOptions) imprintHash() (crypto.Hash, error) {
+func (o extendConfig) imprintHash() (crypto.Hash, error) {
 	id := o.ImprintDigest
 	if id == "" {
 		id = AlgSHA256
@@ -89,41 +107,88 @@ func (o ExtendOptions) imprintHash() (crypto.Hash, error) {
 	return h, nil
 }
 
-func (o ExtendOptions) ctx() context.Context {
+func (o extendConfig) ctx() context.Context {
 	if o.Context == nil {
 		return context.Background()
 	}
 	return o.Context
 }
 
-// Extend raises the XAdES signature sigEl in doc to the given level by adding the corresponding
-// unsigned signature properties. The signature must already be XAdES (have QualifyingProperties).
-// The document is mutated in place.
-func Extend(doc *etree.Document, sigEl *etree.Element, level Level, opts ExtendOptions) error {
+// extendQP returns the XAdES QualifyingProperties the Extend* functions annotate, or an error when
+// sigEl is not a XAdES signature.
+func extendQP(sigEl *etree.Element) (*etree.Element, error) {
 	qp := findQualifyingProperties(sigEl)
 	if qp == nil {
-		return errors.New("xmldsig: Extend requires a XAdES signature (no QualifyingProperties)")
+		return nil, errors.New("xmldsig: not a XAdES signature (no QualifyingProperties to extend)")
 	}
-	switch level {
-	case LevelT:
-		return extendT(doc, sigEl, qp, opts)
-	case LevelC:
-		return extendC(qp, opts)
-	case LevelX:
-		return extendX(doc, sigEl, qp, opts)
-	case LevelLT:
-		return extendLT(qp, opts)
-	case LevelLTA:
-		return extendLTA(doc, sigEl, qp, opts)
-	default:
-		return fmt.Errorf("xmldsig: unsupported Extend level %d", level)
+	return qp, nil
+}
+
+// ExtendT raises the XAdES signature sigEl in doc to B-T: a SignatureTimeStamp over the canonicalized
+// ds:SignatureValue, stamped by tsa. The signature must already be XAdES; the document is mutated in
+// place.
+func ExtendT(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts ExtendTOptions) error {
+	qp, err := extendQP(sigEl)
+	if err != nil {
+		return err
 	}
+	return extendT(doc, sigEl, qp, extendConfig{
+		TSA: tsa, Canonicalization: opts.Canonicalization, ImprintDigest: opts.ImprintDigest, Context: opts.Context,
+	})
+}
+
+// ExtendC raises the XAdES signature sigEl to XAdES-C: CompleteCertificateRefs and
+// CompleteRevocationRefs built from refs. The document is mutated in place.
+func ExtendC(doc *etree.Document, sigEl *etree.Element, refs *CompleteRefs, opts ExtendCOptions) error {
+	qp, err := extendQP(sigEl)
+	if err != nil {
+		return err
+	}
+	return extendC(qp, extendConfig{CompleteRefs: refs, UseV2: opts.UseV2})
+}
+
+// ExtendX raises the XAdES signature sigEl in doc to XAdES-X: a SigAndRefsTimeStamp (default) or
+// RefsOnlyTimeStamp, stamped by tsa. ExtendC must have run first (it timestamps the references). The
+// document is mutated in place.
+func ExtendX(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts ExtendXOptions) error {
+	qp, err := extendQP(sigEl)
+	if err != nil {
+		return err
+	}
+	return extendX(doc, sigEl, qp, extendConfig{
+		TSA: tsa, XTimeStamp: opts.XTimeStamp, UseV2: opts.UseV2,
+		Canonicalization: opts.Canonicalization, ImprintDigest: opts.ImprintDigest, Context: opts.Context,
+	})
+}
+
+// ExtendLT raises the XAdES signature sigEl to B-LT: the validation-data VALUES (CertificateValues,
+// RevocationValues) in data embedded so the signature is self-contained. The document is mutated in
+// place.
+func ExtendLT(doc *etree.Document, sigEl *etree.Element, data *ValidationData) error {
+	qp, err := extendQP(sigEl)
+	if err != nil {
+		return err
+	}
+	return extendLT(qp, extendConfig{ValidationData: data})
+}
+
+// ExtendLTA raises the XAdES signature sigEl in doc to B-LTA: an archive timestamp over the whole
+// signature, stamped by tsa. Repeatable for timestamp renewal. The document is mutated in place.
+func ExtendLTA(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts ExtendLTAOptions) error {
+	qp, err := extendQP(sigEl)
+	if err != nil {
+		return err
+	}
+	return extendLTA(doc, sigEl, qp, extendConfig{
+		TSA: tsa, TimeStampValidationData: opts.TimeStampValidationData, RenewManifestDigests: opts.RenewManifestDigests,
+		Canonicalization: opts.Canonicalization, ImprintDigest: opts.ImprintDigest, Context: opts.Context,
+	})
 }
 
 // extendT adds a SignatureTimeStamp: a timestamp over the canonicalized ds:SignatureValue.
-func extendT(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) error {
+func extendT(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig) error {
 	if opts.TSA == nil {
-		return errors.New("xmldsig: LevelT requires a TSA client (ExtendOptions.TSA)")
+		return errors.New("xmldsig: ExtendT requires a non-nil TSA client")
 	}
 	sig, err := ParseSignature(sigEl)
 	if err != nil {

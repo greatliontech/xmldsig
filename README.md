@@ -148,19 +148,20 @@ revocation data, and `Verifier.RequireBaseline` to require a specific baseline l
 
 ## Long-term and archival levels
 
-`Extend` adds the unsigned XAdES properties that move a signature up the baseline ladder. The level
-constants are `LevelT`, `LevelC`, `LevelX`, `LevelLT`, and `LevelLTA`.
+A per-level `Extend*` function adds the unsigned XAdES properties that move a signature up the
+baseline ladder: `ExtendT`, `ExtendC`, `ExtendX`, `ExtendLT`, and `ExtendLTA`. Each takes its
+required input (a TSA client, certificate/revocation references, or validation-data values) as a
+parameter and a level-specific options struct for the rest.
 
 ```go
-opts := xmldsig.ExtendOptions{TSA: xmldsig.NewHTTPTSAClient("https://tsa.example.com")}
-err := xmldsig.Extend(doc, sig, xmldsig.LevelT, opts)
+tsa := xmldsig.NewHTTPTSAClient("https://tsa.example.com")
+err := xmldsig.ExtendT(doc, sig, tsa, xmldsig.ExtendTOptions{})
 ```
 
-`LevelT` adds a signature timestamp. `LevelLT` embeds the certificate and revocation values for
-long-term availability, and it takes the values through `ExtendOptions.ValidationData`. `LevelLTA`
-adds an archive timestamp over the whole signature for long-term integrity; baseline-conformant
-B-LTA creation also supplies the timestamps' validation material through
-`ExtendOptions.TimeStampValidationData`.
+`ExtendT` adds a signature timestamp. `ExtendLT` embeds the certificate and revocation values for
+long-term availability, taking them as the `*ValidationData` parameter. `ExtendLTA` adds an archive
+timestamp over the whole signature for long-term integrity; baseline-conformant B-LTA creation also
+supplies the timestamps' validation material through `ExtendLTAOptions.TimeStampValidationData`.
 
 ## Supported algorithms
 

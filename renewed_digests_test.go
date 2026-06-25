@@ -21,7 +21,7 @@ func TestRenewedDigestsV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	tsa.now = time.Unix(1700000000, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, RenewManifestDigests: &RenewedDigestsSpec{DigestMethod: AlgSHA512}}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{RenewManifestDigests: &RenewedDigestsSpec{DigestMethod: AlgSHA512}}); err != nil {
 		t.Fatalf("extend LTA + renew: %v", err)
 	}
 

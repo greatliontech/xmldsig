@@ -164,7 +164,7 @@ func TestXAdESExtendTRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatalf("extend: %v", err)
 	}
 	res, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl)
@@ -209,7 +209,7 @@ func TestXAdESTSATrust(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, _ := signer.SignEnveloped(doc, doc.Root())
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&Verifier{Roots: roots}).VerifyXAdES(doc, sigEl); err == nil {
@@ -231,7 +231,7 @@ func TestXAdESTimeStampRevokedTSARejectedFromValidationData(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, _ := signer.SignEnveloped(doc, doc.Root())
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	crlDER := revokingCRL(t, tsa.caCert, tsa.caKey, tsa.now.Add(-time.Hour), tsa.now.Add(time.Hour), tsa.cert.SerialNumber)
@@ -254,7 +254,7 @@ func TestRecoveredSignatureStillRejectsBadTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	badToken, err := tsa.Timestamp(context.Background(), []byte("not the signature value"), crypto.SHA256)
@@ -310,7 +310,7 @@ func TestXAdESTimeStampRequiresTimeStampingEKU(t *testing.T) {
 
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, _ := signer.SignEnveloped(doc, doc.Root())
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: badTSA}); err != nil {
+	if err := ExtendT(doc, sigEl, badTSA, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&Verifier{Roots: roots, TSARoots: roots2}).VerifyXAdES(doc, sigEl); err == nil {
@@ -424,7 +424,7 @@ func TestXAdESTimeStampRejectsBadEKU(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			doc := parseDoc(t, `<doc><content>x</content></doc>`)
 			sigEl, _ := signer.SignEnveloped(doc, doc.Root())
-			if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+			if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err == nil {
@@ -439,8 +439,8 @@ func TestXAdESExtendRequiresXAdES(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, _ := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root()) // plain XML-DSig
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err == nil {
-		t.Error("Extend should require a XAdES signature")
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err == nil {
+		t.Error("ExtendT should require a XAdES signature")
 	}
 }
 
@@ -529,7 +529,7 @@ func TestXAdESSigningCertValidAtTimestampTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// Core verification at a time within the leaf validity passes...

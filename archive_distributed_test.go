@@ -27,11 +27,11 @@ func TestArchiveTimeStampDistributed(t *testing.T) {
 	}
 	// Two SignatureTimeStamps with distinct generation times ⇒ distinct canonical forms.
 	tsa.now = time.Unix(1600000000, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	tsa.now = time.Unix(1600000001, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	qp := findQualifyingProperties(sigEl)
@@ -110,7 +110,7 @@ func TestBuildLTAContextDistributedArchiveNoObjectPOE(t *testing.T) {
 	crlDER := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crlDER}})
 	tsa.now = time.Unix(gSts, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	qp := findQualifyingProperties(sigEl)

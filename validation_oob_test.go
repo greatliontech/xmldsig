@@ -54,7 +54,7 @@ func TestValidateLTVRecoversOutOfBoundsNotRevoked(t *testing.T) {
 	doc, sigEl, _, ca, caKey := signExpired(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0) // signature timestamp within the leaf's validity (2020)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0)) // fresh at tNow
@@ -105,7 +105,7 @@ func TestXAdESStructureCheckedOnRecovery(t *testing.T) {
 	}
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))

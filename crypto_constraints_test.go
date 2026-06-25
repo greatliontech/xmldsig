@@ -54,7 +54,7 @@ func TestCryptoConstraintsSunsetLTVRecovers(t *testing.T) {
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0) // 2020, before the 2021 sunset
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2021), Now: fixedNow(tNow)}
@@ -72,7 +72,7 @@ func TestCryptoConstraintsSunsetLTVNoRecoveryWhenSunsetTooEarly(t *testing.T) {
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0) // 2020, AFTER the 2019 sunset
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2019), Now: fixedNow(tNow)}
@@ -88,7 +88,7 @@ func TestCryptoConstraintsSunsetLTARecoversViaArchivePOE(t *testing.T) {
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0) // archive timestamp at 2020
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgRSASHA256, sunset2021), Now: fixedNow(tNow)}
@@ -108,7 +108,7 @@ func TestCryptoConstraintsOffAllowlistNeverRecovers(t *testing.T) {
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	policy := DefaultPolicy()
@@ -126,7 +126,7 @@ func TestCryptoConstraintsDigestSunsetLTVRecovers(t *testing.T) {
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: sunsetPolicy(AlgSHA256, sunset2021), Now: fixedNow(tNow)}
@@ -145,7 +145,7 @@ func TestBaselineSAVEnforcedOnRecovery(t *testing.T) {
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil { // B-T, but NOT B-LTA
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil { // B-T, but NOT B-LTA
 		t.Fatal(err)
 	}
 	blta := BaselineBLTA

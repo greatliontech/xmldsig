@@ -24,13 +24,13 @@ func buildCTSignature(t *testing.T, tsa *testTSA) (*etree.Document, *etree.Eleme
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelC, ExtendOptions{CompleteRefs: &CompleteRefs{
+	if err := ExtendC(doc, sigEl, &CompleteRefs{
 		Certificates: []*x509.Certificate{ca},
 		CRLs:         [][]byte{crlDER},
-	}}); err != nil {
+	}, ExtendCOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	return doc, sigEl, rootsOf(ca)
@@ -39,7 +39,7 @@ func buildCTSignature(t *testing.T, tsa *testTSA) (*etree.Document, *etree.Eleme
 func TestXAdESExtendXSigAndRefs(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{}); err != nil {
 		t.Fatalf("extend X: %v", err)
 	}
 	res, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl)
@@ -60,7 +60,7 @@ func TestXAdESXTimeStampCoversReferences(t *testing.T) {
 	// are unsigned and core verification still passes.
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -83,7 +83,7 @@ func TestXAdESXTimeStampCoversReferences(t *testing.T) {
 func TestXAdESExtendXRefsOnly(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly}); err != nil {
 		t.Fatal(err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -104,11 +104,11 @@ func TestXAdESXTimeStampStopsAtItself(t *testing.T) {
 	// (a second SignatureTimeStamp) AFTER the X timestamp must not retroactively invalidate it.
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// A second SignatureTimeStamp, appended after the X timestamp.
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err != nil {
@@ -120,7 +120,7 @@ func TestXAdESRefsOnlyCoversReferences(t *testing.T) {
 	// A RefsOnlyTimeStamp must bind the references too: tampering a covered ref must be detected.
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly}); err != nil {
 		t.Fatal(err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -142,19 +142,19 @@ func TestXAdESExtendXRequiresReferences(t *testing.T) {
 	sigEl, _ := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
 		SignEnveloped(doc, doc.Root())
 	_ = caKey
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly}); err == nil {
-		t.Error("LevelX without prior references should error")
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly}); err == nil {
+		t.Error("ExtendX without prior references should error")
 	}
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa}); err == nil {
-		t.Error("LevelX (SigAndRefs) without prior references should error")
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{}); err == nil {
+		t.Error("ExtendX (SigAndRefs) without prior references should error")
 	}
 }
 
 func TestXAdESExtendXRequiresTSA(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, _ := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{}); err == nil {
-		t.Error("LevelX without a TSA should error")
+	if err := ExtendX(doc, sigEl, nil, ExtendXOptions{}); err == nil {
+		t.Error("ExtendX without a TSA should error")
 	}
 }
 
@@ -172,7 +172,7 @@ func addCompleteCertificateRefsV2(usp *etree.Element) *etree.Element {
 func TestXAdESExtendXSigAndRefsV2(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, UseV2: true}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -200,7 +200,7 @@ func TestXAdESXTimeStampV2CoversV2CertRefs(t *testing.T) {
 	doc, sigEl, roots := buildCTSignature(t, tsa)
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs := addCompleteCertificateRefsV2(usp)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, UseV2: true}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
 	}
 	v := &Verifier{Roots: roots, TSARoots: tsa.roots}
@@ -218,7 +218,7 @@ func TestXAdESExtendXRefsOnlyV2(t *testing.T) {
 	doc, sigEl, roots := buildCTSignature(t, tsa)
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs := addCompleteCertificateRefsV2(usp)
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, XTimeStamp: XRefsOnly, UseV2: true}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly, UseV2: true}); err != nil {
 		t.Fatalf("extend X RefsOnly V2: %v", err)
 	}
 	if xadesChild(usp, "RefsOnlyTimeStampV2") == nil {
@@ -235,7 +235,7 @@ func TestXAdESExtendXRefsOnlyV2(t *testing.T) {
 }
 
 func TestXAdESExtendCXV2RoundTrip(t *testing.T) {
-	// A full V2 C+X round-trip producible by the library: LevelC with UseV2 emits
+	// A full V2 C+X round-trip producible by the library: ExtendC with UseV2 emits
 	// CompleteCertificateRefsV2 (not the V1 form), and the V2 SigAndRefsTimeStampV2 covers it.
 	tsa := newTestTSA(t)
 	ca, caKey := testCA(t)
@@ -246,12 +246,12 @@ func TestXAdESExtendCXV2RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelC, ExtendOptions{UseV2: true, CompleteRefs: &CompleteRefs{
+	if err := ExtendC(doc, sigEl, &CompleteRefs{
 		Certificates: []*x509.Certificate{ca}, CRLs: [][]byte{crlDER},
-	}}); err != nil {
+	}, ExtendCOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend C V2: %v", err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -265,7 +265,7 @@ func TestXAdESExtendCXV2RoundTrip(t *testing.T) {
 	if xadesChild(xadesChild(xadesChild(ccr2, "CertRefs"), "Cert"), "IssuerSerialV2") == nil {
 		t.Error("V2 cert refs must use IssuerSerialV2")
 	}
-	if err := Extend(doc, sigEl, LevelX, ExtendOptions{TSA: tsa, UseV2: true}); err != nil {
+	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}

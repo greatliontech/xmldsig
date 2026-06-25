@@ -386,15 +386,15 @@ func TestVmcovSignatureValidationMaterialIncludesTSVD(t *testing.T) {
 	_ = roots
 	// Embed B-LT material, then a B-LTA archive timestamp WITH TimeStampValidationData carrying TSA
 	// certificates, a CRL, and an OCSP response — exactly the material the §5.2.6 union must fold in.
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{ca}}}); err != nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{ca}}); err != nil {
 		t.Fatal(err)
 	}
-	opts := ExtendOptions{TSA: tsa, TimeStampValidationData: &ValidationData{
+	tsvd := &ValidationData{
 		Certificates:  []*x509.Certificate{tsa.caCert, tsa.cert},
 		CRLs:          [][]byte{crlDER},
 		OCSPResponses: [][]byte{ocspDER},
-	}}
-	if err := Extend(doc, sigEl, LevelLTA, opts); err != nil {
+	}
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{TimeStampValidationData: tsvd}); err != nil {
 		t.Fatalf("extend LTA: %v", err)
 	}
 

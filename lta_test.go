@@ -36,7 +36,7 @@ func signBLTA(t *testing.T, leaf *x509.Certificate, leafKey *rsa.PrivateKey, tsa
 	}
 	if gStsU != 0 {
 		tsa.now = time.Unix(gStsU, 0)
-		if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 			t.Fatalf("extend T: %v", err)
 		}
 	}
@@ -45,7 +45,7 @@ func signBLTA(t *testing.T, leaf *x509.Certificate, leafKey *rsa.PrivateKey, tsa
 	}
 	if gAtsU != 0 {
 		tsa.now = time.Unix(gAtsU, 0)
-		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+		if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 			t.Fatalf("extend LTA: %v", err)
 		}
 	}
@@ -178,7 +178,7 @@ func signBLTA3(t *testing.T, archive bool, gStsU int64) (*etree.Document, *etree
 	}
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gStsU, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// Fresh (nextUpdate = revFuture) non-revoking CRLs: root covers the intermediate, intermediate
@@ -188,7 +188,7 @@ func signBLTA3(t *testing.T, archive bool, gStsU int64) (*etree.Document, *etree
 	extendLTWith(t, doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}, CRLs: [][]byte{crlInter, crlLeaf}})
 	if archive {
 		tsa.now = time.Unix(gAts, 0)
-		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+		if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -245,7 +245,7 @@ func TestLTARevocationOutOfBoundsAfterExpiryIsNotRevoked(t *testing.T) {
 	tsa := newTestTSA(t)
 	const gAtsLate = leafNA + 8000000 // ~2022-04: after the leaf expired (2022-01), before tNow (2023-07)
 	tsa.now = time.Unix(gAtsLate, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(root), TSARoots: tsa.roots, Now: fixedNow(tNow)}
@@ -502,13 +502,13 @@ func TestLTARecoversExpiredCertOCSP(t *testing.T) {
 		t.Fatal(err)
 	}
 	tsa.now = time.Unix(gSts, 0)
-	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	good := signedOCSP(t, ca, ca, caKey, leaf.SerialNumber, ocsp.Good) // thisUpdate within validity, fresh
 	extendLTWith(t, doc, sigEl, &ValidationData{OCSPResponses: [][]byte{good}})
 	tsa.now = time.Unix(gAts, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
@@ -1003,11 +1003,11 @@ func TestLTAStep5cRecoversExpiredTSACert(t *testing.T) {
 		t.Fatal(err)
 	}
 	tsaExpiring.now = time.Unix(gAts1, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaExpiring}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsaExpiring, ExtendLTAOptions{}); err != nil {
 		t.Fatalf("extend LTA (archive 1): %v", err)
 	}
 	tsaValid.now = time.Unix(gAts2, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaValid}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsaValid, ExtendLTAOptions{}); err != nil {
 		t.Fatalf("extend LTA (archive 2): %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
@@ -1033,7 +1033,7 @@ func TestLTAArchiveTimestampRejectsRevokedTSAFromValidationData(t *testing.T) {
 		t.Fatal(err)
 	}
 	crlDER := revokingCRL(t, tsa.caCert, tsa.caKey, tsa.now.Add(-time.Hour), time.Unix(verifierNow, 0).Add(time.Hour), tsa.cert.SerialNumber)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, TimeStampValidationData: &ValidationData{CRLs: [][]byte{crlDER}}}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{TimeStampValidationData: &ValidationData{CRLs: [][]byte{crlDER}}}); err != nil {
 		t.Fatalf("extend LTA: %v", err)
 	}
 
@@ -1072,11 +1072,11 @@ func TestLTAStep5cLateCoverDoesNotRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	tsaExpiring.now = time.Unix(gAts1, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaExpiring}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsaExpiring, ExtendLTAOptions{}); err != nil {
 		t.Fatalf("extend LTA (archive 1): %v", err)
 	}
 	tsaValid.now = time.Unix(gAts2, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaValid}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsaValid, ExtendLTAOptions{}); err != nil {
 		t.Fatalf("extend LTA (archive 2): %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
@@ -1112,7 +1112,7 @@ func TestLTAExpiredTSANotRecoveredWithoutPOE(t *testing.T) {
 		t.Fatal(err)
 	}
 	tsaExpiring.now = time.Unix(gAts, 0)
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsaExpiring}); err != nil {
+	if err := ExtendLTA(doc, sigEl, tsaExpiring, ExtendLTAOptions{}); err != nil {
 		t.Fatalf("extend LTA: %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}

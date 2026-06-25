@@ -288,7 +288,7 @@ func TestTlcovBuildLTAContextGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(btDoc, btSig, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+	if err := ExtendT(btDoc, btSig, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

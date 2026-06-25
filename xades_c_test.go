@@ -55,12 +55,11 @@ func TestXAdESExtendCRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := ExtendOptions{CompleteRefs: &CompleteRefs{
+	if err := ExtendC(doc, sigEl, &CompleteRefs{
 		Certificates:  []*x509.Certificate{ca},
 		CRLs:          [][]byte{crlDER},
 		OCSPResponses: [][]byte{ocspDER},
-	}}
-	if err := Extend(doc, sigEl, LevelC, opts); err != nil {
+	}, ExtendCOptions{}); err != nil {
 		t.Fatalf("extend C: %v", err)
 	}
 
@@ -111,8 +110,8 @@ func TestXAdESCRefIdentifiers(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, _ := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
 		SignEnveloped(doc, doc.Root())
-	opts := ExtendOptions{CompleteRefs: &CompleteRefs{CRLs: [][]byte{crlDER}, OCSPResponses: [][]byte{ocspDER}}}
-	if err := Extend(doc, sigEl, LevelC, opts); err != nil {
+	refs := &CompleteRefs{CRLs: [][]byte{crlDER}, OCSPResponses: [][]byte{ocspDER}}
+	if err := ExtendC(doc, sigEl, refs, ExtendCOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
@@ -165,10 +164,10 @@ func TestXAdESExtendCRequiresRefs(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, _ := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
 		SignEnveloped(doc, doc.Root())
-	if err := Extend(doc, sigEl, LevelC, ExtendOptions{}); err == nil {
-		t.Error("LevelC without CompleteRefs should error")
+	if err := ExtendC(doc, sigEl, nil, ExtendCOptions{}); err == nil {
+		t.Error("ExtendC without CompleteRefs should error")
 	}
-	if err := Extend(doc, sigEl, LevelC, ExtendOptions{CompleteRefs: &CompleteRefs{}}); err == nil {
-		t.Error("LevelC with empty CompleteRefs should error")
+	if err := ExtendC(doc, sigEl, &CompleteRefs{}, ExtendCOptions{}); err == nil {
+		t.Error("ExtendC with empty CompleteRefs should error")
 	}
 }

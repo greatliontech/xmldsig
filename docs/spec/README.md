@@ -146,8 +146,11 @@ XAdES is a **single-package extension** of the core (not a separate package): XA
   `SignedProperties` `ds:Reference` (`Type=http://uri.etsi.org/01903#SignedProperties`) into the
   same `SignedInfo`. The core `Sign` stays XAdES-agnostic. XAdES requires a certificate, and the
   Signature carries an `Id` (the `QualifyingProperties/@Target`).
-- **Unsigned properties (T, C, X, X-L, A) are added post-signing** via `Extend(doc, sig, level,
-  opts)` — they annotate/timestamp the existing `SignatureValue` and need a TSA/OCSP.
+- **Unsigned properties (T, C, X, X-L, A) are added post-signing** via the per-level functions
+  `ExtendT` / `ExtendC` / `ExtendX` / `ExtendLT` / `ExtendLTA` — each takes its required input (a TSA
+  client, the certificate/revocation references, or the validation-data values) as a parameter and a
+  level-specific `*Options` struct for the rest, so a field that does not apply to a level is
+  unrepresentable. They annotate/timestamp the existing `SignatureValue` and need a TSA/OCSP.
 - **Orthogonal to packaging** (enveloped/enveloping/detached compose unchanged).
 - **Network behind interfaces** — `TSAClient` (RFC 3161) and OCSP/CRL fetchers are interfaces;
   a digitorus-backed default is a constructor in-package. CMS/pkcs7 parsing lives in-package.

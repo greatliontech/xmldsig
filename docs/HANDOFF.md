@@ -18,7 +18,7 @@ conversational decisions not otherwise written down.
   defines the **baseline** levels B-B / B-T / B-LT / B-LTA. See `spec/README.md` §2.1 for the full
   lineage + the baseline↔legacy mapping.
 - **Chunks 1–16 done.** Core XML-DSig (1–9) + XAdES building blocks through **B-LTA** archive
-  timestamps (`Extend(LevelLTA)`, `71391bc`). All four conformance audits done and fixed.
+  timestamps (`ExtendLTA`, `71391bc`). All four conformance audits done and fixed.
 - **Chunk 17 — full EN 319 102-1 SVA, IN PROGRESS.** User chose the *faithful* model (status
   taxonomy PASSED/FAILED/INDETERMINATE + sub-indications + ValidationReport + the §5.3/§5.5/§5.6
   processes), decomposed into 17a–e (see `plan.md`). **17a done** (`a5f16ba`): status model
@@ -56,13 +56,13 @@ conversational decisions not otherwise written down.
   `VerifyCounterSignature` with element-identity binding, `counter_signature.go`); 19.3 (`ff81c3d`)
   §5.5.2.4 distributed ArchiveTimeStamp (Include-driven validation in `archiveTimeStampInput`).
 - **20 done** (restore XAdES-X **V2** timestamps): `SigAndRefsTimeStampV2` / `RefsOnlyTimeStampV2`
-  (xadesv141 §A.1.5, not-distributed/implicit), `ExtendOptions.UseV2`, verify-side. The V2-ness is the
+  (xadesv141 §A.1.5, not-distributed/implicit), `ExtendXOptions.UseV2`, verify-side. The V2-ness is the
   covered-property names (`CompleteCertificateRefsV2`) + the v1.4.1 namespace — NOT the Include
   mechanism (the old issue's framing was wrong). Adjacent V2 C/X gaps (extendC V2 ref generation; distributed-case V2 X-timestamps) were subsequently resolved.
 - **SVA refinement sweep IN PROGRESS** (finishing all open issues). Landed this sweep:
   - bounded tree traversal hardening (`Parse` depth/node bounds, `WithLimits`/`ErrTraversalLimit`);
   - DTD-attributes disposition (won't-implement-by-design, recorded in `AllowDTD`);
-  - XAdES-C/X V2 ref generation (`ExtendOptions.UseV2` → CompleteCertificateRefsV2) + distributed V2
+  - XAdES-C/X V2 ref generation (`ExtendXOptions.UseV2` → CompleteCertificateRefsV2) + distributed V2
     X-timestamps;
   - §5.2.6 ordering: OUT_OF_BOUNDS_NOT_REVOKED / REVOCATION_OUT_OF_BOUNDS_NO_POE production
     (`refineExpiredLeaf`) + §5.6.2.4 step-3 recovery (incl. step-3c after-expiry downgrade) +
@@ -79,7 +79,7 @@ conversational decisions not otherwise written down.
     multi-archive — TSA chains build from accumulated validation data (`verifyTimeStampToken`
     extraIntermediates);
   - **signed detached `ds:Manifest` generation** (`Request.Manifests`/`ManifestSpec`) + **RenewedDigestsV2
-    generation** (`ExtendOptions.RenewManifestDigests`, §5.5.3).
+    generation** (`ExtendLTAOptions.RenewManifestDigests`, §5.5.3).
 - **§5.6 recovery refinements landed this session** (each: spec-first + invariants + mutation-tested +
   fresh-eyes adversarial review + commit):
   - `aed90d8` **§5.6.2.2 step-2d crypto-constraints slide** (`slideForCryptoConstraints`,
@@ -175,7 +175,7 @@ or the build breaks. (Diagnostics sometimes show stale phantom entries — verif
   deref). Trust: cert chain to `Roots` (never system pool) or `TrustedKeys` pinning for bare
   `KeyValue`. TSA trust via `Verifier.TSARoots` (requires sole+critical timeStamping EKU).
 - **XAdES = single-package extension** (`spec/README.md` §5.1): `Signer.XAdES` → B-B/B-T signed
-  props at sign time; `Extend(doc, sig, level, opts)` → unsigned props post-sign. V2 forms are the
+  props at sign time; `ExtendT/C/X/LT/LTA(...)` → unsigned props post-sign. V2 forms are the
   mandated/default EN 319 132 forms. TSA/OCSP behind interfaces (`TSAClient`).
 
 ## This session (audit + re-target) — what landed

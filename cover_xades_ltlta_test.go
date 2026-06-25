@@ -99,10 +99,10 @@ func TestXlcovValidateRefValueConsistencyMismatch(t *testing.T) {
 		c := []*x509.Certificate{ca}
 		cr := [][]byte{crlDER}
 		o := [][]byte{ocspDER}
-		if err := Extend(doc, sigEl, LevelC, ExtendOptions{CompleteRefs: &CompleteRefs{Certificates: c, CRLs: cr, OCSPResponses: o}}); err != nil {
+		if err := ExtendC(doc, sigEl, &CompleteRefs{Certificates: c, CRLs: cr, OCSPResponses: o}, ExtendCOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: c, CRLs: cr, OCSPResponses: o}}); err != nil {
+		if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: c, CRLs: cr, OCSPResponses: o}); err != nil {
 			t.Fatal(err)
 		}
 		return doc, sigEl, roots
@@ -266,16 +266,16 @@ func TestXlcovResponderNameUnparsable(t *testing.T) {
 	}
 }
 
-// TestXlcovExtendLTARequiresTSA covers extendLTA's missing-TSA guard (xades_lta.go:29): LevelLTA
+// TestXlcovExtendLTARequiresTSA covers extendLTA's missing-TSA guard (xades_lta.go:29): ExtendLTA
 // without a TSA client must error and embed nothing.
 func TestXlcovExtendLTARequiresTSA(t *testing.T) {
 	doc, sigEl, _, _, _, _, _, _ := ltaSigner(t)
 	before := len(ltUSP(t, sigEl).ChildElements())
-	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{}); err == nil {
-		t.Error("LevelLTA with no TSA must error")
+	if err := ExtendLTA(doc, sigEl, nil, ExtendLTAOptions{}); err == nil {
+		t.Error("ExtendLTA with no TSA must error")
 	}
 	if after := len(ltUSP(t, sigEl).ChildElements()); after != before {
-		t.Errorf("a failed LevelLTA must not mutate the signature (children %d -> %d)", before, after)
+		t.Errorf("a failed ExtendLTA must not mutate the signature (children %d -> %d)", before, after)
 	}
 }
 
@@ -294,13 +294,13 @@ func TestXlcovExtendLTARejectsMalformedTSValidationData(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, sigEl, _, tsa, _, _, _, _ := ltaSigner(t)
 			before := len(ltUSP(t, sigEl).ChildElements())
-			err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, TimeStampValidationData: tc.vd})
+			err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{TimeStampValidationData: tc.vd})
 			if err == nil {
-				t.Fatal("malformed TimeStampValidationData must abort LevelLTA")
+				t.Fatal("malformed TimeStampValidationData must abort ExtendLTA")
 			}
 			// Nothing should have been appended (the build failed before AddChild / the ATS request).
 			if after := len(ltUSP(t, sigEl).ChildElements()); after != before {
-				t.Errorf("a failed LevelLTA must not mutate the signature (children %d -> %d)", before, after)
+				t.Errorf("a failed ExtendLTA must not mutate the signature (children %d -> %d)", before, after)
 			}
 		})
 	}
@@ -447,12 +447,12 @@ func TestXlcovAssertDigestRejects(t *testing.T) {
 func TestXlcovExtendLTARejectsBadImprintDigest(t *testing.T) {
 	doc, sigEl, _, tsa, _, _, _, _ := ltaSigner(t)
 	before := len(ltUSP(t, sigEl).ChildElements())
-	err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, ImprintDigest: AlgorithmID("urn:not-a-digest")})
+	err := ExtendLTA(doc, sigEl, tsa, ExtendLTAOptions{ImprintDigest: AlgorithmID("urn:not-a-digest")})
 	if err == nil {
-		t.Fatal("LevelLTA with an unsupported ImprintDigest must error")
+		t.Fatal("ExtendLTA with an unsupported ImprintDigest must error")
 	}
 	if after := len(ltUSP(t, sigEl).ChildElements()); after != before {
-		t.Errorf("a failed LevelLTA must not mutate the signature (children %d -> %d)", before, after)
+		t.Errorf("a failed ExtendLTA must not mutate the signature (children %d -> %d)", before, after)
 	}
 }
 
@@ -469,16 +469,16 @@ func (xlcovErrTSA) Timestamp(ctx context.Context, input []byte, hash crypto.Hash
 func TestXlcovExtendLTAPropagatesTSAError(t *testing.T) {
 	doc, sigEl, _, _, _, _, _, _ := ltaSigner(t)
 	before := len(ltUSP(t, sigEl).ChildElements())
-	err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: xlcovErrTSA{}})
+	err := ExtendLTA(doc, sigEl, xlcovErrTSA{}, ExtendLTAOptions{})
 	if err == nil {
-		t.Fatal("a failing TSA must make LevelLTA fail")
+		t.Fatal("a failing TSA must make ExtendLTA fail")
 	}
 	if !strings.Contains(err.Error(), "TSA unavailable") {
 		t.Errorf("the TSA error should propagate; got %v", err)
 	}
 	usp := ltUSP(t, sigEl)
 	if after := len(usp.ChildElements()); after != before {
-		t.Errorf("a failed LevelLTA must not append properties (children %d -> %d)", before, after)
+		t.Errorf("a failed ExtendLTA must not append properties (children %d -> %d)", before, after)
 	}
 	if len(xadesChildren(usp, "ArchiveTimeStamp")) != 0 {
 		t.Error("no ArchiveTimeStamp may be embedded when the TSA fails")

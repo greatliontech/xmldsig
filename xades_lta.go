@@ -25,9 +25,9 @@ type TimeStampValidationDataInfo struct {
 // the timestamps' validation data, then an ArchiveTimeStamp over the whole signature
 // (EN 319 132-1 §5.5.2). The validation data is added BEFORE the archive timestamp so the latter
 // covers it (§5.5.2.2).
-func extendLTA(doc *etree.Document, sigEl, qp *etree.Element, opts ExtendOptions) error {
+func extendLTA(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig) error {
 	if opts.TSA == nil {
-		return errors.New("xmldsig: LevelLTA requires a TSA client (ExtendOptions.TSA)")
+		return errors.New("xmldsig: ExtendLTA requires a non-nil TSA client")
 	}
 	sig, err := ParseSignature(sigEl)
 	if err != nil {

@@ -78,7 +78,7 @@ func TestValidateCertValueUnion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{inter}}}); err != nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}}); err != nil {
 		t.Fatal(err)
 	}
 	roots := rootsOf(root)
@@ -121,7 +121,7 @@ func TestValidateExpiredIntermediateIsChainFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{inter}}}); err != nil {
+	if err := ExtendLT(doc, sigEl, &ValidationData{Certificates: []*x509.Certificate{inter}}); err != nil {
 		t.Fatal(err)
 	}
 	rep := (&Verifier{Roots: rootsOf(root)}).Validate(doc, sigEl, ProcessBasic)
