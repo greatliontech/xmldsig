@@ -179,7 +179,15 @@ policy; pass `FacturaePolicy(true)` to also accept legacy invoices signed with S
 eIDAS-conformant XAdES produced by national stacks wraps the enveloped removal in an XPath transform:
 AutoFirma uses `not(ancestor-or-self::ds:Signature)` (allow `Policy.Transform[AlgXPath]`), and the EU
 DSS reference library uses XPath Filter 2.0 `subtract /descendant::ds:Signature`
-(allow `Policy.Transform[AlgXPathFilter2]`). Both verify once the policy opts in to that transform.
+(allow `Policy.Transform[AlgXPathFilter2]`). `EIDASPolicy` bundles both opt-ins onto the strict
+default, so eIDAS signatures verify without hand-assembling the policy:
+
+```go
+verifier := &xmldsig.Verifier{Roots: roots, Policy: xmldsig.EIDASPolicy()}
+```
+
+Pair it with `Verifier.RequireBaseline` for structural baseline conformance and `Verifier.TSARoots` /
+`Verifier.CRLs` / `Verifier.OCSPResponses` for B-T/B-LT/B-LTA material.
 
 ## Security
 
