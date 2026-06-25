@@ -943,7 +943,7 @@ func (v *Verifier) ValidateSignatureLTA(doc *etree.Document, sigEl *etree.Elemen
 	// before the algorithm's sunset (the POE may be earlier than best-signature-time — e.g. an archive
 	// timestamp's — so §5.6 can recover where §5.5 could not).
 	if rep.SubIndication == CryptoConstraintsFailureNoPOE {
-		if sig, err := ParseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sig.SignedInfo, ctx.poe.sig) == nil {
+		if sig, err := ParseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, ctx.poe.sig) == nil {
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 		v.applyPostRecoverySAV(rep, sigEl, ctx.bestSig)

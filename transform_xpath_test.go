@@ -22,6 +22,105 @@ func xpathTransformEl(prefix, nsURI, expr string) *etree.Element {
 	return tx
 }
 
+// canonMinusSignaturesOracle is an INDEPENDENT oracle for the idioms' meaning: it physically removes
+// every ds:Signature subtree from a fresh parse of src and canonicalizes the whole document with
+// Canonical XML 1.0 — taking a different route than the transforms' c14n-Excluded mechanism, so a bug
+// in either is not masked. Both XPath idioms must reproduce these octets.
+func canonMinusSignaturesOracle(t *testing.T, src string) []byte {
+	t.Helper()
+	doc := parseDoc(t, src)
+	for _, sig := range FindSignatures(doc.Root()) {
+		if p := sig.Parent(); p != nil {
+			p.RemoveChild(sig)
+		}
+	}
+	octets, err := canonicalizeNodeSet(&nodeSet{doc: doc, withComments: false}, AlgC14N10, nil)
+	if err != nil {
+		t.Fatalf("oracle canonicalize %q: %v", src, err)
+	}
+	return octets
+}
+
+// TestXPathIdiomFaithfulnessCorpus cross-checks both idioms against the independent oracle over a
+// corpus of signature layouts: none, one, many, nested, root-declared vs signature-declared ds, and a
+// foreign-namespace element named Signature (which must survive). Each idiom's referenceDigestInput
+// octets must equal canonicalize(document − all ds:Signature subtrees).
+func TestXPathIdiomFaithfulnessCorpus(t *testing.T) {
+	const ds = `xmlns:ds="http://www.w3.org/2000/09/xmldsig#"`
+	corpus := []string{
+		`<root ` + ds + `><a>x</a></root>`,
+		`<root ` + ds + `><ds:Signature><v>1</v></ds:Signature><a>y</a></root>`,
+		`<root ` + ds + `><a>1</a><ds:Signature/><b>2</b><ds:Signature><deep><n k="v"/></deep></ds:Signature></root>`,
+		`<root><x>a</x><ds:Signature ` + ds + `><inner>z</inner></ds:Signature></root>`,
+		`<root ` + ds + ` xmlns:o="urn:o"><o:Signature>FOREIGN</o:Signature><ds:Signature><s/></ds:Signature><data o:attr="k">D</data></root>`,
+		`<root ` + ds + `><wrap><ds:Signature><deep/></ds:Signature></wrap><tail>t</tail></root>`,
+	}
+	idioms := []struct {
+		name string
+		alg  AlgorithmID
+		el   func() *etree.Element
+	}{
+		{"xpath", AlgXPath, func() *etree.Element {
+			return xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)")
+		}},
+		{"filter2", AlgXPathFilter2, func() *etree.Element {
+			return filter2TransformEl(string(AlgXPathFilter2), "subtract", "ds", NamespaceDS, "/descendant::ds:Signature")
+		}},
+	}
+	for _, src := range corpus {
+		oracle := canonMinusSignaturesOracle(t, src)
+		for _, id := range idioms {
+			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: id.alg, El: id.el()}}}
+			got, err := referenceDigestInput(ref, parseDoc(t, src), defaultIDAttrs)
+			if err != nil {
+				t.Errorf("%s on %q: %v", id.name, src, err)
+				continue
+			}
+			if !bytes.Equal(got, oracle) {
+				t.Errorf("%s on %q diverges from oracle:\n got=%q\n want=%q", id.name, src, got, oracle)
+			}
+		}
+	}
+}
+
+// FuzzXPathIdiomRecognizers fuzzes the recognizers with arbitrary expression text. Invariants over ALL
+// inputs: (1) recognition and transform application never panic; (2) if an expression is recognized,
+// applying it produces the faithful "exclude every ds:Signature subtree" octets (== the independent
+// oracle) — so the recognizer can never accept an expression whose effect differs from the idiom;
+// (3) if not recognized, the transform fails closed (errors), never silently passing data through.
+func FuzzXPathIdiomRecognizers(f *testing.F) {
+	for _, s := range []string{
+		"not(ancestor-or-self::ds:Signature)", "/descendant::ds:Signature", "//ds:Signature",
+		"true()", "id('foo')", "", "not(", "ancestor-or-self::ds:Signature",
+		"not(ancestor-or-self::ds:Object)", "not(ancestor-or-self::evil:Signature)",
+		" not( ancestor-or-self:: ds:Signature ) ", "/descendant::ds:Signature[1]",
+	} {
+		f.Add(s)
+	}
+	const src = `<root xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:Signature><x>s</x></ds:Signature><a>d</a></root>`
+	f.Fuzz(func(t *testing.T, expr string) {
+		oracle := canonMinusSignaturesOracle(t, src)
+		check := func(alg AlgorithmID, el *etree.Element, recognized bool) {
+			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: alg, El: el}}}
+			got, err := referenceDigestInput(ref, parseDoc(t, src), defaultIDAttrs)
+			if recognized {
+				if err != nil {
+					t.Fatalf("recognized expr %q but transform errored: %v", expr, err)
+				}
+				if !bytes.Equal(got, oracle) {
+					t.Errorf("recognized expr %q but octets diverge from the faithful exclusion", expr)
+				}
+			} else if err == nil {
+				t.Fatalf("expr %q not recognized yet the transform succeeded (must fail closed)", expr)
+			}
+		}
+		xp := xpathTransformEl("ds", NamespaceDS, expr)
+		check(AlgXPath, xp, isSignatureExclusionXPath(xp))
+		f2 := filter2TransformEl(string(AlgXPathFilter2), "subtract", "ds", NamespaceDS, expr)
+		check(AlgXPathFilter2, f2, isSignatureSubtractFilter2(f2))
+	})
+}
+
 // filter2TransformEl builds a detached XPath Filter 2.0 ds:Transform with one <XPath> filter, where
 // the <XPath> element is in namespace xpathNS, carries Filter=filter, and its expression uses sigPrefix
 // bound to sigNS — mimicking the form the EU DSS library emits for enveloped XAdES.

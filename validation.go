@@ -197,7 +197,7 @@ func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) 
 		// used at or after its configured reliability sunset is INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_
 		// NO_POE — recoverable by the §5.5/§5.6 processes when the signature predates the sunset.
 		if rep.Indication == Passed {
-			if err := v.checkCryptoConstraintsAt(res.Signature.SignedInfo, v.now()); err != nil {
+			if err := v.checkCryptoConstraintsAt(sigEl, res.Signature.SignedInfo, v.now()); err != nil {
 				rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, CryptoConstraintsFailureNoPOE, err.Error()
 			}
 		}
@@ -260,20 +260,21 @@ func (v *Verifier) applyBaselineSAV(rep *ValidationReport, sigEl *etree.Element)
 	}
 }
 
-// checkCryptoConstraintsAt is the time-relative cryptographic-constraints check (EN 319 102-1 §5.2.8):
-// every signature/digest algorithm the signature uses must be on the policy allow-list AND, if it has
-// a configured reliability sunset (Policy.AlgorithmExpiry), still be before that sunset at time t. It
-// returns ErrAlgorithmSunset on the first failure. The §5.5/§5.6 processes re-run it at
-// best-signature-time / a POE to recover a signature that was made while its algorithms were sound.
-//
-// It checks exactly the SignatureMethod and the reference DigestMethods — both of which live in
-// SignedInfo, which the signature value signs. That is what lets the §5.5/§5.6 recovery use the single
-// signature-value POE (best-signature-time / poe.sig) as a valid POE for EVERY algorithm checked here
-// (§5.5.4 step 4)c "the material concerned is the signature value or a signed attribute"; §5.6.2.4
-// step 4 "a POE for the material that uses this algorithm"): a POE of the signature value is a POE of
-// all of SignedInfo. If this ever grows to cover material NOT signed by the signature value (with an
-// independently-provable, possibly-later POE), the recovery must take a per-material POE instead.
-func (v *Verifier) checkCryptoConstraintsAt(si *SignedInfo, t time.Time) error {
+// It MUST re-check exactly the cryptographic-algorithm constraints the Basic process enforces and
+// maps to CRYPTO_CONSTRAINTS_FAILURE_NO_POE — the SignedInfo classes the gate (checkAlgorithms)
+// rejects (CanonicalizationMethod, SignatureMethod, reference DigestMethods, reference Transforms)
+// AND the XAdES SigningCertificate CertDigest method (checkSigningCertificateBinding). An allow-list
+// rejection of ANY of them surfaces as INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE
+// (classifyValidation) and is thus eligible for §5.5/§5.6 recovery. If this re-check were narrower
+// than what the Basic process rejects, a signature using a policy-forbidden c14n/transform (verify()
+// fails before verifyValue ever runs) or a forbidden CertDigest method could clear the recovery to
+// PASSED. So an off-allow-list algorithm of any class never clears here, while a genuine sunset (an
+// allowed algorithm past its expiry) does once a POE proves the signature predates the sunset. Every
+// algorithm checked here lives in signed content (SignedInfo, or SignedProperties for the CertDigest),
+// so the single signature-value POE (best-signature-time / poe.sig) is a valid POE for all of them
+// (§5.5.4 step 4)c; §5.6.2.4 step 4). If this ever grows to cover material NOT signed by the signature
+// value, the recovery must take a per-material POE instead.
+func (v *Verifier) checkCryptoConstraintsAt(sigEl *etree.Element, si *SignedInfo, t time.Time) error {
 	if si == nil {
 		return nil
 	}
@@ -287,6 +288,9 @@ func (v *Verifier) checkCryptoConstraintsAt(si *SignedInfo, t time.Time) error {
 		}
 		return nil
 	}
+	if err := check(si.CanonicalizationMethod, p.Canonicalization); err != nil {
+		return err
+	}
 	if err := check(si.SignatureMethod, p.Signature); err != nil {
 		return err
 	}
@@ -294,8 +298,46 @@ func (v *Verifier) checkCryptoConstraintsAt(si *SignedInfo, t time.Time) error {
 		if err := check(ref.DigestMethod, p.Digest); err != nil {
 			return err
 		}
+		for _, tr := range ref.Transforms {
+			// A canonicalization used as a transform is checked against the c14n allow-list; any
+			// other transform against the transform allow-list (mirroring checkAlgorithms exactly).
+			if isCanonicalizationAlgorithm(tr.Algorithm) {
+				if err := check(tr.Algorithm, p.Canonicalization); err != nil {
+					return err
+				}
+			} else if err := check(tr.Algorithm, p.Transform); err != nil {
+				return err
+			}
+		}
+	}
+	// The XAdES SigningCertificate(V2) CertDigest method (checkSigningCertificateBinding holds it to
+	// the digest allow-list) is signed content too; re-check it so a forbidden binding digest cannot
+	// clear the recovery.
+	if method, ok := signingCertDigestMethod(sigEl); ok {
+		if err := check(method, p.Digest); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// signingCertDigestMethod returns the digest algorithm of the signature's SigningCertificate(V2)
+// CertDigest, when present. ok is false for a non-XAdES signature (no such property to re-check).
+func signingCertDigestMethod(sigEl *etree.Element) (AlgorithmID, bool) {
+	ssp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "SignedProperties"), "SignedSignatureProperties")
+	sc := xadesChild(ssp, "SigningCertificateV2")
+	if sc == nil {
+		sc = xadesChild(ssp, "SigningCertificate")
+	}
+	cd := xadesChild(xadesChild(sc, "Cert"), "CertDigest")
+	if cd == nil {
+		return "", false
+	}
+	dm := childElem(cd, NamespaceDS, elemDigestMethod)
+	if dm == nil {
+		return "", false
+	}
+	return AlgorithmID(dm.SelectAttrValue(attrAlgorithm, "")), true
 }
 
 // signatureValidationMaterial assembles the certificate union (KeyInfo ∪ CertificateValues ∪
@@ -397,7 +439,7 @@ func (v *Verifier) ValidateSignatureLTV(doc *etree.Document, sigEl *etree.Elemen
 	// at best-signature-time (re-running the constraints check at that time; an off-allow-list algorithm
 	// has no sunset and so never clears).
 	if cryptoRecoverable {
-		if sig, err := ParseSignature(sigEl); err == nil && v.checkCryptoConstraintsAt(sig.SignedInfo, bst) == nil {
+		if sig, err := ParseSignature(sigEl); err == nil && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, bst) == nil {
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 	}

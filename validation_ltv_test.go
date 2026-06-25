@@ -13,6 +13,130 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
+// TestLTVForbiddenAlgorithmNotRecovered guards against a false-PASS in the §5.5/§5.6 crypto recovery.
+// An algorithm the policy forbids fails the Basic gate (checkAlgorithms) BEFORE the signature value is
+// ever verified, surfacing as INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE. The recovery re-runs
+// checkCryptoConstraintsAt, which must re-reject the SAME algorithm classes the gate does — including
+// a forbidden CANONICALIZATION or TRANSFORM (an earlier version checked only sig/digest, letting such
+// a signature recover to PASSED with no cryptographic verification at all). The signature value is
+// tampered here so that no honest path could ever pass: any PASSED is a verification bypass.
+func TestLTVForbiddenAlgorithmNotRecovered(t *testing.T) {
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	notPassed := func(t *testing.T, label string, rep *ValidationReport) {
+		t.Helper()
+		if rep.Indication == Passed {
+			t.Errorf("%s: forbidden-algorithm signature recovered to PASSED (false-PASS): %s/%s", label, rep.Indication, rep.SubIndication)
+		}
+	}
+	tamper := func(t *testing.T, sigEl *etree.Element) {
+		t.Helper()
+		sv := childElem(sigEl, NamespaceDS, "SignatureValue")
+		if sv == nil || len(sv.Text()) < 4 {
+			t.Fatal("no usable SignatureValue to tamper")
+		}
+		sv.SetText("AAAA" + sv.Text()[4:])
+	}
+	cases := []struct {
+		name string
+		sign func(doc *etree.Document) (*etree.Element, error)
+		pol  func() Policy
+	}{
+		{
+			name: "forbidden_canonicalization",
+			sign: func(doc *etree.Document) (*etree.Element, error) {
+				return (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, Canonicalization: AlgC14N10,
+					XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0)}}).SignEnveloped(doc, doc.Root())
+			},
+			pol: func() Policy {
+				p := DefaultPolicy()
+				p.Canonicalization = map[AlgorithmID]bool{AlgExcC14N: true, AlgExcC14NWithComments: true}
+				return p
+			},
+		},
+		{
+			name: "forbidden_transform",
+			sign: func(doc *etree.Document) (*etree.Element, error) {
+				return (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf},
+					XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0)}}).SignEnveloped(doc, doc.Root())
+			},
+			pol: func() Policy {
+				p := DefaultPolicy()
+				delete(p.Transform, AlgEnvelopedSignature) // the signature's reference uses it
+				return p
+			},
+		},
+		{
+			// Isolates the SignedInfo-CanonicalizationMethod re-check: switch ONLY the SignedInfo c14n to
+			// a forbidden algorithm, leaving the (exclusive) reference transforms allowed, so the
+			// transform re-check cannot mask a regression in the c14n-method re-check.
+			name: "forbidden_signedinfo_c14n_isolated",
+			sign: func(doc *etree.Document) (*etree.Element, error) {
+				sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf},
+					XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0)}}).SignEnveloped(doc, doc.Root())
+				if err != nil {
+					return nil, err
+				}
+				cm := childElem(childElem(sigEl, NamespaceDS, elemSignedInfo), NamespaceDS, elemCanonicalizationMethod)
+				cm.CreateAttr(attrAlgorithm, string(AlgC14N10)) // C14N10 is forbidden by the policy below
+				return sigEl, nil
+			},
+			pol: func() Policy {
+				p := DefaultPolicy()
+				delete(p.Canonicalization, AlgC14N10)
+				delete(p.Transform, AlgC14N10)
+				return p
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := parseDoc(t, `<doc><content>x</content></doc>`)
+			sigEl, err := tc.sign(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tamper(t, sigEl)
+			v := &Verifier{Roots: rootsOf(ca), Policy: tc.pol(), Now: fixedNow(tNow)}
+			notPassed(t, "Basic", v.ValidateSignature(doc, sigEl))
+			notPassed(t, "LTV", v.ValidateSignatureLTV(doc, sigEl))
+			notPassed(t, "LTA", v.ValidateSignatureLTA(doc, sigEl))
+		})
+	}
+}
+
+// TestLTVForbiddenCertDigestMethodNotRecovered guards the §5.5/§5.6 recovery against accepting a
+// SigningCertificate binding computed under a policy-forbidden digest method. The signature verifies
+// cryptographically (its SignedInfo algorithms are all allowed), but checkSigningCertificateBinding
+// rejects the SHA-1 CertDigest under the strict default policy → INDETERMINATE/
+// CRYPTO_CONSTRAINTS_FAILURE_NO_POE. The recovery must NOT clear it: the CertDigest method is signed
+// content and is still off the allow-list at best-signature-time.
+func TestLTVForbiddenCertDigestMethodNotRecovered(t *testing.T) {
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf},
+		XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0), CertDigestMethod: AlgSHA1}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)} // strict default policy: SHA-1 not allowed
+	if rep := v.ValidateSignature(doc, sigEl); rep.Indication == Passed {
+		t.Fatalf("Basic unexpectedly PASSED with a SHA-1 CertDigest")
+	}
+	for _, tc := range []struct {
+		name string
+		rep  *ValidationReport
+	}{
+		{"LTV", v.ValidateSignatureLTV(doc, sigEl)},
+		{"LTA", v.ValidateSignatureLTA(doc, sigEl)},
+	} {
+		if tc.rep.Indication == Passed {
+			t.Errorf("%s recovered a forbidden SHA-1 CertDigest binding to PASSED: %s/%s", tc.name, tc.rep.Indication, tc.rep.SubIndication)
+		}
+	}
+}
+
 // TestForbiddenTimestampC14NRejectedEndToEnd pins the L1 fix end to end: a B-T signature whose
 // SignatureTimeStamp is canonicalized with an algorithm the verifier's policy forbids (but which the
 // signer legitimately chose) is rejected — VerifyXAdES hard-fails with ErrAlgorithmNotAllowed and the
