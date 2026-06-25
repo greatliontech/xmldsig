@@ -96,8 +96,8 @@ func TestTSACovExtendTContextThreaded(t *testing.T) {
 	}
 }
 
-// TestTSACovCompleteRefsDigestOverride covers CompleteRefs.digest()'s non-default branch
-// (xades_c.go:28): when Digest is set, the certificate/revocation references use that algorithm
+// TestTSACovCompleteRefsDigestOverride covers CompleteRefs.digest()'s non-default branch:
+// when Digest is set, the certificate/revocation references use that algorithm
 // rather than the SHA-256 default.
 func TestTSACovCompleteRefsDigestOverride(t *testing.T) {
 	ca, caKey := testCA(t)
@@ -136,8 +136,8 @@ func TestTSACovCompleteRefsDigestOverride(t *testing.T) {
 	}
 }
 
-// TestTSACovObjectReferenceTarget covers objectReferenceTarget's reject/accept branches
-// (xades_properties.go:171): only a "#id" same-document reference is accepted; anything else errors.
+// TestTSACovObjectReferenceTarget covers objectReferenceTarget's reject/accept branches:
+// only a "#id" same-document reference is accepted; anything else errors.
 func TestTSACovObjectReferenceTarget(t *testing.T) {
 	t.Run("rejects", func(t *testing.T) {
 		for _, bad := range []string{"", "#", "ref1", "http://x/#ref", " #ref"} {
@@ -159,7 +159,7 @@ func TestTSACovObjectReferenceTarget(t *testing.T) {
 }
 
 // TestTSACovIndividualDataObjectsTimeStampBadRef covers objectReferenceTarget reached via the
-// data-object-timestamp build path (extend.go:180): an ObjectReference that is not a "#id" reference
+// data-object-timestamp build path: an ObjectReference that is not a "#id" reference
 // must propagate the error out of signing, not be silently dropped.
 func TestTSACovIndividualDataObjectsTimeStampBadRef(t *testing.T) {
 	ca, caKey := testCA(t)

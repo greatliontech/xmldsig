@@ -231,8 +231,8 @@ func TestTSACovHTTPClientErrors(t *testing.T) {
 	})
 }
 
-// TestTSACovSignatureTimeStampInputNilSigValue covers the error branch of signatureTimeStampInput
-// (timestamp.go:62): a Signature with no SignatureValue element has no imprint input and must be
+// TestTSACovSignatureTimeStampInputNilSigValue covers the error branch of signatureTimeStampInput:
+// a Signature with no SignatureValue element has no imprint input and must be
 // rejected rather than canonicalizing a nil apex.
 func TestTSACovSignatureTimeStampInputNilSigValue(t *testing.T) {
 	doc := etree.NewDocument()

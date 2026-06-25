@@ -12,8 +12,8 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
-// TestTlcovAlgorithmIDForHashUnmapped covers the no-match fallthrough of algorithmIDForHash
-// (timestamp.go:57): a crypto.Hash that is not in digestHashes yields the empty AlgorithmID, which
+// TestTlcovAlgorithmIDForHashUnmapped covers the no-match fallthrough of algorithmIDForHash:
+// a crypto.Hash that is not in digestHashes yields the empty AlgorithmID, which
 // parseTimeStampToken then feeds to the policy Digest map — an unmapped (and so disallowed) digest.
 func TestTlcovAlgorithmIDForHashUnmapped(t *testing.T) {
 	// crypto.MD4 is never a XAdES digest URI, so it has no reverse mapping.
@@ -32,7 +32,7 @@ func TestTlcovAlgorithmIDForHashUnmapped(t *testing.T) {
 }
 
 // TestTlcovTimestampC14NDefaultsWhenAbsent covers timestampC14N's absent-CanonicalizationMethod
-// branch (timestamp.go:134): with no ds:CanonicalizationMethod child it defaults to Canonical XML
+// branch: with no ds:CanonicalizationMethod child it defaults to Canonical XML
 // 1.0 (the XMLDSIG default), with no inclusive-namespace prefixes.
 func TestTlcovTimestampC14NDefaultsWhenAbsent(t *testing.T) {
 	// A XAdESTimeStamp element with no CanonicalizationMethod child.
@@ -98,19 +98,19 @@ func TestTimestampC14NAllowList(t *testing.T) {
 }
 
 // TestTlcovCheckTimeStampingEKUGuards covers the two uncovered rejection branches of
-// checkTimeStampingEKU: the nil-signer guard (timestamp.go:238) and the missing-extKeyUsage-extension
-// guard (timestamp.go:253). Both are fail-closed: a TSA token with no signer certificate, or whose
+// checkTimeStampingEKU: the nil-signer guard and the missing-extKeyUsage-extension
+// guard. Both are fail-closed: a TSA token with no signer certificate, or whose
 // signer claims the timeStamping EKU but carries no extKeyUsage EXTENSION (so its criticality cannot
 // be enforced per RFC 3161 §2.3), must be rejected.
 func TestTlcovCheckTimeStampingEKUGuards(t *testing.T) {
-	// nil signer certificate (timestamp.go:238).
+	// nil signer certificate.
 	if err := checkTimeStampingEKU(nil); err == nil {
 		t.Error("checkTimeStampingEKU(nil) must error (no signer certificate)")
 	}
 
 	// A certificate whose parsed ExtKeyUsage is exactly id-kp-timeStamping (passing the 241 guard)
 	// but with NO extKeyUsage extension in Extensions — so the criticality loop falls through to the
-	// missing-extension error (timestamp.go:253). This state is unreachable from a DER parse (the
+	// missing-extension error. This state is unreachable from a DER parse (the
 	// ExtKeyUsage slice is populated FROM the extension), so it is built as a struct literal.
 	noEKUExt := &x509.Certificate{
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
@@ -122,7 +122,7 @@ func TestTlcovCheckTimeStampingEKUGuards(t *testing.T) {
 	}
 }
 
-// TestTlcovIncludedObjectDERSkips covers includedObjectDER's two skip branches (lta.go:303, 307):
+// TestTlcovIncludedObjectDERSkips covers includedObjectDER's two skip branches:
 // an Include whose URI is not a same-document #id reference, and an Include whose #id does not
 // resolve to any element. Both must contribute NO object DER — a distributed ArchiveTimeStamp must
 // never grant a POE for an object it does not actually cover.
@@ -157,11 +157,11 @@ func TestTlcovIncludedObjectDERSkips(t *testing.T) {
 		t.Fatalf("Include to a CertificateValues must yield both cert DERs, got %d", len(got))
 	}
 
-	// Non-#id URI → objectReferenceTarget errors → skipped (lta.go:303).
+	// Non-#id URI → objectReferenceTarget errors → skipped.
 	if got := includedObjectDER(doc, mkATS("http://example.com/not-a-fragment"), defaultIDAttrs); len(got) != 0 {
 		t.Errorf("non-#id Include must contribute nothing, got %d DERs", len(got))
 	}
-	// Dangling #id (no such element) → resolveID returns (nil,nil) → skipped (lta.go:307).
+	// Dangling #id (no such element) → resolveID returns (nil,nil) → skipped.
 	if got := includedObjectDER(doc, mkATS("#absent"), defaultIDAttrs); len(got) != 0 {
 		t.Errorf("dangling Include must contribute nothing, got %d DERs", len(got))
 	}
@@ -172,7 +172,7 @@ func TestTlcovIncludedObjectDERSkips(t *testing.T) {
 }
 
 // TestTlcovSelectRevocationForSlidingOCSPGuards covers the uncovered OCSP skip/accept branches of
-// selectRevocationForSliding (lta.go:396, 399, 402, 405, 409) from a unique angle to the existing
+// selectRevocationForSliding from a unique angle to the existing
 // TestSelectRevocationForSliding* tests: every guard rejects revocation data that is unauthenticated,
 // signed by an unauthorised delegated responder, for the wrong serial, or not yet proven to exist —
 // and the Revoked-status branch reports the certificate revoked.
@@ -198,7 +198,7 @@ func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 		return r
 	}
 
-	// (lta.go:396) ParseResponse against the WRONG issuer fails authentication → skipped. The raw
+	// ParseResponse against the WRONG issuer fails authentication → skipped. The raw
 	// bytes are a real good response from `other`; re-parsing against `other` for the struct, but
 	// selectRevocation is called with issuer=ca, so its internal ParseResponse(raw, ca) fails.
 	wrongIssuerDER := signedOCSP(t, other, other, otherKey, leaf.SerialNumber, ocsp.Good)
@@ -207,7 +207,7 @@ func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 		t.Errorf("OCSP unauthenticated against the issuer must be skipped, got %d", len(got))
 	}
 
-	// (lta.go:399) A DELEGATED responder WITHOUT the id-kp-OCSPSigning EKU must be skipped
+	// A DELEGATED responder WITHOUT the id-kp-OCSPSigning EKU must be skipped
 	// (RFC 6960 §4.2.2.2) even though the response is otherwise authentic against the issuer.
 	responder, responderKey := ocspResponder(t, ca, caKey, false) // withEKU=false
 	delegatedDER := signedOCSP(t, ca, responder, responderKey, leaf.SerialNumber, ocsp.Good)
@@ -224,14 +224,14 @@ func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 		t.Errorf("delegated responder WITH OCSPSigning EKU must be accepted (not revoked), got %+v", got)
 	}
 
-	// (lta.go:402) A response for a DIFFERENT serial than the certificate must be skipped.
+	// A response for a DIFFERENT serial than the certificate must be skipped.
 	otherSerialDER := signedOCSP(t, ca, ca, caKey, big.NewInt(0x9999), ocsp.Good)
 	otherSerialResp := parse(otherSerialDER, ca)
 	if got := selectRevocationForSliding(leaf, ca, nil, []*ocsp.Response{otherSerialResp}, withPOE(otherSerialDER), control); len(got) != 0 {
 		t.Errorf("OCSP for a different serial must be skipped, got %d", len(got))
 	}
 
-	// (lta.go:405) A response whose ThisUpdate is NOT before control-time must be skipped (it cannot
+	// A response whose ThisUpdate is NOT before control-time must be skipped (it cannot
 	// inform the slide at this control-time). revPast is the ThisUpdate; a control AT revPast makes
 	// ThisUpdate.Before(control) false.
 	goodDER := signedOCSP(t, ca, ca, caKey, leaf.SerialNumber, ocsp.Good)
@@ -245,12 +245,12 @@ func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 	if got := selectRevocationForSliding(leaf, ca, nil, []*ocsp.Response{goodResp}, withPOE(goodDER), control); len(got) != 1 || got[0].revoked {
 		t.Errorf("a good OCSP with ThisUpdate<control and a POE must be selected (not revoked), got %+v", got)
 	}
-	// And it is NOT selected without a POE (the second half of the lta.go:405 guard).
+	// And it is NOT selected without a POE (the second half of the guard).
 	if got := selectRevocationForSliding(leaf, ca, nil, []*ocsp.Response{goodResp}, newPOESet(), control); len(got) != 0 {
 		t.Errorf("OCSP without a proof of existence must be skipped, got %d", len(got))
 	}
 
-	// (lta.go:409) A REVOKED response (authentic, matching serial, ThisUpdate<control, with a POE)
+	// A REVOKED response (authentic, matching serial, ThisUpdate<control, with a POE)
 	// yields one REVOKED instance carrying the revocation time/reason.
 	revokedDER := signedOCSP(t, ca, ca, caKey, leaf.SerialNumber, ocsp.Revoked)
 	revokedResp := parse(revokedDER, ca)
@@ -263,7 +263,7 @@ func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 	}
 }
 
-// TestTlcovBuildLTAContextGuards covers buildLTAContext's early fail-closed guards (lta.go:88-102):
+// TestTlcovBuildLTAContextGuards covers buildLTAContext's early fail-closed guards:
 // without TSA roots, without a parseable signature, without a signing leaf, and without the
 // QualifyingProperties / UnsignedSignatureProperties scaffold, no LTA context is built (the §5.6
 // process cannot establish any trusted POE, so it must return ok=false rather than proceed).
@@ -281,7 +281,7 @@ func TestTlcovBuildLTAContextGuards(t *testing.T) {
 	}
 
 	// A B-T signature: extended with a SignatureTimeStamp, so it HAS an UnsignedSignatureProperties.
-	// Used to isolate the no-TSA-roots guard (lta.go:84) from the USP-absent guard (lta.go:100).
+	// Used to isolate the no-TSA-roots guard from the USP-absent guard.
 	btDoc := parseDoc(t, `<doc><content>x</content></doc>`)
 	btSig, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
 		SignEnveloped(btDoc, btDoc.Root())
@@ -293,25 +293,25 @@ func TestTlcovBuildLTAContextGuards(t *testing.T) {
 	}
 
 	// Sanity: WITH TSA roots, the B-T signature yields a context (so the no-roots case below isolates
-	// only the lta.go:84 guard, not some other failure).
+	// only the guard, not some other failure).
 	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(etreeDoc(btDoc), etreeEl(btSig)); !ok {
 		t.Fatal("buildLTAContext on a B-T signature WITH TSA roots must return ok=true")
 	}
 
-	// No TSA roots → no timestamp can be a trusted POE (lta.go:84). The B-T signature has a USP, so
-	// only the lta.go:84 guard can produce ok=false here.
+	// No TSA roots → no timestamp can be a trusted POE. The B-T signature has a USP, so
+	// only the guard can produce ok=false here.
 	if _, ok := (&Verifier{Roots: rootsOf(ca)}).buildLTAContext(etreeDoc(btDoc), etreeEl(btSig)); ok {
 		t.Error("buildLTAContext without TSA roots must return ok=false")
 	}
 
-	// A signature element that does not parse (lta.go:88): an empty ds:Signature has no SignedInfo.
+	// A signature element that does not parse: an empty ds:Signature has no SignedInfo.
 	empty := etree.NewElement("ds:Signature")
 	empty.CreateAttr("xmlns:ds", NamespaceDS)
 	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(etreeDoc(bbDoc), empty); ok {
 		t.Error("buildLTAContext on an unparseable signature must return ok=false")
 	}
 
-	// A valid B-B signature has no UnsignedSignatureProperties (lta.go:100): buildLTAContext reaches
+	// A valid B-B signature has no UnsignedSignatureProperties: buildLTAContext reaches
 	// the USP guard and returns ok=false.
 	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(etreeDoc(bbDoc), etreeEl(bbSig)); ok {
 		t.Error("buildLTAContext on a B-B signature with no UnsignedSignatureProperties must return ok=false")

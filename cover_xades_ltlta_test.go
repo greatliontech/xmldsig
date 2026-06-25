@@ -48,7 +48,7 @@ func xlcovRevocationValues(crlText, ocspText string) *etree.Element {
 }
 
 // TestXlcovParseEncapsulatedRevocationRejectsMalformed covers parseEncapsulatedRevocation's four
-// reject branches (xades_lt.go:144): a CRL/OCSP value whose base64 is undecodable, or whose decoded
+// reject branches: a CRL/OCSP value whose base64 is undecodable, or whose decoded
 // bytes are not a DER object of the declared type (INV-XADES-VALUE-WELLFORMED). A surviving value
 // here would let a verifier accept revocation material that is not actually a CRL/OCSP response.
 func TestXlcovParseEncapsulatedRevocationRejectsMalformed(t *testing.T) {
@@ -90,7 +90,7 @@ func TestXlcovParseEncapsulatedRevocationRejectsMalformed(t *testing.T) {
 }
 
 // TestXlcovValidateRefValueConsistencyMismatch covers validateRefValueConsistency's matched-but-
-// mismatched-digest reject branches (xades_lt.go:193): a CompleteCertificateRefs / CRLRef / OCSPRef
+// mismatched-digest reject branches: a CompleteCertificateRefs / CRLRef / OCSPRef
 // that matches an embedded value by identity but whose digest disagrees must be rejected
 // (INV-XADES-REF-VALUE-MATCH). Built end-to-end so the matchers see real identifiers.
 func TestXlcovValidateRefValueConsistencyMismatch(t *testing.T) {
@@ -153,7 +153,7 @@ func TestXlcovValidateRefValueConsistencyMismatch(t *testing.T) {
 }
 
 // TestXlcovValidateRefValueConsistencySkips covers the "no confident match / nothing to check"
-// continue branches of validateRefValueConsistency (xades_lt.go:200, 209, 215, 224): a reference
+// continue branches of validateRefValueConsistency: a reference
 // that matches NO embedded value, and a revocation ref with no DigestValue, must be skipped (not
 // rejected) — the function is conservative to avoid false rejections of foreign-formatted refs.
 // These are constructed directly on an XAdESResult so the non-matching path is isolated.
@@ -223,7 +223,7 @@ func TestXlcovValidateRefValueConsistencySkips(t *testing.T) {
 }
 
 // TestXlcovValidateRefValueConsistencyCertRefError covers the error-return branch when
-// certRefMatchesCert itself errors (xades_lt.go:197) — a V2 identifier present but the embedded
+// certRefMatchesCert itself errors — a V2 identifier present but the embedded
 // certificate cannot produce an ESS IssuerSerial DER. essIssuerSerialDER fails when the
 // certificate's RawIssuer is empty, so a hand-built zero-value certificate triggers it. The error
 // must propagate (fail-closed), not be silently swallowed.
@@ -247,7 +247,7 @@ func TestXlcovValidateRefValueConsistencyCertRefError(t *testing.T) {
 	}
 }
 
-// TestXlcovResponderNameUnparsable covers responderName's parse-failure branch (xades_lt.go:320):
+// TestXlcovResponderNameUnparsable covers responderName's parse-failure branch:
 // a raw byte slice that is not a DER pkix.RDNSequence must yield "" (so an unmatchable identity is a
 // non-match, never a false positive), not a panic.
 func TestXlcovResponderNameUnparsable(t *testing.T) {
@@ -266,7 +266,7 @@ func TestXlcovResponderNameUnparsable(t *testing.T) {
 	}
 }
 
-// TestXlcovExtendLTARequiresTSA covers extendLTA's missing-TSA guard (xades_lta.go:29): ExtendLTA
+// TestXlcovExtendLTARequiresTSA covers extendLTA's missing-TSA guard: ExtendLTA
 // without a TSA client must error and embed nothing.
 func TestXlcovExtendLTARequiresTSA(t *testing.T) {
 	doc, sigEl, _, _, _, _, _, _ := ltaSigner(t)
@@ -280,7 +280,7 @@ func TestXlcovExtendLTARequiresTSA(t *testing.T) {
 }
 
 // TestXlcovExtendLTARejectsMalformedTSValidationData covers extendLTA's buildTimeStampValidationData
-// error branch (xades_lta.go:45): a malformed CRL/OCSP in TimeStampValidationData must abort the
+// error branch: a malformed CRL/OCSP in TimeStampValidationData must abort the
 // extend (INV-XADES-VALUE-WELLFORMED) before any archive timestamp is requested from the TSA.
 func TestXlcovExtendLTARejectsMalformedTSValidationData(t *testing.T) {
 	cases := []struct {
@@ -307,7 +307,7 @@ func TestXlcovExtendLTARejectsMalformedTSValidationData(t *testing.T) {
 }
 
 // TestXlcovParseTimeStampValidationDataRejectsMalformed covers parseTimeStampValidationData's two
-// error branches (xades_lta.go:214): a malformed embedded certificate, and a malformed embedded
+// error branches: a malformed embedded certificate, and a malformed embedded
 // CRL/OCSP, inside a xadesv141:TimeStampValidationData. A surviving value would let the timestamps'
 // validation material be parsed from non-DER bytes.
 func TestXlcovParseTimeStampValidationDataRejectsMalformed(t *testing.T) {
@@ -352,7 +352,7 @@ func TestXlcovParseTimeStampValidationDataRejectsMalformed(t *testing.T) {
 }
 
 // TestXlcovArchiveTimeStampInputIncludeErrors covers the Include error branches of
-// archiveTimeStampInput (xades_lta.go:125 objectReferenceTarget, 129 resolveID): when a
+// archiveTimeStampInput (via objectReferenceTarget / resolveID): when a
 // distributed ArchiveTimeStamp's Include carries an unparsable URI or one that resolves
 // ambiguously, the imprint is undefined and must fail (never fall through to a whole-document
 // canonicalization). beforeElem here is a hand-built ArchiveTimeStamp carrying the bad Include.
@@ -367,7 +367,7 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 
 	t.Run("unparsable include uri", func(t *testing.T) {
 		// An Include URI with no leading '#' is not a same-document reference → objectReferenceTarget
-		// errors (xades_lta.go:125). Assert the specific wrapped error so that removing this guard —
+		// errors. Assert the specific wrapped error so that removing this guard —
 		// which would fall through to the downstream "resolves to no element" guard with an empty id,
 		// also fail-closed but with a different (less precise) diagnostic — is detected, not masked by
 		// the second guard.
@@ -386,7 +386,7 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 
 	t.Run("ambiguous include target", func(t *testing.T) {
 		// Two elements sharing the Include's referenced Id → resolveID errors
-		// (signature-wrapping risk, xades_lta.go:129). Assert the wrapping-risk diagnostic so removing
+		// (signature-wrapping risk). Assert the wrapping-risk diagnostic so removing
 		// this guard — which falls through to the "resolves to no element" guard (resolveID returns a
 		// nil target on the dup error), still fail-closed but reporting a DIFFERENT, security-relevant-
 		// ly weaker cause — is detected rather than masked by that downstream guard.
@@ -413,8 +413,8 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 	})
 }
 
-// TestXlcovAssertDigestRejects covers both assertDigest branches (xades_lt.go:237): an unsupported
-// digest method propagates the digest() error (xades_lt.go:239), and a digest that does not equal
+// TestXlcovAssertDigestRejects covers both assertDigest branches: an unsupported
+// digest method propagates the digest() error, and a digest that does not equal
 // the wanted value is rejected with the INV-XADES-REF-VALUE-MATCH error (the equality branch). A
 // match returns nil. assertDigest is the load-bearing check behind validateRefValueConsistency, so
 // neither failure may be swallowed.
@@ -425,11 +425,11 @@ func TestXlcovAssertDigestRejects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Unsupported method ⇒ digest() errors ⇒ assertDigest propagates it (xades_lt.go:239).
+	// Unsupported method ⇒ digest() errors ⇒ assertDigest propagates it.
 	if err := assertDigest(AlgorithmID("urn:not-a-digest"), good, data, "X"); err == nil {
 		t.Error("assertDigest with an unsupported digest method must error, not be swallowed")
 	}
-	// Wrong want ⇒ mismatch (xades_lt.go:242).
+	// Wrong want ⇒ mismatch.
 	wrong := make([]byte, len(good))
 	if err := assertDigest(AlgSHA256, wrong, data, "X"); err == nil {
 		t.Error("assertDigest must reject a digest that does not equal the wanted value")
@@ -442,8 +442,8 @@ func TestXlcovAssertDigestRejects(t *testing.T) {
 	}
 }
 
-// TestXlcovExtendLTARejectsBadImprintDigest covers extendLTA's imprintHash error branch
-// (xades_lta.go:37): an unsupported ImprintDigest must abort the extend before any TSA round-trip.
+// TestXlcovExtendLTARejectsBadImprintDigest covers extendLTA's imprintHash error branch:
+// an unsupported ImprintDigest must abort the extend before any TSA round-trip.
 func TestXlcovExtendLTARejectsBadImprintDigest(t *testing.T) {
 	doc, sigEl, _, tsa, _, _, _, _ := ltaSigner(t)
 	before := len(ltUSP(t, sigEl).ChildElements())
@@ -463,8 +463,8 @@ func (xlcovErrTSA) Timestamp(ctx context.Context, input []byte, hash crypto.Hash
 	return nil, errors.New("xlcov: TSA unavailable")
 }
 
-// TestXlcovExtendLTAPropagatesTSAError covers extendLTA's TSA.Timestamp error branch
-// (xades_lta.go:68): when the TSA round-trip fails, the extend must fail and embed no archive
+// TestXlcovExtendLTAPropagatesTSAError covers extendLTA's TSA.Timestamp error branch:
+// when the TSA round-trip fails, the extend must fail and embed no archive
 // timestamp (fail-closed — never a partial B-LTA with the validation data but no timestamp).
 func TestXlcovExtendLTAPropagatesTSAError(t *testing.T) {
 	doc, sigEl, _, _, _, _, _, _ := ltaSigner(t)

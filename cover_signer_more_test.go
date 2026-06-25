@@ -45,7 +45,7 @@ func sgcovManifestSig(t *testing.T, doc *Document, mani ManifestSpec) *Element {
 }
 
 // TestSgcovCheckCertKeyMatchGuards covers the two reject branches of checkCertKeyMatch
-// (signer.go:171) that the happy/mismatch paths leave unexercised: a key that is not a
+// that the happy/mismatch paths leave unexercised: a key that is not a
 // crypto.Signer, and a certificate public key that cannot be compared. Both must REJECT.
 func TestSgcovCheckCertKeyMatchGuards(t *testing.T) {
 	t.Run("non-signer key", func(t *testing.T) {
@@ -73,7 +73,7 @@ func TestSgcovCheckCertKeyMatchGuards(t *testing.T) {
 	})
 }
 
-// TestSgcovSignNoReferences covers Sign's empty-request guard (signer.go:216): a Request with no
+// TestSgcovSignNoReferences covers Sign's empty-request guard: a Request with no
 // References and no Manifests must be rejected, never producing an empty Signature.
 func TestSgcovSignNoReferences(t *testing.T) {
 	kp := rsaKey(t)
@@ -92,7 +92,7 @@ func TestSgcovSignNoReferences(t *testing.T) {
 	}
 }
 
-// TestSgcovSignConfigError covers Sign's config()-error propagation (signer.go:212): a Signer with
+// TestSgcovSignConfigError covers Sign's config()-error propagation: a Signer with
 // no key fails config() and Sign must surface that error before touching the document.
 func TestSgcovSignConfigError(t *testing.T) {
 	doc := parseDoc(t, `<root><a Id="a1">A</a></root>`)
@@ -106,7 +106,7 @@ func TestSgcovSignConfigError(t *testing.T) {
 	}
 }
 
-// TestSgcovSignNoRootElement covers Sign's missing-root guard (signer.go:230-233): when Parent is
+// TestSgcovSignNoRootElement covers Sign's missing-root guard: when Parent is
 // nil and the document has no root element, Sign must error rather than dereference a nil root.
 func TestSgcovSignNoRootElement(t *testing.T) {
 	kp := rsaKey(t)
@@ -116,7 +116,7 @@ func TestSgcovSignNoRootElement(t *testing.T) {
 	}
 }
 
-// TestSgcovSignDetachedNoReferences covers SignDetached's empty-variadic guard (signer.go:285):
+// TestSgcovSignDetachedNoReferences covers SignDetached's empty-variadic guard:
 // calling it with zero references must be rejected. The assertion pins SignDetached's OWN error
 // message (not Sign's downstream "no references"), so neutering the guard — which would let the
 // call fall through to Sign's different rejection — is caught.
@@ -132,7 +132,7 @@ func TestSgcovSignDetachedNoReferences(t *testing.T) {
 	}
 }
 
-// TestSgcovSignDetachedConfigError covers SignDetached's config()-error branch (signer.go:282):
+// TestSgcovSignDetachedConfigError covers SignDetached's config()-error branch:
 // a keyless Signer must fail before reference defaulting.
 func TestSgcovSignDetachedConfigError(t *testing.T) {
 	doc := parseDoc(t, `<root><a Id="a1">A</a></root>`)
@@ -141,7 +141,7 @@ func TestSgcovSignDetachedConfigError(t *testing.T) {
 	}
 }
 
-// TestSgcovSignEnvelopingConfigError covers SignEnveloping's config()-error branch (signer.go:303):
+// TestSgcovSignEnvelopingConfigError covers SignEnveloping's config()-error branch:
 // a keyless Signer must fail before building the enveloping Object.
 func TestSgcovSignEnvelopingConfigError(t *testing.T) {
 	data := etree.NewElement("payload")
@@ -151,8 +151,8 @@ func TestSgcovSignEnvelopingConfigError(t *testing.T) {
 	}
 }
 
-// TestSgcovSignEnvelopingDataObjectTSAFail covers SignEnveloping's signInPlace-error branch
-// (signer.go:327): a XAdES Signer configured with DataObjectTimeStamps but whose TSA refuses must
+// TestSgcovSignEnvelopingDataObjectTSAFail covers SignEnveloping's signInPlace-error branch:
+// a XAdES Signer configured with DataObjectTimeStamps but whose TSA refuses must
 // surface the failure out of SignEnveloping (the token is computed during signInPlace).
 func TestSgcovSignEnvelopingDataObjectTSAFail(t *testing.T) {
 	ca, caKey := testCA(t)
@@ -170,8 +170,8 @@ func TestSgcovSignEnvelopingDataObjectTSAFail(t *testing.T) {
 	}
 }
 
-// TestSgcovFillReferenceDigestsErrors covers the two error returns of fillReferenceDigests
-// (signer.go:364): a malformed ds:Reference (no DigestMethod/DigestValue) fails parseReference,
+// TestSgcovFillReferenceDigestsErrors covers the two error returns of fillReferenceDigests:
+// a malformed ds:Reference (no DigestMethod/DigestValue) fails parseReference,
 // and a Reference naming an unknown digest algorithm fails the digest computation. Both must
 // propagate, never silently writing an empty/garbage DigestValue.
 func TestSgcovFillReferenceDigestsErrors(t *testing.T) {
@@ -234,7 +234,7 @@ func sgcovBESSig(t *testing.T, doc *Document) *Element {
 	return sigEl
 }
 
-// TestSgcovExtendTNilTSA covers extendT's TSA-nil guard (extend.go:124): ExtendT without a TSA
+// TestSgcovExtendTNilTSA covers extendT's TSA-nil guard: ExtendT without a TSA
 // client must be rejected, never silently producing no timestamp.
 func TestSgcovExtendTNilTSA(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
@@ -244,8 +244,8 @@ func TestSgcovExtendTNilTSA(t *testing.T) {
 	}
 }
 
-// TestSgcovExtendTUnsupportedImprintDigest covers extendT's imprintHash()-error branch
-// (extend.go:131): an unsupported ImprintDigest must abort the extension. The assertion pins the
+// TestSgcovExtendTUnsupportedImprintDigest covers extendT's imprintHash()-error branch:
+// an unsupported ImprintDigest must abort the extension. The assertion pins the
 // imprintHash-specific message ("unsupported imprint digest") so a mutation that swallows the
 // imprintHash error — letting a zero hash flow to the TSA and surface a different failure — is
 // caught, and no SignatureTimeStamp must have been emitted.
@@ -265,7 +265,7 @@ func TestSgcovExtendTUnsupportedImprintDigest(t *testing.T) {
 	}
 }
 
-// TestSgcovExtendTTSAFailure covers extendT's TSA-token error branch (extend.go:140): when the TSA
+// TestSgcovExtendTTSAFailure covers extendT's TSA-token error branch: when the TSA
 // refuses, the failure must propagate rather than emit an empty SignatureTimeStamp.
 func TestSgcovExtendTTSAFailure(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
@@ -280,8 +280,8 @@ func TestSgcovExtendTTSAFailure(t *testing.T) {
 	}
 }
 
-// TestSgcovAddDataObjectTimeStampsNilTSA covers addDataObjectTimeStamps's TSA-nil guard
-// (extend.go:156): configuring DataObjectTimeStamps without a Signer.TSA must fail signing.
+// TestSgcovAddDataObjectTimeStampsNilTSA covers addDataObjectTimeStamps's TSA-nil guard:
+// configuring DataObjectTimeStamps without a Signer.TSA must fail signing.
 func TestSgcovAddDataObjectTimeStampsNilTSA(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -298,7 +298,7 @@ func TestSgcovAddDataObjectTimeStampsNilTSA(t *testing.T) {
 }
 
 // TestSgcovAddDataObjectTimeStampsUnsupportedImprint covers addDataObjectTimeStamps's
-// digestHash-!ok branch (extend.go:201): a DataObjectTimeStamp naming an unsupported imprint
+// digestHash-!ok branch: a DataObjectTimeStamp naming an unsupported imprint
 // digest must abort signing.
 func TestSgcovAddDataObjectTimeStampsUnsupportedImprint(t *testing.T) {
 	ca, caKey := testCA(t)
@@ -316,7 +316,7 @@ func TestSgcovAddDataObjectTimeStampsUnsupportedImprint(t *testing.T) {
 }
 
 // TestSgcovAddDataObjectTimeStampsTSAFailure covers addDataObjectTimeStamps's Timestamp-error
-// branch (extend.go:204): a failing TSA must abort signing, not produce an unstamped signature.
+// branch: a failing TSA must abort signing, not produce an unstamped signature.
 func TestSgcovAddDataObjectTimeStampsTSAFailure(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -333,7 +333,7 @@ func TestSgcovAddDataObjectTimeStampsTSAFailure(t *testing.T) {
 }
 
 // TestSgcovBuildRenewedDigestsV2MissingDigestMethod covers buildRenewedDigestsV2's
-// DigestMethod-empty guard (renewed_digests.go:19): a spec with no DigestMethod must be rejected.
+// DigestMethod-empty guard: a spec with no DigestMethod must be rejected.
 // The assertion pins the guard's own message ("requires a DigestMethod") so neutering the guard —
 // which would let the empty algorithm flow downstream and surface a different "unknown digest"
 // error — is caught.
@@ -349,8 +349,8 @@ func TestSgcovBuildRenewedDigestsV2MissingDigestMethod(t *testing.T) {
 	}
 }
 
-// TestSgcovBuildRenewedDigestsV2NoManifest covers buildRenewedDigestsV2's count==0 guard
-// (renewed_digests.go:67): a signature with no signed ds:Manifest references must be rejected
+// TestSgcovBuildRenewedDigestsV2NoManifest covers buildRenewedDigestsV2's count==0 guard:
+// a signature with no signed ds:Manifest references must be rejected
 // (§5.5.3 forbids the property then).
 func TestSgcovBuildRenewedDigestsV2NoManifest(t *testing.T) {
 	kp := rsaKey(t)
@@ -365,8 +365,8 @@ func TestSgcovBuildRenewedDigestsV2NoManifest(t *testing.T) {
 	}
 }
 
-// TestSgcovBuildRenewedDigestsV2UnknownDigest covers buildRenewedDigestsV2's digest-error branch
-// (renewed_digests.go:48): a non-empty but unrecognized DigestMethod passes the first guard yet
+// TestSgcovBuildRenewedDigestsV2UnknownDigest covers buildRenewedDigestsV2's digest-error branch:
+// a non-empty but unrecognized DigestMethod passes the first guard yet
 // fails the NewSDODigestValue computation, which must propagate.
 func TestSgcovBuildRenewedDigestsV2UnknownDigest(t *testing.T) {
 	doc := parseDoc(t, `<root><d1 Id="d1">payload</d1></root>`)
@@ -377,7 +377,7 @@ func TestSgcovBuildRenewedDigestsV2UnknownDigest(t *testing.T) {
 }
 
 // TestSgcovBuildRenewedDigestsV2ReferenceInputError covers buildRenewedDigestsV2's
-// referenceDigestInput-error branch (renewed_digests.go:45): when a signed manifest's inner
+// referenceDigestInput-error branch: when a signed manifest's inner
 // reference points at a now-missing element, recomputing the detached digest fails and the error
 // must propagate (a substitution must not be silently glossed over).
 func TestSgcovBuildRenewedDigestsV2ReferenceInputError(t *testing.T) {
@@ -405,7 +405,7 @@ func sgcovManifestRefEl(t *testing.T, sigEl *Element) *etree.Element {
 }
 
 // TestSgcovSignedManifestElementsBadURI covers signedManifestElements's objectReferenceTarget-error
-// branch (renewed_digests.go:88): a SignedInfo manifest reference whose URI is not a "#id" reference
+// branch: a SignedInfo manifest reference whose URI is not a "#id" reference
 // must be rejected, not silently skipped.
 func TestSgcovSignedManifestElementsBadURI(t *testing.T) {
 	doc := parseDoc(t, `<root><d1 Id="d1">payload</d1></root>`)
@@ -417,8 +417,8 @@ func TestSgcovSignedManifestElementsBadURI(t *testing.T) {
 	}
 }
 
-// TestSgcovSignedManifestElementsAmbiguousID covers signedManifestElements's resolveID-error branch
-// (renewed_digests.go:92): a manifest Id matching MORE than one element (an XML-wrapping risk) must
+// TestSgcovSignedManifestElementsAmbiguousID covers signedManifestElements's resolveID-error branch:
+// a manifest Id matching MORE than one element (an XML-wrapping risk) must
 // be rejected rather than resolving to an attacker-injected element (INV-REF-IS-WHAT-APP-READS).
 func TestSgcovSignedManifestElementsAmbiguousID(t *testing.T) {
 	doc := parseDoc(t, `<root><d1 Id="d1">payload</d1></root>`)
