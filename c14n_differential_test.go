@@ -73,7 +73,7 @@ func TestC14NDifferentialVsXmllint(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse %q: %v", src, err)
 			}
-			got, err := c.Canonicalize(doc.Root())
+			got, err := c.Canonicalize(wrapEl(doc.Root()))
 			if err != nil {
 				t.Fatal(err)
 			}

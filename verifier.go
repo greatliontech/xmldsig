@@ -313,7 +313,7 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 		return nil, err
 	}
 
-	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.El}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
+	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.el}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
 	if err != nil {
 		return nil, err
 	}

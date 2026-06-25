@@ -83,7 +83,7 @@ func TestSignatureInteropOpenSSL(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The exact octets the SignatureValue is computed over (what the verifier recomputes).
-			signed, err := canonicalizeNodeSet(&nodeSet{doc: etreeDoc(doc), apex: sig.SignedInfo.El}, sig.SignedInfo.CanonicalizationMethod, sig.SignedInfo.C14NInclusivePrefixes)
+			signed, err := canonicalizeNodeSet(&nodeSet{doc: etreeDoc(doc), apex: sig.SignedInfo.el}, sig.SignedInfo.CanonicalizationMethod, sig.SignedInfo.C14NInclusivePrefixes)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -193,7 +193,7 @@ func parseEncapsulatedRevocation(rv *etree.Element) ([]*x509.RevocationList, []*
 func validateRefValueConsistency(out *XAdESResult) error {
 	for _, ref := range out.CertificateRefs {
 		for _, cert := range out.EmbeddedCertificates {
-			ok, err := certRefMatchesCert(ref.El, cert)
+			ok, err := certRefMatchesCert(ref.el, cert)
 			if err != nil {
 				return err
 			}
@@ -212,7 +212,7 @@ func validateRefValueConsistency(out *XAdESResult) error {
 		switch ref.Kind {
 		case "CRL":
 			for _, crl := range out.EmbeddedCRLs {
-				if !crlRefMatchesCRL(ref.El, crl) {
+				if !crlRefMatchesCRL(ref.el, crl) {
 					continue
 				}
 				if err := assertDigest(ref.DigestMethod, ref.DigestValue, crl.Raw, "CRLRef/EncapsulatedCRLValue"); err != nil {
@@ -221,7 +221,7 @@ func validateRefValueConsistency(out *XAdESResult) error {
 			}
 		case "OCSP":
 			for _, resp := range out.EmbeddedOCSPs {
-				if !ocspRefMatchesResponse(ref.El, resp) {
+				if !ocspRefMatchesResponse(ref.el, resp) {
 					continue
 				}
 				if err := assertDigest(ref.DigestMethod, ref.DigestValue, resp.Raw, "OCSPRef/EncapsulatedOCSPValue"); err != nil {

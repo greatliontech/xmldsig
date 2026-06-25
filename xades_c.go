@@ -33,14 +33,14 @@ func (c *CompleteRefs) digest() AlgorithmID {
 
 // CertificateRef is a parsed CompleteCertificateRefs/Cert reference (its CertDigest).
 type CertificateRef struct {
-	El           *etree.Element
+	el           *etree.Element
 	DigestMethod AlgorithmID
 	DigestValue  []byte
 }
 
 // RevocationRef is a parsed CompleteRevocationRefs reference (a CRLRef or OCSPRef DigestAlgAndValue).
 type RevocationRef struct {
-	El           *etree.Element
+	el           *etree.Element
 	Kind         string // "CRL" or "OCSP"
 	DigestMethod AlgorithmID
 	DigestValue  []byte
@@ -81,7 +81,7 @@ func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef,
 				if err != nil {
 					return nil, nil, fmt.Errorf("xmldsig: %s Cert: %w", ccrName, err)
 				}
-				certRefs = append(certRefs, &CertificateRef{El: c, DigestMethod: dm, DigestValue: dv})
+				certRefs = append(certRefs, &CertificateRef{el: c, DigestMethod: dm, DigestValue: dv})
 			}
 		}
 	}
@@ -96,7 +96,7 @@ func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef,
 	} {
 		for _, container := range xadesChildren(crr, kind.refs) {
 			for _, r := range xadesChildren(container, kind.ref) {
-				ref := &RevocationRef{El: r, Kind: kind.k}
+				ref := &RevocationRef{el: r, Kind: kind.k}
 				if dav := xadesChild(r, "DigestAlgAndValue"); dav != nil {
 					dm, dv, err := parseDigestElement(dav)
 					if err != nil {

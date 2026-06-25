@@ -39,15 +39,15 @@ const (
 	attrPrefixList          = "PrefixList"
 )
 
-// Signature is a typed view of a ds:Signature element. Each node retains its underlying
-// *etree.Element so that canonicalization operates on the exact source octets rather than a
-// re-serialized copy.
+// Signature is a typed view of a ds:Signature element. Each node retains (internally) its
+// underlying source element so that canonicalization operates on the exact source octets rather
+// than a re-serialized copy.
 type Signature struct {
-	El             *etree.Element
+	el             *etree.Element
 	Id             string
 	SignedInfo     *SignedInfo
 	SignatureValue []byte // decoded from base64
-	SigValueEl     *etree.Element
+	sigValueEl     *etree.Element
 	SigValueId     string   // ds:SignatureValue/@Id, if present
 	KeyInfo        *KeyInfo // nil if absent
 	Objects        []*Object
@@ -55,7 +55,7 @@ type Signature struct {
 
 // SignedInfo is a typed view of ds:SignedInfo — the element that is canonicalized and signed.
 type SignedInfo struct {
-	El                     *etree.Element
+	el                     *etree.Element
 	Id                     string
 	CanonicalizationMethod AlgorithmID
 	C14NInclusivePrefixes  []string // PrefixList when the method is exclusive c14n
@@ -65,7 +65,7 @@ type SignedInfo struct {
 
 // Reference is a typed view of a ds:Reference.
 type Reference struct {
-	El           *etree.Element
+	el           *etree.Element
 	URI          string // value of the URI attribute when present
 	HasURI       bool   // distinguishes URI="" (whole document) from an absent URI
 	Id           string
@@ -77,7 +77,7 @@ type Reference struct {
 
 // Transform is one ds:Transform in a Reference's transform chain.
 type Transform struct {
-	El                *etree.Element
+	el                *etree.Element
 	Algorithm         AlgorithmID
 	InclusivePrefixes []string // PrefixList for the exclusive-c14n transform
 }
@@ -87,7 +87,7 @@ type Transform struct {
 // Object is a typed view of a ds:Object. Its Manifests and SignatureProperties are the direct
 // ds:Manifest / ds:SignatureProperties children it carries.
 type Object struct {
-	El                  *etree.Element
+	el                  *etree.Element
 	Id                  string
 	MimeType            string
 	Encoding            string
@@ -98,21 +98,21 @@ type Object struct {
 // Manifest is a typed view of a ds:Manifest. Its References are NOT verified by core
 // validation (xmldsig-core1 §5.1); the caller applies its own policy.
 type Manifest struct {
-	El         *etree.Element
+	el         *etree.Element
 	Id         string
 	References []*Reference
 }
 
 // SignatureProperties is a typed view of a ds:SignatureProperties.
 type SignatureProperties struct {
-	El         *etree.Element
+	el         *etree.Element
 	Id         string
 	Properties []*SignatureProperty
 }
 
 // SignatureProperty is a typed view of a ds:SignatureProperty.
 type SignatureProperty struct {
-	El     *etree.Element
+	el     *etree.Element
 	Target string
 	Id     string
 }

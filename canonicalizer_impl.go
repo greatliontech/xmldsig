@@ -3,8 +3,6 @@ package xmldsig
 import (
 	"fmt"
 
-	"github.com/beevik/etree"
-
 	"github.com/greatliontech/xmldsig/internal/c14n"
 )
 
@@ -14,8 +12,8 @@ type c14nCanonicalizer struct {
 	opts c14n.Options
 }
 
-func (c c14nCanonicalizer) Canonicalize(nodes ...*etree.Element) ([]byte, error) {
-	return c14n.Canonicalize(c.opts, nodes...)
+func (c c14nCanonicalizer) Canonicalize(nodes ...*Element) ([]byte, error) {
+	return c14n.Canonicalize(c.opts, etreeEls(nodes)...)
 }
 
 func (c c14nCanonicalizer) Algorithm() AlgorithmID { return c.id }

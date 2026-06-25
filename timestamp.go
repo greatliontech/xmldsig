@@ -45,7 +45,7 @@ type TimeStampInfo struct {
 	Time            time.Time
 	HashAlgorithm   crypto.Hash
 	TSACertificates []*x509.Certificate
-	Element         *etree.Element // the XAdESTimeStamp element it came from
+	Element         *Element // the XAdESTimeStamp element it came from
 }
 
 type timestampValidationMaterial struct {
@@ -67,10 +67,10 @@ func algorithmIDForHash(h crypto.Hash) AlgorithmID {
 // signatureTimeStampInput canonicalizes the ds:SignatureValue element — the imprint input for a
 // SignatureTimeStamp (XAdES-T, EN 319 132-1 §5.1.4).
 func signatureTimeStampInput(doc *etree.Document, sig *Signature, c14n AlgorithmID, prefixes []string) ([]byte, error) {
-	if sig.SigValueEl == nil {
+	if sig.sigValueEl == nil {
 		return nil, errors.New("xmldsig: signature has no SignatureValue element")
 	}
-	return canonicalizeNodeSet(&nodeSet{doc: doc, apex: sig.SigValueEl}, c14n, prefixes)
+	return canonicalizeNodeSet(&nodeSet{doc: doc, apex: sig.sigValueEl}, c14n, prefixes)
 }
 
 // dataObjectsTimeStampInput builds the imprint input for an All/Individual DataObjectsTimeStamp:
@@ -213,7 +213,7 @@ func parseTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Polic
 	if err != nil {
 		return nil, nil, fmt.Errorf("xmldsig: timestamp token CMS: %w", err)
 	}
-	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: tsEl}, p7, nil
+	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: wrapEl(tsEl)}, p7, nil
 }
 
 // validateTSAChain validates the TSA certificate chain of the parsed token to tsaRoots at

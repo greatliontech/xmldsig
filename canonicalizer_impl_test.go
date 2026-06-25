@@ -36,7 +36,7 @@ func TestCanonicalizerC14N10RoundTrips(t *testing.T) {
 	if err := doc.ReadFromString(`<e z="2" a="1"/>`); err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.Canonicalize(doc.Root())
+	got, err := c.Canonicalize(wrapEl(doc.Root()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestCanonicalizeAttributeValueNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %q: %v", tc.in, err)
 		}
-		got, err := c.Canonicalize(doc.Root())
+		got, err := c.Canonicalize(wrapEl(doc.Root()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestCanonicalizerC14N11Works(t *testing.T) {
 	if err := doc.ReadFromString(`<e z="2" a="1"/>`); err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.Canonicalize(doc.Root())
+	got, err := c.Canonicalize(wrapEl(doc.Root()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestCanonicalizerExclusiveWithPrefixList(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := doc.Root().ChildElements()[0]
-	got, err := c.Canonicalize(a)
+	got, err := c.Canonicalize(wrapEl(a))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,7 +178,7 @@ func TestXlcovValidateRefValueConsistencySkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	nsWrap(certRef)
-	cr := &CertificateRef{El: certRef, DigestMethod: AlgSHA256, DigestValue: []byte("ignored-because-no-match")}
+	cr := &CertificateRef{el: certRef, DigestMethod: AlgSHA256, DigestValue: []byte("ignored-because-no-match")}
 
 	// A CRL ref with a real DigestValue but a CRLIdentifier that does not match the embedded CRL
 	// (wrong Number) → crlRefMatchesCRL false → skip (xades_lt:215).
@@ -188,7 +188,7 @@ func TestXlcovValidateRefValueConsistencySkips(t *testing.T) {
 	}
 	nsWrap(crlRef)
 	xadesChild(xadesChild(crlRef, "CRLIdentifier"), "Number").SetText("999999")
-	crlR := &RevocationRef{El: crlRef, Kind: "CRL", DigestMethod: AlgSHA256, DigestValue: []byte("nope")}
+	crlR := &RevocationRef{el: crlRef, Kind: "CRL", DigestMethod: AlgSHA256, DigestValue: []byte("nope")}
 
 	// An OCSP ref with a DigestValue but a mismatching ProducedAt → ocspRefMatchesResponse false →
 	// skip (xades_lt:224).
@@ -198,7 +198,7 @@ func TestXlcovValidateRefValueConsistencySkips(t *testing.T) {
 	}
 	nsWrap(ocspRef)
 	xadesChild(xadesChild(ocspRef, "OCSPIdentifier"), "ProducedAt").SetText("2099-01-01T00:00:00Z")
-	ocspR := &RevocationRef{El: ocspRef, Kind: "OCSP", DigestMethod: AlgSHA256, DigestValue: []byte("nope")}
+	ocspR := &RevocationRef{el: ocspRef, Kind: "OCSP", DigestMethod: AlgSHA256, DigestValue: []byte("nope")}
 
 	// A revocation ref with no DigestValue at all → "nothing to check" continue (xades_lt:209). It
 	// even matches an embedded value, so only the nil-DigestValue guard keeps it from being checked.
@@ -207,7 +207,7 @@ func TestXlcovValidateRefValueConsistencySkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	nsWrap(crlRefMatch)
-	noDigest := &RevocationRef{El: crlRefMatch, Kind: "CRL", DigestMethod: AlgSHA256, DigestValue: nil}
+	noDigest := &RevocationRef{el: crlRefMatch, Kind: "CRL", DigestMethod: AlgSHA256, DigestValue: nil}
 
 	out := &XAdESResult{
 		CertificateRefs:      []*CertificateRef{cr},
@@ -239,7 +239,7 @@ func TestXlcovValidateRefValueConsistencyCertRefError(t *testing.T) {
 		t.Fatal("expected an IssuerSerialV2 child; certRefMatchesCert error path needs the V2 form")
 	}
 	out := &XAdESResult{
-		CertificateRefs:      []*CertificateRef{{El: v2ref, DigestMethod: AlgSHA256, DigestValue: []byte("x")}},
+		CertificateRefs:      []*CertificateRef{{el: v2ref, DigestMethod: AlgSHA256, DigestValue: []byte("x")}},
 		EmbeddedCertificates: []*x509.Certificate{{}}, // empty RawIssuer ⇒ essIssuerSerialDER errors
 	}
 	if err := validateRefValueConsistency(out); err == nil {

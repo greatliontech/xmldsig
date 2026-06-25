@@ -42,7 +42,7 @@ func verifySig(t *testing.T, wdoc *Document, wsigEl *Element, pub crypto.PublicK
 		}
 	}
 	si := sig.SignedInfo
-	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.El}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
+	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.el}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestSignWithKeyInfoCertificate(t *testing.T) {
 	if sig.KeyInfo == nil {
 		t.Fatal("KeyInfo not included when Certs given")
 	}
-	xc := sig.KeyInfo.El.FindElement("X509Data/X509Certificate")
+	xc := sig.KeyInfo.el.FindElement("X509Data/X509Certificate")
 	if xc == nil {
 		t.Fatal("X509Certificate element missing")
 	}

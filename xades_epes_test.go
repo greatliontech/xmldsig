@@ -141,7 +141,7 @@ func TestXAdESDataObjectProperties(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	sdop := xadesChild(res.SignedProperties, "SignedDataObjectProperties")
+	sdop := xadesChild(etreeEl(res.SignedProperties), "SignedDataObjectProperties")
 	if sdop == nil {
 		t.Fatal("SignedDataObjectProperties not present")
 	}
@@ -221,7 +221,7 @@ func TestXAdESCommitmentAllSignedDataObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cti := xadesChild(xadesChild(res.SignedProperties, "SignedDataObjectProperties"), "CommitmentTypeIndication")
+	cti := xadesChild(xadesChild(etreeEl(res.SignedProperties), "SignedDataObjectProperties"), "CommitmentTypeIndication")
 	if cti == nil || xadesChild(cti, "AllSignedDataObjects") == nil {
 		t.Error("CommitmentTypeIndication without refs should emit AllSignedDataObjects")
 	}

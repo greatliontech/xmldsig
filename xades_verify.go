@@ -16,8 +16,8 @@ import (
 // XML-DSig Result.
 type XAdESResult struct {
 	*Result
-	QualifyingProperties *etree.Element
-	SignedProperties     *etree.Element
+	QualifyingProperties *Element
+	SignedProperties     *Element
 	SigningTime          time.Time // parsed xades:SigningTime, if present
 	HasSigningTime       bool
 	SignaturePolicy      *ParsedSignaturePolicy // nil for BES (no SignaturePolicyIdentifier)
@@ -84,7 +84,7 @@ func (v *Verifier) verifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 			if merr != nil {
 				return nil, merr
 			}
-			out := &XAdESResult{Result: res, QualifyingProperties: qp, SignedProperties: sp}
+			out := &XAdESResult{Result: res, QualifyingProperties: wrapEl(qp), SignedProperties: wrapEl(sp)}
 			if terr := v.verifyTimeStamps(doc, sp, qp, out, material); terr != nil {
 				return nil, terr
 			}
@@ -96,7 +96,7 @@ func (v *Verifier) verifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 		return nil, err
 	}
 
-	out := &XAdESResult{Result: res, QualifyingProperties: qp, SignedProperties: sp}
+	out := &XAdESResult{Result: res, QualifyingProperties: wrapEl(qp), SignedProperties: wrapEl(sp)}
 	if ssp := xadesChild(sp, "SignedSignatureProperties"); ssp != nil {
 		if st := xadesChild(ssp, "SigningTime"); st != nil {
 			t, err := time.Parse(time.RFC3339, strings.TrimSpace(st.Text()))

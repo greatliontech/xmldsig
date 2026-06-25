@@ -85,7 +85,7 @@ func applyTransform(in *dataObject, t Transform) (*dataObject, error) {
 	case isCanonicalizationAlgorithm(t.Algorithm):
 		return transformCanonicalize(in, t.Algorithm, t.InclusivePrefixes)
 	case t.Algorithm == AlgEnvelopedSignature:
-		return transformEnveloped(in, t.El)
+		return transformEnveloped(in, t.el)
 	case t.Algorithm == AlgBase64:
 		return transformBase64(in)
 	case t.Algorithm == AlgXSLT:
@@ -133,7 +133,7 @@ var xpathSignatureExclusion = regexp.MustCompile(`^not\(\s*ancestor-or-self::\s*
 // against the original signature, which a detached re-parsed node-set cannot provide — it fails
 // closed at the enveloped step.)
 func transformXPath(in *dataObject, t Transform) (*dataObject, error) {
-	if !isSignatureExclusionXPath(t.El) {
+	if !isSignatureExclusionXPath(t.el) {
 		return nil, fmt.Errorf("%w: %s (only not(ancestor-or-self::ds:Signature) is supported)", ErrUnsupportedTransform, AlgXPath)
 	}
 	return excludeAllSignatures(in)
@@ -148,7 +148,7 @@ func transformXPath(in *dataObject, t Transform) (*dataObject, error) {
 // other Filter 2.0 expression (other operators, multiple filters, a different target) fails closed,
 // and the transform is opt-in (AlgXPathFilter2 is absent from DefaultPolicy.Transform).
 func transformXPathFilter2(in *dataObject, t Transform) (*dataObject, error) {
-	if !isSignatureSubtractFilter2(t.El) {
+	if !isSignatureSubtractFilter2(t.el) {
 		return nil, fmt.Errorf(`%w: %s (only a single Filter="subtract" /descendant::ds:Signature is supported)`, ErrUnsupportedTransform, AlgXPathFilter2)
 	}
 	return excludeAllSignatures(in)

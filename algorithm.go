@@ -2,6 +2,12 @@
 // Syntax and Processing 1.1) and XAdES advanced electronic signatures
 // (ETSI EN 319 132-1, the current eIDAS-referenced XAdES standard).
 //
+// The API speaks opaque Document / Element handles (obtained from Parse); the library uses
+// beevik/etree internally but does not expose it, so consumers need not depend on it. etree appears
+// in the public surface only on the interop seam — FromEtree / FromEtreeElement to wrap, and
+// (*Document).Etree() / (*Element).Etree() to unwrap — for callers that build or inspect the tree
+// with etree directly.
+//
 // Two verification surfaces share one trust core, distinguished by a naming convention:
 //
 //   - The Verify* methods (Verify, VerifyDocument, VerifyXAdES, …) return a result value and an

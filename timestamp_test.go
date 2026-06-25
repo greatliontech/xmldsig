@@ -467,7 +467,7 @@ func TestXAdESDataObjectTimeStampAll(t *testing.T) {
 		t.Errorf("DataObjectTimeStamps = %d, want 1", len(res.DataObjectTimeStamps))
 	}
 	// The data-object timestamp is signed (in SignedProperties): tampering it breaks core verify.
-	sdop := xadesChild(res.SignedProperties, "SignedDataObjectProperties")
+	sdop := xadesChild(etreeEl(res.SignedProperties), "SignedDataObjectProperties")
 	if xadesChild(sdop, "AllDataObjectsTimeStamp") == nil {
 		t.Error("AllDataObjectsTimeStamp not present in SignedDataObjectProperties")
 	}
@@ -495,7 +495,7 @@ func TestXAdESDataObjectTimeStampIndividual(t *testing.T) {
 	if len(res.DataObjectTimeStamps) != 1 {
 		t.Fatalf("DataObjectTimeStamps = %d, want 1", len(res.DataObjectTimeStamps))
 	}
-	ind := xadesChild(xadesChild(res.SignedProperties, "SignedDataObjectProperties"), "IndividualDataObjectsTimeStamp")
+	ind := xadesChild(xadesChild(etreeEl(res.SignedProperties), "SignedDataObjectProperties"), "IndividualDataObjectsTimeStamp")
 	inc := xadesChild(ind, "Include")
 	if inc == nil {
 		t.Fatal("IndividualDataObjectsTimeStamp/Include not built")

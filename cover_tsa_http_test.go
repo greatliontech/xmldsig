@@ -237,7 +237,7 @@ func TestTSACovHTTPClientErrors(t *testing.T) {
 func TestTSACovSignatureTimeStampInputNilSigValue(t *testing.T) {
 	doc := etree.NewDocument()
 	doc.CreateElement("root")
-	sig := &Signature{SigValueEl: nil}
+	sig := &Signature{sigValueEl: nil}
 
 	out, err := signatureTimeStampInput(doc, sig, AlgExcC14N, nil)
 	if err == nil {
@@ -260,7 +260,7 @@ func TestTSACovSignatureTimeStampInputCanonicalizes(t *testing.T) {
 	root.CreateAttr("xmlns:ds", "http://www.w3.org/2000/09/xmldsig#")
 	sv := root.CreateElement("ds:SignatureValue")
 	sv.SetText("YmFzZTY0")
-	sig := &Signature{SigValueEl: sv}
+	sig := &Signature{sigValueEl: sv}
 
 	out, err := signatureTimeStampInput(doc, sig, AlgExcC14N, nil)
 	if err != nil {

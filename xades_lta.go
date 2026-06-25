@@ -15,7 +15,7 @@ import (
 // (EN 319 132-1 §5.5.1). Distinct from the B-LT CertificateValues/RevocationValues, which validate
 // the SIGNING certificate.
 type TimeStampValidationDataInfo struct {
-	El           *etree.Element
+	el           *etree.Element
 	Certificates []*x509.Certificate
 	CRLs         []*x509.RevocationList
 	OCSPs        []*ocsp.Response
@@ -98,8 +98,8 @@ func archiveTimeStampInput(doc *etree.Document, sig *Signature, qp, usp, beforeE
 	}
 
 	// (4) SignedInfo, SignatureValue, KeyInfo (if present).
-	keyInfo := childElem(sig.El, NamespaceDS, elemKeyInfo)
-	for _, el := range []*etree.Element{sig.SignedInfo.El, sig.SigValueEl, keyInfo} {
+	keyInfo := childElem(sig.el, NamespaceDS, elemKeyInfo)
+	for _, el := range []*etree.Element{sig.SignedInfo.el, sig.sigValueEl, keyInfo} {
 		if el == nil {
 			continue
 		}
@@ -156,7 +156,7 @@ func archiveTimeStampInput(doc *etree.Document, sig *Signature, qp, usp, beforeE
 
 	// (6) every ds:Object except the one containing QualifyingProperties (it carries this very
 	// timestamp; including it would be self-referential — covered instead via steps 3 and 5).
-	for _, obj := range childElems(sig.El, NamespaceDS, elemObject) {
+	for _, obj := range childElems(sig.el, NamespaceDS, elemObject) {
 		if elementContains(obj, qp) {
 			continue
 		}
@@ -222,7 +222,7 @@ func parseTimeStampValidationData(usp *etree.Element) ([]*TimeStampValidationDat
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: TimeStampValidationData: %w", err)
 		}
-		out = append(out, &TimeStampValidationDataInfo{El: tsvd, Certificates: certs, CRLs: crls, OCSPs: ocsps})
+		out = append(out, &TimeStampValidationDataInfo{el: tsvd, Certificates: certs, CRLs: crls, OCSPs: ocsps})
 	}
 	return out, nil
 }

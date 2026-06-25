@@ -1,7 +1,5 @@
 package xmldsig
 
-import "github.com/beevik/etree"
-
 // Canonicalizer turns an XML node-set into the deterministic octet stream defined by a
 // canonicalization algorithm (the Canonical XML RECs). For a fixed input node-set
 // and algorithm the output is byte-for-byte deterministic (INV-C14N-DETERMINISM).
@@ -10,7 +8,7 @@ import "github.com/beevik/etree"
 // order; each is canonicalized together with its in-scope context per the algorithm.
 type Canonicalizer interface {
 	// Canonicalize returns the canonical octets of the given node-set.
-	Canonicalize(nodes ...*etree.Element) ([]byte, error)
+	Canonicalize(nodes ...*Element) ([]byte, error)
 	// Algorithm reports the canonicalization algorithm this canonicalizer implements.
 	Algorithm() AlgorithmID
 }

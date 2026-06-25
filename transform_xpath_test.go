@@ -70,7 +70,7 @@ func TestXPathIdiomFaithfulnessCorpus(t *testing.T) {
 	for _, src := range corpus {
 		oracle := canonMinusSignaturesOracle(t, src)
 		for _, id := range idioms {
-			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: id.alg, El: id.el()}}}
+			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: id.alg, el: id.el()}}}
 			got, err := referenceDigestInput(ref, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
 			if err != nil {
 				t.Errorf("%s on %q: %v", id.name, src, err)
@@ -101,7 +101,7 @@ func FuzzXPathIdiomRecognizers(f *testing.F) {
 	f.Fuzz(func(t *testing.T, expr string) {
 		oracle := canonMinusSignaturesOracle(t, src)
 		check := func(alg AlgorithmID, el *etree.Element, recognized bool) {
-			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: alg, El: el}}}
+			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: alg, el: el}}}
 			got, err := referenceDigestInput(ref, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
 			if recognized {
 				if err != nil {
@@ -149,11 +149,11 @@ func TestXPathFilter2EquivalentToXPathIdiom(t *testing.T) {
 		`</root>`
 	filter2Ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{
 		Algorithm: AlgXPathFilter2,
-		El:        filter2TransformEl(string(AlgXPathFilter2), "subtract", "ds", NamespaceDS, "/descendant::ds:Signature"),
+		el:        filter2TransformEl(string(AlgXPathFilter2), "subtract", "ds", NamespaceDS, "/descendant::ds:Signature"),
 	}}}
 	xpathRef := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{
 		Algorithm: AlgXPath,
-		El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
+		el:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
 	}}}
 
 	f2, err := referenceDigestInput(filter2Ref, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
@@ -202,7 +202,7 @@ func TestXPathFilter2Recognition(t *testing.T) {
 				t.Errorf("isSignatureSubtractFilter2 = %v, want %v", got, tc.wantRecognized)
 			}
 			if !tc.wantRecognized {
-				if _, err := transformXPathFilter2(nodeData(&nodeSet{}), Transform{Algorithm: AlgXPathFilter2, El: tc.el}); !errors.Is(err, ErrUnsupportedTransform) {
+				if _, err := transformXPathFilter2(nodeData(&nodeSet{}), Transform{Algorithm: AlgXPathFilter2, el: tc.el}); !errors.Is(err, ErrUnsupportedTransform) {
 					t.Errorf("transformXPathFilter2 on non-idiom: got %v, want ErrUnsupportedTransform", err)
 				}
 			}
@@ -300,7 +300,7 @@ func TestXPathIdiomChainEquivalence(t *testing.T) {
 	// Append the XPath idiom, making the chain [enveloped, c14n, xpath]; recompute.
 	ref.Transforms = append(ref.Transforms, Transform{
 		Algorithm: AlgXPath,
-		El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
+		el:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
 	})
 	withXPath, err := referenceDigestInput(ref, etreeDoc(doc), defaultIDAttrs)
 	if err != nil {
@@ -327,7 +327,7 @@ func TestXPathIdiomExcludesAllSignatures(t *testing.T) {
 		HasURI: true, URI: "", DigestMethod: AlgSHA256,
 		Transforms: []Transform{{
 			Algorithm: AlgXPath,
-			El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
+			el:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
 		}},
 	}
 	octets, err := referenceDigestInput(ref, etreeDoc(doc), defaultIDAttrs)
@@ -374,7 +374,7 @@ func TestXPathIdiomRecognition(t *testing.T) {
 			}
 			// A non-idiom expression must fail closed in the transform itself.
 			if !tc.wantRecognized {
-				if _, err := transformXPath(nodeData(&nodeSet{}), Transform{Algorithm: AlgXPath, El: el}); !errors.Is(err, ErrUnsupportedTransform) {
+				if _, err := transformXPath(nodeData(&nodeSet{}), Transform{Algorithm: AlgXPath, el: el}); !errors.Is(err, ErrUnsupportedTransform) {
 					t.Errorf("transformXPath on non-idiom: got %v, want ErrUnsupportedTransform", err)
 				}
 			}

@@ -18,7 +18,7 @@ import (
 // content but confers NO trust: a key here is trusted only after binding to a trust anchor
 // (certificate chain or pinned key) by the verifier (INV-KEYINFO-UNTRUSTED).
 type KeyInfo struct {
-	El               *etree.Element
+	el               *etree.Element
 	Id               string
 	KeyNames         []string
 	KeyValue         crypto.PublicKey // parsed ds:KeyValue public key (RSA/DSA/EC), or nil
@@ -28,7 +28,7 @@ type KeyInfo struct {
 
 // X509Data is a typed view of a ds:X509Data element.
 type X509Data struct {
-	El            *etree.Element
+	el            *etree.Element
 	Certificates  []*x509.Certificate
 	SubjectNames  []string       // ds:X509SubjectName (RFC 4514 DN strings)
 	IssuerSerials []IssuerSerial // ds:X509IssuerSerial
@@ -52,14 +52,14 @@ type X509Digest struct {
 // RetrievalMethod is a ds:RetrievalMethod (a pointer to key information held elsewhere). It is
 // parsed but never dereferenced by default (docs/spec/security.md §5).
 type RetrievalMethod struct {
-	El   *etree.Element
+	el   *etree.Element
 	URI  string
 	Type string
 }
 
 // parseKeyInfo parses a ds:KeyInfo element into a KeyInfo.
 func parseKeyInfo(el *etree.Element) (*KeyInfo, error) {
-	ki := &KeyInfo{El: el, Id: el.SelectAttrValue(attrID, "")}
+	ki := &KeyInfo{el: el, Id: el.SelectAttrValue(attrID, "")}
 
 	for _, kn := range childElems(el, NamespaceDS, "KeyName") {
 		ki.KeyNames = append(ki.KeyNames, strings.TrimSpace(kn.Text()))
@@ -83,7 +83,7 @@ func parseKeyInfo(el *etree.Element) (*KeyInfo, error) {
 
 	for _, rm := range childElems(el, NamespaceDS, "RetrievalMethod") {
 		ki.RetrievalMethods = append(ki.RetrievalMethods, &RetrievalMethod{
-			El:   rm,
+			el:   rm,
 			URI:  rm.SelectAttrValue(attrURI, ""),
 			Type: rm.SelectAttrValue(attrType, ""),
 		})
@@ -109,7 +109,7 @@ func parseKeyValue(el *etree.Element) (crypto.PublicKey, error) {
 // (a strict-parse choice: a signature carrying malformed key material is rejected at parse time
 // rather than partially accepted).
 func parseX509Data(el *etree.Element) (*X509Data, error) {
-	d := &X509Data{El: el}
+	d := &X509Data{el: el}
 	for _, c := range childElems(el, NamespaceDS, "X509Certificate") {
 		der, err := decodeBase64(c.Text())
 		if err != nil {

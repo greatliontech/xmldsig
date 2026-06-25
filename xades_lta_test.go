@@ -108,7 +108,7 @@ func TestArchiveTimeStampInputComposition(t *testing.T) {
 	step4 := []struct {
 		name string
 		el   *etree.Element
-	}{{"SignedInfo", sig.SignedInfo.El}, {"SignatureValue", sig.SigValueEl}, {"KeyInfo", keyInfo}}
+	}{{"SignedInfo", sig.SignedInfo.el}, {"SignatureValue", sig.sigValueEl}, {"KeyInfo", keyInfo}}
 	prev := -1
 	for _, s := range step4 {
 		if s.el == nil {
@@ -175,7 +175,7 @@ func TestXAdESArchiveTimeStampChaining(t *testing.T) {
 	for i, c := range ltUSP(t, sigEl).ChildElements() {
 		order[c] = i
 	}
-	if order[res.ArchiveTimeStamps[0].Element] >= order[res.ArchiveTimeStamps[1].Element] {
+	if order[etreeEl(res.ArchiveTimeStamps[0].Element)] >= order[etreeEl(res.ArchiveTimeStamps[1].Element)] {
 		t.Error("ArchiveTimeStamps not in document (chain) order")
 	}
 }

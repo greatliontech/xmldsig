@@ -76,7 +76,7 @@ func parseSignature(el *etree.Element) (*Signature, error) {
 	if !nsLocal(el, NamespaceDS, elemSignature) {
 		return nil, fmt.Errorf("xmldsig: element is not a %s Signature", NamespaceDS)
 	}
-	sig := &Signature{El: el, Id: el.SelectAttrValue(attrID, "")}
+	sig := &Signature{el: el, Id: el.SelectAttrValue(attrID, "")}
 
 	siEl, err := requireSingle(el, NamespaceDS, elemSignedInfo)
 	if err != nil {
@@ -97,7 +97,7 @@ func parseSignature(el *etree.Element) (*Signature, error) {
 		return nil, fmt.Errorf("xmldsig: SignatureValue is not valid base64: %w", err)
 	}
 	sig.SignatureValue = sv
-	sig.SigValueEl = svEl
+	sig.sigValueEl = svEl
 	sig.SigValueId = svEl.SelectAttrValue(attrID, "")
 
 	if kis := childElems(el, NamespaceDS, elemKeyInfo); len(kis) > 1 {
@@ -122,13 +122,13 @@ func parseSignature(el *etree.Element) (*Signature, error) {
 
 func parseObject(el *etree.Element) (*Object, error) {
 	obj := &Object{
-		El:       el,
+		el:       el,
 		Id:       el.SelectAttrValue(attrID, ""),
 		MimeType: el.SelectAttrValue(attrMimeType, ""),
 		Encoding: el.SelectAttrValue(attrEncoding, ""),
 	}
 	for _, mEl := range childElems(el, NamespaceDS, elemManifest) {
-		m := &Manifest{El: mEl, Id: mEl.SelectAttrValue(attrID, "")}
+		m := &Manifest{el: mEl, Id: mEl.SelectAttrValue(attrID, "")}
 		for _, r := range childElems(mEl, NamespaceDS, elemReference) {
 			ref, err := parseReference(r)
 			if err != nil {
@@ -139,10 +139,10 @@ func parseObject(el *etree.Element) (*Object, error) {
 		obj.Manifests = append(obj.Manifests, m)
 	}
 	for _, spEl := range childElems(el, NamespaceDS, elemSignatureProperties) {
-		sp := &SignatureProperties{El: spEl, Id: spEl.SelectAttrValue(attrID, "")}
+		sp := &SignatureProperties{el: spEl, Id: spEl.SelectAttrValue(attrID, "")}
 		for _, pEl := range childElems(spEl, NamespaceDS, elemSignatureProperty) {
 			sp.Properties = append(sp.Properties, &SignatureProperty{
-				El:     pEl,
+				el:     pEl,
 				Target: pEl.SelectAttrValue(attrTarget, ""),
 				Id:     pEl.SelectAttrValue(attrID, ""),
 			})
@@ -153,7 +153,7 @@ func parseObject(el *etree.Element) (*Object, error) {
 }
 
 func parseSignedInfo(el *etree.Element) (*SignedInfo, error) {
-	si := &SignedInfo{El: el, Id: el.SelectAttrValue(attrID, "")}
+	si := &SignedInfo{el: el, Id: el.SelectAttrValue(attrID, "")}
 
 	cm, err := requireSingle(el, NamespaceDS, elemCanonicalizationMethod)
 	if err != nil {
@@ -187,7 +187,7 @@ func parseTransformsElement(tsEl *etree.Element) []Transform {
 	var ts []Transform
 	for _, t := range childElems(tsEl, NamespaceDS, elemTransform) {
 		ts = append(ts, Transform{
-			El:                t,
+			el:                t,
 			Algorithm:         AlgorithmID(t.SelectAttrValue(attrAlgorithm, "")),
 			InclusivePrefixes: parseInclusiveNamespaces(t),
 		})
@@ -197,7 +197,7 @@ func parseTransformsElement(tsEl *etree.Element) []Transform {
 
 func parseReference(el *etree.Element) (*Reference, error) {
 	ref := &Reference{
-		El:   el,
+		el:   el,
 		Id:   el.SelectAttrValue(attrID, ""),
 		Type: el.SelectAttrValue(attrType, ""),
 	}
