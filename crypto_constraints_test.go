@@ -101,10 +101,10 @@ func TestCryptoConstraintsSunsetLTARecoversViaArchivePOE(t *testing.T) {
 }
 
 func TestCryptoConstraintsOffAllowlistNeverRecovers(t *testing.T) {
-	// An off-allow-list algorithm was never reliable, so it is NON-recoverable by construction: it is
-	// classified as SIG_CONSTRAINTS_FAILURE (not the recoverable CRYPTO_CONSTRAINTS_FAILURE_NO_POE), so
-	// neither §5.5 nor §5.6 even considers it for recovery — even with a valid pre-everything signature
-	// timestamp. Guards the false-PASS surface structurally: the recovery's guard never matches.
+	// An off-allow-list algorithm has no reliability sunset (it was never reliable), so the §5.5/§5.6
+	// recovery re-applies the constraints and keeps failing — even with a valid pre-everything
+	// signature timestamp. Guards the false-PASS surface: the recovery re-check iterates the same
+	// signedInfoAlgorithms set as the gate, so an off-allow-list algorithm can never slip through.
 	doc, sigEl, ca, _ := signValidBES(t)
 	tsa := newTestTSA(t)
 	tsa.now = time.Unix(gSts, 0)
@@ -114,11 +114,8 @@ func TestCryptoConstraintsOffAllowlistNeverRecovers(t *testing.T) {
 	policy := DefaultPolicy()
 	delete(policy.Signature, AlgRSASHA256) // remove the signature algorithm from the allow-list
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: policy, Now: fixedNow(tNow)}
-	if rep := v.ValidateSignature(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
-		t.Fatalf("basic: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (off-allow-list is non-recoverable)", rep.Indication, rep.SubIndication)
-	}
-	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
-		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (off-allow-list must not recover)", rep.Indication, rep.SubIndication)
+	if rep := v.ValidateSignatureLTV(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != CryptoConstraintsFailureNoPOE {
+		t.Fatalf("LTV: got %s/%s, want INDETERMINATE/CRYPTO_CONSTRAINTS_FAILURE_NO_POE (off-allow-list must not recover)", rep.Indication, rep.SubIndication)
 	}
 }
 

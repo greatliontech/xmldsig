@@ -314,30 +314,50 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 	return res, nil
 }
 
+// policedAlgorithm is one algorithm a signature uses, paired with the policy allow-list it must
+// belong to and a label for the gate's diagnostics.
+type policedAlgorithm struct {
+	alg     AlgorithmID
+	allowed map[AlgorithmID]bool
+	what    string
+}
+
+// signedInfoAlgorithms enumerates every algorithm a SignedInfo uses with the policy allow-list it
+// must be on, in order: the CanonicalizationMethod, the SignatureMethod, then per reference the
+// DigestMethod and each Transform (a canonicalization transform against the c14n list, any other
+// against the transform list). It is the SINGLE SOURCE OF TRUTH for which algorithms the policy
+// governs: both the Basic gate (checkAlgorithms) and the §5.5/§5.6 recovery re-check
+// (checkCryptoConstraintsAt) iterate it, so the recovery can never police a NARROWER set than the
+// gate — the drift that would otherwise let a forbidden c14n/transform recover to PASSED without
+// cryptographic verification (see checkCryptoConstraintsAt).
+func signedInfoAlgorithms(si *SignedInfo, policy Policy) []policedAlgorithm {
+	out := []policedAlgorithm{
+		{si.CanonicalizationMethod, policy.Canonicalization, "canonicalization"},
+		{si.SignatureMethod, policy.Signature, "signature method"},
+	}
+	for _, ref := range si.References {
+		out = append(out, policedAlgorithm{ref.DigestMethod, policy.Digest, "digest"})
+		for _, t := range ref.Transforms {
+			if isCanonicalizationAlgorithm(t.Algorithm) {
+				out = append(out, policedAlgorithm{t.Algorithm, policy.Canonicalization, "canonicalization transform"})
+			} else {
+				out = append(out, policedAlgorithm{t.Algorithm, policy.Transform, "transform"})
+			}
+		}
+	}
+	return out
+}
+
 // checkAlgorithms enforces the policy allow-list over the declared algorithms before any
 // cryptographic work, so a hostile or downgraded algorithm fails closed.
 func (v *Verifier) checkAlgorithms(si *SignedInfo, policy Policy) error {
-	if !policy.Canonicalization[si.CanonicalizationMethod] {
-		return fmt.Errorf("%w: canonicalization %q", ErrAlgorithmNotAllowed, si.CanonicalizationMethod)
+	for _, a := range signedInfoAlgorithms(si, policy) {
+		if !a.allowed[a.alg] {
+			return fmt.Errorf("%w: %s %q", ErrAlgorithmNotAllowed, a.what, a.alg)
+		}
 	}
-	if !policy.Signature[si.SignatureMethod] {
-		return fmt.Errorf("%w: signature method %q", ErrAlgorithmNotAllowed, si.SignatureMethod)
-	}
+	// External-reference dereference is a reachability policy, not an algorithm constraint.
 	for _, ref := range si.References {
-		if !policy.Digest[ref.DigestMethod] {
-			return fmt.Errorf("%w: digest %q", ErrAlgorithmNotAllowed, ref.DigestMethod)
-		}
-		for _, t := range ref.Transforms {
-			if isCanonicalizationAlgorithm(t.Algorithm) {
-				if !policy.Canonicalization[t.Algorithm] {
-					return fmt.Errorf("%w: canonicalization transform %q", ErrAlgorithmNotAllowed, t.Algorithm)
-				}
-				continue
-			}
-			if !policy.Transform[t.Algorithm] {
-				return fmt.Errorf("%w: transform %q", ErrAlgorithmNotAllowed, t.Algorithm)
-			}
-		}
 		if !policy.AllowExternalReferences && ref.HasURI && !isSameDocumentURI(ref.URI) {
 			return fmt.Errorf("xmldsig: external reference %q not allowed by policy", ref.URI)
 		}

@@ -8,11 +8,64 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/beevik/etree"
 )
+
+// TestVerifyEnforcesAllowlistPerAlgorithmClass guards that checkAlgorithms — via the shared
+// signedInfoAlgorithms enumeration — rejects a forbidden algorithm in EACH class with an OTHERWISE
+// VALID signature (so the rejection is the allow-list, not a crypto failure). This keeps the
+// enumeration mutation-safe: dropping a class would let one of these through, and because the
+// §5.5/§5.6 recovery re-check iterates the same enumeration, the gate and the recovery can never
+// diverge. (The signature method and the c14n-transform classes are covered elsewhere; this adds the
+// SignedInfo CanonicalizationMethod and the reference DigestMethod.)
+func TestVerifyEnforcesAllowlistPerAlgorithmClass(t *testing.T) {
+	kp := rsaKey(t)
+	sign := func(t *testing.T, c14n, digest AlgorithmID) (*etree.Document, *etree.Element) {
+		t.Helper()
+		doc := parseDoc(t, `<doc><content>x</content></doc>`)
+		sigEl, err := (&Signer{Key: kp.priv, Canonicalization: c14n}).Sign(doc, &Request{
+			Parent: doc.Root(),
+			References: []RefSpec{{
+				URI:          "",
+				Transforms:   []TransformSpec{{Algorithm: AlgEnvelopedSignature}, {Algorithm: AlgExcC14N}},
+				DigestMethod: digest,
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc, sigEl
+	}
+	cases := []struct {
+		name         string
+		c14n, digest AlgorithmID
+		policy       func() Policy
+	}{
+		{
+			name: "signedinfo_canonicalization", c14n: AlgC14N10, digest: AlgSHA256,
+			policy: func() Policy { p := DefaultPolicy(); delete(p.Canonicalization, AlgC14N10); return p },
+		},
+		{
+			name: "reference_digest", c14n: AlgExcC14N, digest: AlgSHA512,
+			policy: func() Policy { p := DefaultPolicy(); delete(p.Digest, AlgSHA512); return p },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, sigEl := sign(t, tc.c14n, tc.digest)
+			_, err := (&Verifier{Policy: tc.policy(), KeyFunc: pinnedKey(kp.pub).KeyFunc}).Verify(doc, sigEl)
+			if !errors.Is(err, ErrAlgorithmNotAllowed) {
+				t.Fatalf("forbidden %s with a valid signature: got %v, want ErrAlgorithmNotAllowed", tc.name, err)
+			}
+		})
+	}
+}
 
 // pinnedKey returns a Verifier that trusts exactly the given public key (bypassing chain
 // validation), the simplest trust binding for round-trip tests.

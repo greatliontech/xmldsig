@@ -197,12 +197,9 @@ func TestValidateSignatureSubIndications(t *testing.T) {
 			wantInd: Indeterminate, wantSub: NoSigningCertificateFound,
 		},
 		{
-			// An off-allow-list signature algorithm is a non-recoverable cryptographic-suitability
-			// failure (it was never acceptable), classified as SIG_CONSTRAINTS_FAILURE — distinct from a
-			// reliability sunset, which is the recoverable CRYPTO_CONSTRAINTS_FAILURE_NO_POE.
-			name:    "SIG_CONSTRAINTS_FAILURE — algorithm not on the allow-list",
+			name:    "CRYPTO_CONSTRAINTS_FAILURE_NO_POE — algorithm disallowed",
 			policy:  func() *Policy { p := DefaultPolicy(); p.Signature = map[AlgorithmID]bool{}; return &p }(),
-			wantInd: Indeterminate, wantSub: SigConstraintsFailure,
+			wantInd: Indeterminate, wantSub: CryptoConstraintsFailureNoPOE,
 		},
 		{
 			name: "SIG_CONSTRAINTS_FAILURE — QualifyingProperties Target altered",

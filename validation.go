@@ -75,13 +75,10 @@ const (
 	// SigConstraintsFailure: a signature-element / XAdES-profile constraint was not met (§5.2.8 SAV;
 	// §5.2.2 NOTE assigns profile/level conformance here, not to Format Checking). This bucket
 	// carries signature-WRAPPING defences (SignedProperties-not-covered, SigningCertificate binding,
-	// QualifyingProperties/@Target mismatch), timestamp-imprint mismatch (until the §5.5 layering),
-	// and an algorithm outside the policy allow-list — a NON-recoverable cryptographic-suitability
-	// failure (the algorithm was never acceptable), as opposed to a reliability sunset, which is the
-	// recoverable CryptoConstraintsFailureNoPOE. INDETERMINATE here is the spec-mandated outcome
-	// (TOTAL-FAILED is reserved for cryptographic failure or a proven-invalid certificate, §5.1.3) —
-	// a relying application MUST NOT treat it as transient/"retry later"; the signature is not
-	// acceptable as-is.
+	// QualifyingProperties/@Target mismatch) and, until the §5.5 layering, timestamp-imprint
+	// mismatch. INDETERMINATE here is the spec-mandated outcome (TOTAL-FAILED is reserved for
+	// cryptographic failure or a proven-invalid certificate, §5.1.3) — a relying application MUST
+	// NOT treat it as transient/"retry later"; the signature is not acceptable as-is.
 	SigConstraintsFailure         // a signature-element constraint was not met (§5.2.8)
 	CryptoConstraintsFailureNoPOE // an algorithm is no longer acceptable and there is no proof it was used while still strong (§5.2.8)
 	// §5.6 (LTA) sub-indications.
@@ -263,44 +260,42 @@ func (v *Verifier) applyBaselineSAV(rep *ValidationReport, sigEl *etree.Element)
 	}
 }
 
-// It checks ONLY reliability sunsets (Policy.AlgorithmExpiry) — never the allow-list. An algorithm
-// outside the allow-list is handled NON-recoverably at classification (ErrAlgorithmNotAllowed →
-// SigConstraintsFailure), so it can never reach this recovery re-check (the recovery's
-// CryptoConstraintsFailureNoPOE guard won't match). That structural split is what closes the
-// recover-without-verification surface: this function no longer has to mirror checkAlgorithms, so it
-// cannot drift out of sync with the gate. Any algorithm that DOES reach here is therefore on the
-// allow-list; the only remaining, genuinely recoverable §5.2.8 failure is a sunset (an allowed
-// algorithm past its expiry), recoverable once a POE proves the signature predates it.
+// It re-applies the §5.2.8 algorithm-suitability check — allow-list AND reliability sunset
+// (Policy.AlgorithmExpiry) — at time t. For the SignedInfo algorithms it iterates the SAME
+// signedInfoAlgorithms enumeration the Basic gate (checkAlgorithms) uses, so it can never police a
+// narrower set than the gate: that single source of truth is what prevents the recover-without-
+// verification drift (a forbidden c14n/transform makes the gate fail before verifyValue ever runs, so
+// the recovery must re-reject it rather than clear it to PASSED). It also re-checks the XAdES
+// SigningCertificate CertDigest method, which checkSigningCertificateBinding holds to the digest
+// allow-list. An off-allow-list algorithm of any class therefore never clears here (it was never
+// reliable, so no POE recovers it); a genuine sunset (an allowed algorithm past its expiry) clears
+// once t predates the sunset.
 //
-// It sunsets every algorithm the signature uses — CanonicalizationMethod, SignatureMethod, reference
-// DigestMethods and Transforms, and the XAdES SigningCertificate CertDigest method — all of which
-// live in signed content (SignedInfo, or SignedProperties for the CertDigest), so the single
-// signature-value POE (best-signature-time / poe.sig) is a valid POE for all of them (§5.5.4 step 4)c;
-// §5.6.2.4 step 4). If this ever grows to cover material NOT signed by the signature value, the
-// recovery must take a per-material POE instead.
+// Every algorithm checked lives in signed content (SignedInfo, or SignedProperties for the
+// CertDigest), so the single signature-value POE (best-signature-time / poe.sig) is a valid POE for
+// all of them (§5.5.4 step 4)c; §5.6.2.4 step 4). If this ever grows to cover material NOT signed by
+// the signature value, the recovery must take a per-material POE instead.
 func (v *Verifier) checkCryptoConstraintsAt(sigEl *etree.Element, si *SignedInfo, t time.Time) error {
 	if si == nil {
 		return nil
 	}
 	p := v.policy()
-	sunsetExceeded := func(alg AlgorithmID) error {
+	check := func(alg AlgorithmID, allowed map[AlgorithmID]bool) error {
+		if !allowed[alg] {
+			return fmt.Errorf("%w: %q is not an allowed algorithm", ErrAlgorithmSunset, alg)
+		}
 		if sunset, ok := p.AlgorithmExpiry[alg]; ok && !t.Before(sunset) {
 			return fmt.Errorf("%w: %q reliable only until %s (validating at %s)", ErrAlgorithmSunset, alg, sunset.Format(time.RFC3339), t.Format(time.RFC3339))
 		}
 		return nil
 	}
-	algs := []AlgorithmID{si.CanonicalizationMethod, si.SignatureMethod}
-	for _, ref := range si.References {
-		algs = append(algs, ref.DigestMethod)
-		for _, tr := range ref.Transforms {
-			algs = append(algs, tr.Algorithm)
+	for _, a := range signedInfoAlgorithms(si, p) {
+		if err := check(a.alg, a.allowed); err != nil {
+			return err
 		}
 	}
 	if method, ok := signingCertDigestMethod(sigEl); ok {
-		algs = append(algs, method)
-	}
-	for _, alg := range algs {
-		if err := sunsetExceeded(alg); err != nil {
+		if err := check(method, p.Digest); err != nil {
 			return err
 		}
 	}
@@ -561,15 +556,13 @@ func classifyValidation(err error, leaf *x509.Certificate) (Indication, SubIndic
 	case errors.Is(err, ErrNoSigningCertificate):
 		return Indeterminate, NoSigningCertificateFound // §5.2.3
 	case errors.Is(err, ErrAlgorithmNotAllowed):
-		// An algorithm outside the policy allow-list is a NON-recoverable §5.2.8 cryptographic-
-		// suitability constraint: it was never acceptable to this verifier, so no proof of existence
-		// can recover it. (A reliability sunset — an allow-listed algorithm used past its expiry — is
-		// the genuinely recoverable case; it surfaces via ErrAlgorithmSunset as
-		// CRYPTO_CONSTRAINTS_FAILURE_NO_POE, not here.) Routing it to the non-recoverable
-		// SigConstraintsFailure makes the §5.5/§5.6 recovery reject it BY CONSTRUCTION — the recovery's
-		// CryptoConstraintsFailureNoPOE guard never matches — so safety does not depend on the recovery
-		// re-check mirroring checkAlgorithms.
-		return Indeterminate, SigConstraintsFailure // §5.2.8
+		// A disallowed or unsuitable algorithm is a §5.2.8 cryptographic-constraints failure —
+		// INDETERMINATE, not FAILED. The §5.5/§5.6 processes re-apply the constraints at
+		// best-signature-time / a POE (checkCryptoConstraintsAt): a genuine reliability sunset proven to
+		// predate the sunset recovers, while an algorithm merely off the allow-list does NOT (it was
+		// never reliable). The re-check iterates the same signedInfoAlgorithms set as the Basic gate, so
+		// it can never be narrower than the gate — an off-allow-list algorithm cannot slip through it.
+		return Indeterminate, CryptoConstraintsFailureNoPOE // §5.2.8
 	case errors.Is(err, ErrTimestampBeforeIssuance):
 		// A validated SignatureTimeStamp proves the signature existed before the signing certificate's
 		// notBefore — the signature provably predates its own certificate (§5.5.4 step 4a).
