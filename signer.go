@@ -36,7 +36,8 @@ const (
 // Signer holds the key, certificate chain, and algorithm configuration for producing
 // signatures; it is reused across documents. Zero-valued algorithm fields take secure
 // defaults (exclusive c14n for SignedInfo, SHA-256 digests, a signature method derived from
-// the key). The XAdES surface (signed properties, levels) lands in chunks 10+.
+// the key). Set XAdES to produce a XAdES-BES/EPES signature (signed qualifying properties); the
+// unsigned XAdES levels are added post-signing by the Extend* functions.
 type Signer struct {
 	Key   crypto.PrivateKey   // RSA, ECDSA, or Ed25519 private key
 	Certs []*x509.Certificate // leaf certificate first; optional for plain XML-DSig

@@ -1,6 +1,15 @@
 // Package xmldsig creates and verifies XML Digital Signatures (W3C XML Signature
 // Syntax and Processing 1.1) and XAdES advanced electronic signatures
-// (ETSI TS 101 903 v1.3.2 + v1.4.1).
+// (ETSI EN 319 132-1, the current eIDAS-referenced XAdES standard).
+//
+// Two verification surfaces share one trust core, distinguished by a naming convention:
+//
+//   - The Verify* methods (Verify, VerifyDocument, VerifyXAdES, …) return a result value and an
+//     error: a Go-error contract — the signature is valid, or it is not and the error explains why.
+//   - Validate returns a *ValidationReport: the EN 319 102-1 three-valued status model
+//     (PASSED / FAILED / INDETERMINATE with a sub-indication), where an unresolved "try later"
+//     outcome is a first-class result rather than an error. Its ValidationProcess argument
+//     selects the §5.3 / §5.5 / §5.6 process.
 //
 // The authoritative requirements contract lives in docs/spec.
 package xmldsig

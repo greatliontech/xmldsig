@@ -21,7 +21,7 @@ const (
 	// XAdESSignedPropertiesType is the ds:Reference/@Type that marks the reference covering
 	// xades:SignedProperties. It is version-independent (no /v1.x.y) — INV-XADES-SIGNEDPROPS-COVERED.
 	XAdESSignedPropertiesType = "http://uri.etsi.org/01903#SignedProperties"
-	// XAdESCounterSignatureType marks a ds:Reference of a counter-signature (chunk 19).
+	// XAdESCounterSignatureType marks a ds:Reference of a counter-signature.
 	XAdESCounterSignatureType = "http://uri.etsi.org/01903#CountersignedSignature"
 	// ManifestReferenceType is the ds:Reference/@Type of a reference pointing at a ds:Manifest
 	// (xmldsig-core1 §5.1): core validation verifies the digest OVER the manifest element, not the

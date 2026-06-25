@@ -53,8 +53,7 @@ func (i Indication) String() string {
 }
 
 // SubIndication qualifies a non-Passed Indication (EN 319 102-1 §5.1.3 and the building-block
-// outputs). Only the values reachable from the Basic Signature validation process (§5.3) are
-// defined here; the Time / LTV / LTA processes add more in later sub-chunks.
+// outputs), across the Basic (§5.3), Time/LTV (§5.5) and Archival (§5.6) validation processes.
 type SubIndication int
 
 const (

@@ -7,8 +7,7 @@ import "github.com/beevik/etree"
 // and algorithm the output is byte-for-byte deterministic (INV-C14N-DETERMINISM).
 //
 // The elements passed to Canonicalize are the apex elements of the node-set, in document
-// order; each is canonicalized together with its in-scope context per the algorithm. The
-// concrete implementations land in chunks 2–4.
+// order; each is canonicalized together with its in-scope context per the algorithm.
 type Canonicalizer interface {
 	// Canonicalize returns the canonical octets of the given node-set.
 	Canonicalize(nodes ...*etree.Element) ([]byte, error)

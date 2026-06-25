@@ -25,7 +25,7 @@ func dereferenceURI(ref *Reference, doc *etree.Document, idAttrs []IDAttr) (*dat
 		// The null URI: the whole document, comments excluded.
 		return nodeData(&nodeSet{doc: doc, withComments: false}), nil
 	case strings.HasPrefix(uri, "#xpointer"):
-		return nil, fmt.Errorf("%w: XPointer reference %q (chunk 18)", ErrUnsupportedTransform, uri)
+		return nil, fmt.Errorf("%w: XPointer reference %q", ErrUnsupportedTransform, uri)
 	case strings.HasPrefix(uri, "#"):
 		// Bare-name same-document reference: the identified element's subtree, comments excluded.
 		el, err := resolveID(doc.Root(), uri[1:], idAttrs)
