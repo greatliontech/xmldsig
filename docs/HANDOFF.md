@@ -150,9 +150,14 @@ or the build breaks. (Diagnostics sometimes show stale phantom entries — verif
 
 ## Environment / tools
 
-- `xmllint` → c14n differential oracle (`--c14n`/`--c14n11`/`--exc-c14n`). `openssl` → external sig
-  verification. `pdftotext` → how the ETSI PDFs were vendored. **`xmlsec1` NOT installed** (no
-  external XML-DSig oracle; ETSI/xmlsec interop vectors are a pending follow-up).
+- `xmllint` → c14n differential oracle (`--c14n`/`--c14n11`/`--exc-c14n`, `c14n_differential_test.go`,
+  `internal/c14n/exclusive_xmllint_test.go`). `openssl` → cross-implementation **signature** interop
+  (`TestSignatureInteropOpenSSL`: an independent crypto stack verifies the library's SignatureValue
+  over its own canonical SignedInfo, across RSA-PKCS1/PSS, ECDSA P1363, Ed25519 — covers the
+  P1363/PSS-param interop traps). `pdftotext` → how the ETSI PDFs were vendored. **`xmlsec1` NOT
+  installed and not installable here** (no root/apt): a full XML-DSig-stack differential
+  (xmlsec1/EU-DSS round-trip) and ETSI conformance / W3C interop golden vectors remain a CI/follow-up
+  — the dev sandbox covers c14n bytes (xmllint) + signature encoding (openssl), not the full structure.
 - Sandbox allows outbound HTTPS (`curl`). ETSI **deliver portal** works
   (`www.etsi.org/deliver/...`); the `uri.etsi.org` namespace URLs 403.
 - `crypto/dsa`, `elliptic.Unmarshal/Marshal` are deprecation-flagged but are the correct legacy
