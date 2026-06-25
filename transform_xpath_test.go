@@ -22,6 +22,149 @@ func xpathTransformEl(prefix, nsURI, expr string) *etree.Element {
 	return tx
 }
 
+// filter2TransformEl builds a detached XPath Filter 2.0 ds:Transform with one <XPath> filter, where
+// the <XPath> element is in namespace xpathNS, carries Filter=filter, and its expression uses sigPrefix
+// bound to sigNS — mimicking the form the EU DSS library emits for enveloped XAdES.
+func filter2TransformEl(xpathNS, filter, sigPrefix, sigNS, expr string) *etree.Element {
+	tx := etree.NewElement("ds:Transform")
+	tx.CreateAttr("Algorithm", string(AlgXPathFilter2))
+	xp := tx.CreateElement("xf:XPath")
+	xp.CreateAttr("xmlns:xf", xpathNS)
+	xp.CreateAttr("Filter", filter)
+	xp.CreateAttr("xmlns:"+sigPrefix, sigNS)
+	xp.SetText(expr)
+	return tx
+}
+
+// TestXPathFilter2EquivalentToXPathIdiom proves the DSS Filter 2.0 idiom (subtract
+// /descendant::ds:Signature) digests the SAME octets as the plain-XPath idiom
+// (not(ancestor-or-self::ds:Signature)) — both denote "exclude every ds:Signature subtree". A
+// multi-signature document exercises the exclusion of ALL signatures, and a foreign-namespace
+// Signature must survive (only NamespaceDS is excluded).
+func TestXPathFilter2EquivalentToXPathIdiom(t *testing.T) {
+	const src = `<root xmlns:ds="http://www.w3.org/2000/09/xmldsig#">` +
+		`<ds:Signature><kept>S1</kept></ds:Signature>` +
+		`<data>D</data>` +
+		`<ds:Signature><kept>S2</kept></ds:Signature>` +
+		`<other:Signature xmlns:other="urn:example:other">FOREIGN</other:Signature>` +
+		`</root>`
+	filter2Ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{
+		Algorithm: AlgXPathFilter2,
+		El:        filter2TransformEl(string(AlgXPathFilter2), "subtract", "ds", NamespaceDS, "/descendant::ds:Signature"),
+	}}}
+	xpathRef := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{
+		Algorithm: AlgXPath,
+		El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
+	}}}
+
+	f2, err := referenceDigestInput(filter2Ref, parseDoc(t, src), defaultIDAttrs)
+	if err != nil {
+		t.Fatalf("filter2 chain: %v", err)
+	}
+	xp, err := referenceDigestInput(xpathRef, parseDoc(t, src), defaultIDAttrs)
+	if err != nil {
+		t.Fatalf("xpath chain: %v", err)
+	}
+	if !bytes.Equal(f2, xp) {
+		t.Errorf("Filter2 idiom differs from XPath idiom:\n filter2=%q\n xpath=%q", f2, xp)
+	}
+	got := string(f2)
+	if strings.Contains(got, "S1") || strings.Contains(got, "S2") {
+		t.Errorf("a ds:Signature subtree survived the Filter2 idiom: %q", got)
+	}
+	if !strings.Contains(got, "D") || !strings.Contains(got, "FOREIGN") {
+		t.Errorf("Filter2 idiom dropped non-signature content: %q", got)
+	}
+}
+
+// TestXPathFilter2Recognition pins which Filter 2.0 transforms are accepted: exactly one
+// Filter="subtract" /descendant::ds:Signature (or //) with the prefix bound to XML-DSig. Everything
+// else fails closed.
+func TestXPathFilter2Recognition(t *testing.T) {
+	f2 := string(AlgXPathFilter2)
+	cases := []struct {
+		name           string
+		el             *etree.Element
+		wantRecognized bool
+	}{
+		{"subtract-descendant", filter2TransformEl(f2, "subtract", "ds", NamespaceDS, "/descendant::ds:Signature"), true},
+		{"subtract-double-slash", filter2TransformEl(f2, "subtract", "ds", NamespaceDS, "//ds:Signature"), true},
+		{"other-prefix-bound-dsig", filter2TransformEl(f2, "subtract", "dsig", NamespaceDS, "/descendant::dsig:Signature"), true},
+		{"intersect-not-subtract", filter2TransformEl(f2, "intersect", "ds", NamespaceDS, "/descendant::ds:Signature"), false},
+		{"union-not-subtract", filter2TransformEl(f2, "union", "ds", NamespaceDS, "/descendant::ds:Signature"), false},
+		{"prefix-bound-non-dsig", filter2TransformEl(f2, "subtract", "ds", "http://evil.example/ns", "/descendant::ds:Signature"), false},
+		{"different-target", filter2TransformEl(f2, "subtract", "ds", NamespaceDS, "/descendant::ds:Object"), false},
+		{"id-selector", filter2TransformEl(f2, "subtract", "ds", NamespaceDS, `id("foo")`), false},
+		{"wrong-xpath-element-namespace", filter2TransformEl("urn:not:filter2", "subtract", "ds", NamespaceDS, "/descendant::ds:Signature"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isSignatureSubtractFilter2(tc.el); got != tc.wantRecognized {
+				t.Errorf("isSignatureSubtractFilter2 = %v, want %v", got, tc.wantRecognized)
+			}
+			if !tc.wantRecognized {
+				if _, err := transformXPathFilter2(nodeData(&nodeSet{}), Transform{Algorithm: AlgXPathFilter2, El: tc.el}); !errors.Is(err, ErrUnsupportedTransform) {
+					t.Errorf("transformXPathFilter2 on non-idiom: got %v, want ErrUnsupportedTransform", err)
+				}
+			}
+		})
+	}
+
+	// A transform carrying TWO filters is not the bounded single-subtract idiom — fail closed.
+	twoFilters := filter2TransformEl(f2, "subtract", "ds", NamespaceDS, "/descendant::ds:Signature")
+	extra := twoFilters.CreateElement("xf2:XPath")
+	extra.CreateAttr("xmlns:xf2", f2)
+	extra.CreateAttr("Filter", "subtract")
+	extra.SetText("//ds:Signature")
+	if isSignatureSubtractFilter2(twoFilters) {
+		t.Error("a two-filter Filter2 transform must not be recognized as the bounded idiom")
+	}
+
+	// The Filter attribute must be UNPREFIXED: a namespaced bad:Filter="subtract" (with the real,
+	// unprefixed Filter saying "union", or absent) must NOT be read as subtract.
+	nsFilter := etree.NewElement("ds:Transform")
+	nsFilter.CreateAttr("Algorithm", string(AlgXPathFilter2))
+	nxp := nsFilter.CreateElement("xf:XPath")
+	nxp.CreateAttr("xmlns:xf", f2)
+	nxp.CreateAttr("xmlns:bad", "urn:example:bad")
+	nxp.CreateAttr("bad:Filter", "subtract")
+	nxp.CreateAttr("Filter", "union")
+	nxp.CreateAttr("xmlns:ds", NamespaceDS)
+	nxp.SetText("/descendant::ds:Signature")
+	if isSignatureSubtractFilter2(nsFilter) {
+		t.Error("a namespaced bad:Filter must not satisfy the unprefixed Filter=subtract requirement")
+	}
+
+	// A child element inside <XPath> (not pure character data) must fail closed.
+	withChild := filter2TransformEl(f2, "subtract", "ds", NamespaceDS, "/descendant::ds:Signature")
+	withChild.ChildElements()[0].CreateElement("foo")
+	if isSignatureSubtractFilter2(withChild) {
+		t.Error("an <XPath> with a child element must not be recognized as the idiom")
+	}
+}
+
+// TestXPathFilter2OptIn verifies AlgXPathFilter2 is refused by default and honored only when the
+// policy opts in.
+func TestXPathFilter2OptIn(t *testing.T) {
+	si := &SignedInfo{
+		CanonicalizationMethod: AlgExcC14N,
+		SignatureMethod:        AlgRSASHA256,
+		References: []*Reference{{
+			DigestMethod: AlgSHA256, HasURI: true, URI: "",
+			Transforms: []Transform{{Algorithm: AlgXPathFilter2}, {Algorithm: AlgExcC14N}},
+		}},
+	}
+	v := &Verifier{}
+	if err := v.checkAlgorithms(si, DefaultPolicy()); !errors.Is(err, ErrAlgorithmNotAllowed) {
+		t.Errorf("default policy: got %v, want ErrAlgorithmNotAllowed (Filter2 not opted in)", err)
+	}
+	pol := DefaultPolicy()
+	pol.Transform[AlgXPathFilter2] = true
+	if err := v.checkAlgorithms(si, pol); err != nil {
+		t.Errorf("Filter2 opted in: unexpected %v", err)
+	}
+}
+
 // TestXPathIdiomChainEquivalence proves the [enveloped, c14n, xpath] document-reference chain (the
 // AutoFirma desktop shape) digests the SAME octets as the [enveloped, c14n] chain for a single
 // signature: the not(ancestor-or-self::ds:Signature) idiom excludes the (already-enveloped-removed)

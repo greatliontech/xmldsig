@@ -17,8 +17,14 @@ remaining three, all of which currently return `ErrUnsupportedTransform`:
   `here()` function, per-node evaluation) remains deferred — it needs a full XPath 1.0 evaluator, and
   the AutoFirma "trifásico" `[c14n, enveloped, xpath]` shape (enveloped-signature on a re-parsed
   detached node-set, which needs `here()`) is out of scope for the same reason.
-- **XPath Filter 2.0** (`http://www.w3.org/2002/06/xmldsig-filter2`) — deferred; set-operation
-  (intersect/subtract/union) node selection over XPath.
+- **XPath Filter 2.0** (`http://www.w3.org/2002/06/xmldsig-filter2`) — **partially implemented.**
+  The bounded `subtract /descendant::ds:Signature` enveloped-equivalent idiom (the form the EU DSS
+  reference library emits for enveloped XAdES) is supported as an opt-in transform
+  (`transformXPathFilter2` in `transform.go`; tests `TestXPathFilter2*`), sharing the same "exclude
+  every ds:Signature subtree" path as the plain-XPath idiom. It is refused unless the policy allows
+  `AlgXPathFilter2`, and any other Filter 2.0 expression (other operators, multiple filters, a
+  different target) fails closed. The **general** set-operation (intersect/subtract/union over
+  arbitrary XPath) case remains deferred — it needs a full XPath 1.0 evaluator.
 - **XSLT** (`http://www.w3.org/TR/1999/REC-xslt-19991116`) — **refused by default** per spec
   §5.1: it is arbitrary computation embedded in a signed document (a large, security-sensitive
   surface Go's stdlib cannot evaluate). A verifier that silently skipped an XSLT transform would
