@@ -127,8 +127,8 @@ func TestLTANoRecoveryWithoutTSARoots(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: nil, Now: fixedNow(tNow)} // no TSA trust anchors
-	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
-		t.Fatalf("LTA without TSA roots: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
+	if rep := v.ValidateSignatureLTA(doc, sigEl); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+		t.Fatalf("LTA without TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
 }
 
@@ -1017,6 +1017,33 @@ func TestLTAStep5cRecoversExpiredTSACert(t *testing.T) {
 	}
 	if !ctx.bestSig.Equal(time.Unix(gAts1, 0)) {
 		t.Errorf("best-signature-time = %v, want %v (step-5c must recover the expired-TSA archive timestamp's earlier POE)", ctx.bestSig, time.Unix(gAts1, 0))
+	}
+}
+
+func TestLTAArchiveTimestampRejectsRevokedTSAFromValidationData(t *testing.T) {
+	const verifierNow = 1710000000
+	signCA, signCAKey := testCA(t)
+	leaf, leafKey := testLeaf(t, signCA, signCAKey)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(gAts, 0)
+
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlDER := revokingCRL(t, tsa.caCert, tsa.caKey, tsa.now.Add(-time.Hour), time.Unix(verifierNow, 0).Add(time.Hour), tsa.cert.SerialNumber)
+	if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, TimeStampValidationData: &ValidationData{CRLs: [][]byte{crlDER}}}); err != nil {
+		t.Fatalf("extend LTA: %v", err)
+	}
+
+	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsa.roots, Now: fixedNow(verifierNow)}
+	ctx, ok := v.buildLTAContext(doc, sigEl)
+	if !ok {
+		t.Fatal("buildLTAContext: not ok")
+	}
+	if ctx.bestSig.Equal(tsa.now) {
+		t.Fatalf("archive timestamp from a revoked TSA certificate established POE at %v", ctx.bestSig)
 	}
 }
 

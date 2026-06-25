@@ -67,6 +67,13 @@ func prehash(h crypto.Hash, data []byte) ([]byte, error) {
 // signValue produces the raw SignatureValue octets (pre-base64) for the canonicalized
 // SignedInfo octets data, under the asymmetric signature method id.
 func signValue(id AlgorithmID, priv crypto.PrivateKey, data []byte) ([]byte, error) {
+	if _, ok := macHashes[id]; ok {
+		key, ok := priv.([]byte)
+		if !ok {
+			return nil, keyTypeError(id, "[]byte HMAC key", priv)
+		}
+		return computeHMAC(id, key, data)
+	}
 	sc, ok := sigSchemes[id]
 	if !ok {
 		return nil, fmt.Errorf("xmldsig: unsupported signature method %q for signing", id)
@@ -127,6 +134,13 @@ var dsaVerifyHashes = map[AlgorithmID]crypto.Hash{
 // verifyValue checks the raw SignatureValue octets sig over data under method id.
 // It returns nil iff the signature is valid.
 func verifyValue(id AlgorithmID, pub crypto.PublicKey, data, sig []byte) error {
+	if _, ok := macHashes[id]; ok {
+		key, ok := pub.([]byte)
+		if !ok {
+			return keyTypeError(id, "[]byte HMAC key", pub)
+		}
+		return verifyHMAC(id, key, data, sig)
+	}
 	if h, ok := dsaVerifyHashes[id]; ok {
 		return verifyDSA(h, pub, data, sig)
 	}

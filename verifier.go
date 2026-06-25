@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"github.com/greatliontech/xmldsig/internal/xmltree"
 	"golang.org/x/crypto/ocsp"
 )
 
@@ -119,10 +120,9 @@ type Verifier struct {
 	// SignaturePolicyIdentifier names this exact SigPolicyId/Identifier; VerifyXAdES fails if the
 	// policy is absent, implied, or different. Empty ⇒ no policy requirement.
 	RequiredSignaturePolicy string
-	// TSARoots, when set, are the trust anchors for timestamp (TSA) certificates: each timestamp
-	// token's TSA certificate is chain-validated against these at the token's genTime. When nil,
-	// timestamp tokens are still cryptographically verified (CMS) and their imprints checked, but
-	// the TSA certificate is not anchored to a configured root.
+	// TSARoots are the trust anchors for timestamp (TSA) certificates: each timestamp token's TSA
+	// certificate is chain-validated against these at the token's genTime. A signature that carries
+	// timestamp tokens cannot validate those tokens when TSARoots is nil.
 	TSARoots *x509.CertPool
 	// Now supplies the time for certificate validity checks; defaults to time.Now.
 	Now func() time.Time
@@ -207,24 +207,36 @@ func (v *Verifier) idAttrs() []IDAttr {
 // FindSignatures returns every ds:Signature element in root's subtree (root included), in
 // document order.
 func FindSignatures(root *etree.Element) []*etree.Element {
+	if root == nil {
+		return nil
+	}
 	var out []*etree.Element
-	var walk func(*etree.Element)
-	walk = func(el *etree.Element) {
+	stack := []*etree.Element{root}
+	for len(stack) > 0 {
+		el := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		if nsLocal(el, NamespaceDS, elemSignature) {
 			out = append(out, el)
 		}
-		for _, c := range el.ChildElements() {
-			walk(c)
+		children := el.ChildElements()
+		for i := len(children) - 1; i >= 0; i-- {
+			stack = append(stack, children[i])
 		}
 	}
-	walk(root)
 	return out
+}
+
+func checkVerificationDocument(doc *etree.Document) error {
+	if doc == nil || doc.Root() == nil {
+		return errors.New("xmldsig: document has no root element")
+	}
+	return xmltree.CheckTraversalLimits(doc, xmltree.DefaultMaxDepth, xmltree.DefaultMaxNodes)
 }
 
 // VerifyDocument finds the single ds:Signature in doc and verifies it.
 func (v *Verifier) VerifyDocument(doc *etree.Document) (*Result, error) {
-	if doc.Root() == nil {
-		return nil, errors.New("xmldsig: document has no root element")
+	if err := checkVerificationDocument(doc); err != nil {
+		return nil, err
 	}
 	sigs := FindSignatures(doc.Root())
 	switch len(sigs) {
@@ -254,6 +266,9 @@ func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, e
 // run BEFORE the X.509 chain is validated, so a cryptographic failure (TOTAL-FAILED) is reported in
 // preference to an INDETERMINATE chain status (step 5(f) / NOTE 2).
 func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraIntermediates []*x509.Certificate) (*Result, error) {
+	if err := checkVerificationDocument(doc); err != nil {
+		return nil, err
+	}
 	policy := v.policy()
 	sig, err := ParseSignature(sigEl)
 	if err != nil {
@@ -313,6 +328,12 @@ func (v *Verifier) checkAlgorithms(si *SignedInfo, policy Policy) error {
 			return fmt.Errorf("%w: digest %q", ErrAlgorithmNotAllowed, ref.DigestMethod)
 		}
 		for _, t := range ref.Transforms {
+			if isCanonicalizationAlgorithm(t.Algorithm) {
+				if !policy.Canonicalization[t.Algorithm] {
+					return fmt.Errorf("%w: canonicalization transform %q", ErrAlgorithmNotAllowed, t.Algorithm)
+				}
+				continue
+			}
 			if !policy.Transform[t.Algorithm] {
 				return fmt.Errorf("%w: transform %q", ErrAlgorithmNotAllowed, t.Algorithm)
 			}

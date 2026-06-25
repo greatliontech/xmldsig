@@ -195,7 +195,7 @@ func TestXvcovVerifyDataObjectTimeStampInputError(t *testing.T) {
 	tsEl := xvcovNSBind(buildXAdESTimeStamp("IndividualDataObjectsTimeStamp", nil, AlgC14N10, token))
 	// No reference carries the id "nope", so dataObjectsTimeStampInput covers nothing and errors with
 	// the distinctive "covers no references" message (NOT a data-object timestamp wrap).
-	_, err = v.verifyDataObjectTimeStamp(doc, res, tsEl, map[string]bool{"nope": true})
+	_, err = v.verifyDataObjectTimeStamp(doc, res, tsEl, map[string]bool{"nope": true}, timestampValidationMaterial{})
 	if err == nil {
 		t.Fatal("verifyDataObjectTimeStamp accepted a timestamp covering no references")
 	}
@@ -213,7 +213,7 @@ func TestXvcovVerifyDataObjectTimeStampTokenError(t *testing.T) {
 	// AllDataObjectsTimeStamp (includeIDs nil) => covers the non-SignedProperties reference; valid input.
 	tsEl := xvcovNSBind(buildXAdESTimeStamp("AllDataObjectsTimeStamp", nil, AlgC14N10,
 		[]byte("not a real RFC 3161 token")))
-	_, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil)
+	_, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil, timestampValidationMaterial{})
 	if err == nil {
 		t.Fatal("verifyDataObjectTimeStamp accepted a malformed timestamp token")
 	}
@@ -370,7 +370,7 @@ func TestXvcovVerifyDataObjectTimeStampHappy(t *testing.T) {
 		t.Fatal(err)
 	}
 	tsEl := xvcovNSBind(buildXAdESTimeStamp("AllDataObjectsTimeStamp", nil, AlgC14N10, token))
-	info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil)
+	info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil, timestampValidationMaterial{})
 	if err != nil {
 		t.Fatalf("valid data-object timestamp rejected: %v", err)
 	}

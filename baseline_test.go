@@ -29,12 +29,12 @@ func baselineSig(t *testing.T, level BaselineLevel) (*etree.Document, *etree.Ele
 	}
 	if level >= BaselineBLT {
 		crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0))
-		if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{CRLs: [][]byte{crl}}}); err != nil {
+		if err := Extend(doc, sigEl, LevelLT, ExtendOptions{ValidationData: &ValidationData{Certificates: []*x509.Certificate{ca}, CRLs: [][]byte{crl}}}); err != nil {
 			t.Fatalf("extend LT: %v", err)
 		}
 	}
 	if level >= BaselineBLTA {
-		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa}); err != nil {
+		if err := Extend(doc, sigEl, LevelLTA, ExtendOptions{TSA: tsa, TimeStampValidationData: &ValidationData{Certificates: []*x509.Certificate{tsa.caCert, tsa.cert}}}); err != nil {
 			t.Fatalf("extend LTA: %v", err)
 		}
 	}
@@ -69,6 +69,9 @@ func TestCheckBaselineCumulative(t *testing.T) {
 	if err := CheckBaseline(sigBT, BaselineBT); err != nil {
 		t.Errorf("B-T signature should conform to B-T: %v", err)
 	}
+	if err := CheckBaseline(sigBT, BaselineBLT); err == nil {
+		t.Error("B-T signature without CertificateValues/RevocationValues must not conform to B-LT")
+	}
 	if err := CheckBaseline(sigBT, BaselineBLTA); err == nil {
 		t.Error("B-T signature (no archive timestamp) must not conform to B-LTA")
 	}
@@ -78,6 +81,14 @@ func TestCheckBaselineCumulative(t *testing.T) {
 		if err := CheckBaseline(sigBLTA, l); err != nil {
 			t.Errorf("B-LTA signature should conform to %s: %v", l, err)
 		}
+	}
+	_, sigBLTAWithoutTSVD, _, _ := baselineSig(t, BaselineBLTA)
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigBLTAWithoutTSVD), "UnsignedProperties"), "UnsignedSignatureProperties")
+	for _, tsvd := range childElems(usp, NamespaceXAdES141, "TimeStampValidationData") {
+		usp.RemoveChild(tsvd)
+	}
+	if err := CheckBaseline(sigBLTAWithoutTSVD, BaselineBLTA); err == nil {
+		t.Error("B-LTA signature without TimeStampValidationData must not conform to B-LTA")
 	}
 }
 

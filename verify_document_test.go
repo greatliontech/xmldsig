@@ -2,6 +2,7 @@ package xmldsig
 
 import (
 	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 
@@ -46,4 +47,56 @@ func TestVerifyDocument(t *testing.T) {
 	if _, err := v.VerifyDocument(two); err == nil || !strings.Contains(err.Error(), "verify one explicitly") {
 		t.Errorf("two signatures: err = %v, want a 'verify one explicitly' error", err)
 	}
+}
+
+func TestVerifyDocumentRejectsDirectEtreeOverLimit(t *testing.T) {
+	doc := overLimitDirectDocument()
+	if _, err := (&Verifier{}).VerifyDocument(doc); !errors.Is(err, ErrTraversalLimit) {
+		t.Fatalf("VerifyDocument on over-deep direct etree document got %v, want ErrTraversalLimit", err)
+	}
+}
+
+func TestXAdESEntryPointsRejectDirectEtreeOverLimit(t *testing.T) {
+	doc, sigEl := overLimitXAdESDocument()
+	if _, err := (&Verifier{}).VerifyXAdES(doc, sigEl); !errors.Is(err, ErrTraversalLimit) {
+		t.Fatalf("VerifyXAdES on over-deep direct etree document got %v, want ErrTraversalLimit", err)
+	}
+	rep := (&Verifier{}).ValidateSignature(doc, sigEl)
+	if rep.Indication != Failed || rep.SubIndication != FormatFailure || !strings.Contains(rep.Detail, ErrTraversalLimit.Error()) {
+		t.Fatalf("ValidateSignature on over-deep direct etree document got %s/%s (%q), want FAILED/FORMAT_FAILURE with ErrTraversalLimit", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
+func overLimitDirectDocument() *etree.Document {
+	doc := etree.NewDocument()
+	root := etree.NewElement("a")
+	doc.SetRoot(root)
+	cur := root
+	for range 5001 {
+		next := etree.NewElement("a")
+		cur.AddChild(next)
+		cur = next
+	}
+	return doc
+}
+
+func overLimitXAdESDocument() (*etree.Document, *etree.Element) {
+	doc := etree.NewDocument()
+	root := etree.NewElement("doc")
+	root.CreateAttr("xmlns:ds", NamespaceDS)
+	root.CreateAttr("xmlns:xades", NamespaceXAdES)
+	doc.SetRoot(root)
+	sigEl := root.CreateElement("ds:Signature")
+	obj := sigEl.CreateElement("ds:Object")
+	qp := obj.CreateElement("xades:QualifyingProperties")
+	usp := qp.CreateElement("xades:UnsignedProperties").CreateElement("xades:UnsignedSignatureProperties")
+	certValues := usp.CreateElement("xades:CertificateValues")
+	certValues.CreateElement("xades:EncapsulatedX509Certificate").SetText("not base64")
+	cur := root
+	for range 5001 {
+		next := etree.NewElement("a")
+		cur.AddChild(next)
+		cur = next
+	}
+	return doc, sigEl
 }

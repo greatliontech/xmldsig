@@ -52,6 +52,7 @@ type baselineCounts struct {
 	attrCertRefsV1, attrCertRefsV2, attrRevRefs int
 	sigAndRefsV1, sigAndRefsV2                  int
 	refsOnlyV1, refsOnlyV2                      int
+	timeStampValidationData                     int
 	archiveTS141, archiveTS132                  int
 }
 
@@ -99,6 +100,7 @@ func countBaselineElements(sigEl *etree.Element) (*baselineCounts, bool) {
 	// ArchiveTimeStamp shares its local name across the two XAdES namespaces, so it is counted by
 	// namespace (the baseline form is v1.4.1; the v1.3.2 form is forbidden).
 	if usp != nil {
+		c.timeStampValidationData = len(childElems(usp, NamespaceXAdES141, "TimeStampValidationData"))
 		c.archiveTS141 = len(childElems(usp, NamespaceXAdES141, "ArchiveTimeStamp"))
 		c.archiveTS132 = len(childElems(usp, NamespaceXAdES, "ArchiveTimeStamp"))
 	}
@@ -142,8 +144,8 @@ var baselineRules = []baselineRule{
 	{"SignatureProductionPlaceV2", func(c *baselineCounts) int { return c.sigProdPlaceV2 }, [4]cardBound{opt01, opt01, opt01, opt01}},
 	{"SignaturePolicyIdentifier", func(c *baselineCounts) int { return c.sigPolicyID }, [4]cardBound{opt01, opt01, opt01, opt01}},
 	{"SignatureTimeStamp", func(c *baselineCounts) int { return c.signatureTimeStamp }, [4]cardBound{optAny, req1up, req1up, req1up}},
-	{"CertificateValues", func(c *baselineCounts) int { return c.certValues }, [4]cardBound{opt01, opt01, opt01, opt01}},
-	{"RevocationValues", func(c *baselineCounts) int { return c.revValues }, [4]cardBound{opt01, opt01, opt01, opt01}},
+	{"CertificateValues", func(c *baselineCounts) int { return c.certValues }, [4]cardBound{opt01, opt01, req1, req1}},
+	{"RevocationValues", func(c *baselineCounts) int { return c.revValues }, [4]cardBound{opt01, opt01, req1, req1}},
 	{"AttrAuthoritiesCertValues", func(c *baselineCounts) int { return c.attrAuthCertValues }, [4]cardBound{opt01, opt01, opt01, opt01}},
 	{"AttributeRevocationValues", func(c *baselineCounts) int { return c.attrRevValues }, [4]cardBound{opt01, opt01, opt01, opt01}},
 	{"CompleteCertificateRefs", func(c *baselineCounts) int { return c.completeCertRefsV1 }, [4]cardBound{forbid, forbid, forbid, forbid}},
@@ -156,6 +158,7 @@ var baselineRules = []baselineRule{
 	{"SigAndRefsTimeStampV2", func(c *baselineCounts) int { return c.sigAndRefsV2 }, [4]cardBound{optAny, optAny, forbid, forbid}},
 	{"RefsOnlyTimeStamp", func(c *baselineCounts) int { return c.refsOnlyV1 }, [4]cardBound{forbid, forbid, forbid, forbid}},
 	{"RefsOnlyTimeStampV2", func(c *baselineCounts) int { return c.refsOnlyV2 }, [4]cardBound{optAny, optAny, forbid, forbid}},
+	{"xadesv141:TimeStampValidationData", func(c *baselineCounts) int { return c.timeStampValidationData }, [4]cardBound{optAny, optAny, optAny, req1up}},
 	{"xadesv141:ArchiveTimeStamp", func(c *baselineCounts) int { return c.archiveTS141 }, [4]cardBound{optAny, optAny, optAny, req1up}},
 	{"ArchiveTimeStamp (v1.3.2)", func(c *baselineCounts) int { return c.archiveTS132 }, [4]cardBound{forbid, forbid, forbid, forbid}},
 }
@@ -163,10 +166,13 @@ var baselineRules = []baselineRule{
 // CheckBaseline verifies that sigEl's XAdES signature structurally conforms to the EN 319 132-1
 // Table 2 presence and cardinality requirements of the given baseline level: every "shall be present"
 // element is present (with valid cardinality), no "shall not be present" element is present, and
-// bounded-cardinality elements are within bounds. It returns nil on conformance, or an error listing
-// every violation. It does not verify the semantic completeness of B-LT/B-LTA validation material
-// (requirements p/t/x) — that is established by the §5.6 LTA validation process — nor the deep content
-// requirements that other validation steps already enforce (e.g. the SigningCertificateV2 binding).
+// bounded-cardinality elements are within bounds. B-LT/B-LTA require the embedded CertificateValues and
+// RevocationValues containers the project baseline contract selects; B-LTA additionally requires
+// TimeStampValidationData. It returns nil on conformance, or an error listing every violation. It does
+// not verify the semantic completeness of B-LT/B-LTA validation material (requirements p/t/x) — that is
+// established by the §5.6 LTA validation process — nor the deep content requirements that other
+// validation steps already enforce (e.g. the
+// SigningCertificateV2 binding).
 func CheckBaseline(sigEl *etree.Element, level BaselineLevel) error {
 	if level < BaselineBB || level > BaselineBLTA {
 		return fmt.Errorf("xmldsig: invalid baseline level %d", int(level))
@@ -196,21 +202,16 @@ func CheckBaseline(sigEl *etree.Element, level BaselineLevel) error {
 }
 
 // DetectBaseline returns the highest baseline level sigEl's signature conforms to, or ok=false when
-// it is not a XAdES signature or meets no level. Because B-LT's defining validation material is
-// "conditioned" (not a hard Table 2 presence requirement), B-LT is reported only when the structural
-// B-LT rules hold AND at least one validation-value container (CertificateValues / RevocationValues /
-// AnyValidationData) is present — a structural proxy for the incorporated validation material; B-T
-// and B-LTA are distinguished by their hard-required SignatureTimeStamp and v1.4.1 ArchiveTimeStamp.
+// it is not a XAdES signature or meets no level. B-T, B-LT, and B-LTA are distinguished by their
+// hard-required SignatureTimeStamp, validation-value containers, and v1.4.1 ArchiveTimeStamp.
 func DetectBaseline(sigEl *etree.Element) (BaselineLevel, bool) {
-	c, ok := countBaselineElements(sigEl)
-	if !ok {
+	if _, ok := countBaselineElements(sigEl); !ok {
 		return 0, false
 	}
-	hasValidationMaterial := c.certValues > 0 || c.revValues > 0 || c.anyVData > 0
 	if CheckBaseline(sigEl, BaselineBLTA) == nil {
 		return BaselineBLTA, true
 	}
-	if CheckBaseline(sigEl, BaselineBLT) == nil && hasValidationMaterial {
+	if CheckBaseline(sigEl, BaselineBLT) == nil {
 		return BaselineBLT, true
 	}
 	if CheckBaseline(sigEl, BaselineBT) == nil {

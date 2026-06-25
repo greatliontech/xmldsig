@@ -99,17 +99,17 @@ func Parse(data []byte, opts ...Option) (*etree.Document, error) {
 	if err := doc.ReadFromBytes(norm); err != nil {
 		return nil, err
 	}
-	if err := checkTraversalLimits(doc, cfg.maxDepth, cfg.maxNodes); err != nil {
+	if err := CheckTraversalLimits(doc, cfg.maxDepth, cfg.maxNodes); err != nil {
 		return nil, err
 	}
 	return doc, nil
 }
 
-// checkTraversalLimits verifies the document's element tree stays within maxDepth nested elements
+// CheckTraversalLimits verifies the document's element tree stays within maxDepth nested elements
 // and maxNodes total elements. It walks ITERATIVELY (an explicit stack), so the limit check itself
 // cannot recurse into the stack exhaustion it guards against, and it stops as soon as a bound is
 // exceeded (bounded work and memory even for an over-limit document).
-func checkTraversalLimits(doc *etree.Document, maxDepth, maxNodes int) error {
+func CheckTraversalLimits(doc *etree.Document, maxDepth, maxNodes int) error {
 	root := doc.Root()
 	if root == nil {
 		return nil

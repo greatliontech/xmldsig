@@ -37,6 +37,9 @@ func Canonicalize(opts Options, nodes ...*etree.Element) ([]byte, error) {
 			continue
 		}
 		s.element(n, inheritedScope(n), nsMap{}, true)
+		if s.err != nil {
+			return nil, s.err
+		}
 	}
 	return s.buf, nil
 }
@@ -61,6 +64,9 @@ func CanonicalizeDocument(opts Options, doc *etree.Document) ([]byte, error) {
 				continue
 			}
 			s.element(t, nsMap{}, nsMap{}, true)
+			if s.err != nil {
+				return nil, s.err
+			}
 		case *etree.ProcInst:
 			if t.Target == "xml" {
 				continue // the XML declaration is omitted from canonical output

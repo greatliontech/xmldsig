@@ -196,3 +196,12 @@ func TestUnknownVersionRejected(t *testing.T) {
 		t.Errorf("unknown version: got %v, want ErrUnsupported", err)
 	}
 }
+
+func TestCanonicalizeRejectsRelativeNamespaceURI(t *testing.T) {
+	doc := parse(t, `<a xmlns:p="relative"><p:b/></a>`)
+	for _, version := range []Version{V10, V11} {
+		if _, err := Canonicalize(Options{Version: version}, doc.Root()); !errors.Is(err, ErrRelativeNamespaceURI) {
+			t.Fatalf("version %d relative namespace URI got %v, want ErrRelativeNamespaceURI", version, err)
+		}
+	}
+}

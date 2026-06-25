@@ -202,8 +202,13 @@ func parseReference(el *etree.Element) (*Reference, error) {
 		ref.HasURI = true
 	}
 
-	if tsEl := childElem(el, NamespaceDS, elemTransforms); tsEl != nil {
-		ref.Transforms = parseTransformsElement(tsEl)
+	tsEls := childElems(el, NamespaceDS, elemTransforms)
+	switch len(tsEls) {
+	case 0:
+	case 1:
+		ref.Transforms = parseTransformsElement(tsEls[0])
+	default:
+		return nil, fmt.Errorf("xmldsig: %d Transforms elements in Reference, want at most one", len(tsEls))
 	}
 
 	dm, err := requireSingle(el, NamespaceDS, elemDigestMethod)

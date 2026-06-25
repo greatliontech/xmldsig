@@ -42,24 +42,29 @@ func elementHasID(el *etree.Element, id string, attrs []IDAttr) bool {
 // hard error (a signature-wrapping vector — INV-DUP-ID-REJECTED), and zero returns
 // (nil, nil) so the caller can decide whether a missing target is fatal.
 func resolveID(root *etree.Element, id string, attrs []IDAttr) (*etree.Element, error) {
+	if root == nil {
+		return nil, nil
+	}
 	if attrs == nil {
 		attrs = defaultIDAttrs
 	}
 	var found *etree.Element
 	var dup bool
-	var walk func(*etree.Element)
-	walk = func(el *etree.Element) {
+	stack := []*etree.Element{root}
+	for len(stack) > 0 {
+		el := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		if elementHasID(el, id, attrs) {
 			if found != nil {
 				dup = true
 			}
 			found = el
 		}
-		for _, c := range el.ChildElements() {
-			walk(c)
+		children := el.ChildElements()
+		for i := len(children) - 1; i >= 0; i-- {
+			stack = append(stack, children[i])
 		}
 	}
-	walk(root)
 	if dup {
 		return nil, fmt.Errorf("xmldsig: id %q resolves to multiple elements (signature-wrapping risk)", id)
 	}

@@ -28,11 +28,12 @@ const (
 	// ExtendOptions.ValidationData. Independent of LevelC/LevelX (B-LT skips the refs model).
 	LevelLT
 	// LevelLTA adds the B-LTA archive timestamp (xadesv141:ArchiveTimeStamp) over the whole
-	// signature, plus an optional TimeStampValidationData carrying the timestamps' validation data.
-	// Requires a TSA client. Repeatable for timestamp renewal: each archive timestamp covers all
-	// properties (and earlier archive timestamps) preceding it. Note that ExtendOptions.
-	// TimeStampValidationData is appended on every call, so supply it only on the first (a repeat
-	// call for renewal should leave it nil to avoid duplicating the validation material).
+	// signature, plus TimeStampValidationData carrying the timestamps' validation data when
+	// ExtendOptions.TimeStampValidationData is supplied. BaselineBLTA conformance requires that
+	// TimeStampValidationData be present, so a baseline-conformant first LTA extension supplies it;
+	// renewal calls can leave it nil to avoid duplicating validation material. Requires a TSA client.
+	// Repeatable for timestamp renewal: each archive timestamp covers all properties (and earlier
+	// archive timestamps) preceding it.
 	LevelLTA
 )
 
@@ -52,8 +53,8 @@ type ExtendOptions struct {
 	ValidationData *ValidationData // required for LevelLT (embedded cert/CRL/OCSP values)
 
 	// TimeStampValidationData is the timestamps' validation data embedded by LevelLTA (the TSU
-	// certificate/revocation material). Optional; omitted when that data is already in the
-	// signature or supplied out of band.
+	// certificate/revocation material). BaselineBLTA conformance requires it to be present, though
+	// renewal calls can omit it when the signature already carries that material.
 	TimeStampValidationData *ValidationData
 
 	// RenewManifestDigests, when set on LevelLTA, incorporates a xadesv141:RenewedDigestsV2 unsigned

@@ -104,6 +104,27 @@ func TestVerifyRejectsDisallowedSignatureMethod(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsDisallowedCanonicalizationTransform(t *testing.T) {
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: kp.priv, Canonicalization: AlgExcC14N}).Sign(doc, &Request{
+		Parent: doc.Root(),
+		References: []RefSpec{{
+			URI:          "",
+			Transforms:   []TransformSpec{{Algorithm: AlgEnvelopedSignature}, {Algorithm: AlgC14N10}},
+			DigestMethod: AlgSHA256,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := DefaultPolicy()
+	policy.Canonicalization = map[AlgorithmID]bool{AlgExcC14N: true}
+	if _, err := (&Verifier{Policy: policy, KeyFunc: pinnedKey(kp.pub).KeyFunc}).Verify(doc, sigEl); err == nil {
+		t.Fatal("verification accepted a reference c14n transform outside Policy.Canonicalization")
+	}
+}
+
 // --- certificate-chain trust ---
 
 func testCA(t *testing.T) (*x509.Certificate, *rsa.PrivateKey) {

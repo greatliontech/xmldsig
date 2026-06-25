@@ -155,10 +155,10 @@ V2-timestamp removal is being reverted (tracked in `docs/issues/`).
     presence/cardinality rules (shall-be-present, shall-not-be-present incl. the forbidden V1 forms and
     v1.3.2 ArchiveTimeStamp, level-dependent forbidding of the refs/X-ts at B-LT/B-LTA, bounded
     cardinalities). `BaselineLevel` presets B-B/B-T/B-LT/B-LTA; `Verifier.RequireBaseline` feeds SAV
-    (§5.2.8 → SIG_CONSTRAINTS_FAILURE). B-LT validation-material *completeness* (conditioned presence,
-    reqs p/t/x) is semantic — verified by the §5.6 SVA, not structurally required; `DetectBaseline` uses
-    a values-presence proxy for the B-T/B-LT distinction. Deep content rules (a–cc) are enforced by
-    other steps (SigningCertificateV2 binding) or non-structural.
+    (§5.2.8 → SIG_CONSTRAINTS_FAILURE). The project baseline contract selects embedded values for
+    B-LT/B-LTA, so `CertificateValues` and `RevocationValues` are required at those levels; semantic
+    validation-material completeness (reqs p/t/x) is verified by the §5.6 SVA. Deep content rules
+    (a–cc) are enforced by other steps (SigningCertificateV2 binding) or non-structural.
 
 ## Transforms & extras
 

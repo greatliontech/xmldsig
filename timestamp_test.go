@@ -23,6 +23,7 @@ import (
 // timestamping leaf certificate it issued.
 type testTSA struct {
 	caCert *x509.Certificate
+	caKey  *rsa.PrivateKey
 	cert   *x509.Certificate
 	key    crypto.Signer
 	roots  *x509.CertPool
@@ -40,7 +41,7 @@ func newTestTSA(t *testing.T) *testTSA {
 		Subject:               pkix.Name{CommonName: "Test TSA CA"},
 		NotBefore:             time.Unix(0, 0),
 		NotAfter:              time.Unix(1<<31, 0),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
@@ -77,7 +78,7 @@ func newTestTSA(t *testing.T) *testTSA {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(caCert)
-	return &testTSA{caCert: caCert, cert: cert, key: key, roots: roots, now: time.Unix(1700000000, 0)}
+	return &testTSA{caCert: caCert, caKey: caKey, cert: cert, key: key, roots: roots, now: time.Unix(1700000000, 0)}
 }
 
 // criticalTimeStampingEKU builds a critical extKeyUsage extension containing only
@@ -116,7 +117,7 @@ func tsaWithLeaf(t *testing.T, caCert *x509.Certificate, caKey *rsa.PrivateKey, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testTSA{caCert: caCert, cert: cert, key: key, roots: roots, now: na}
+	return &testTSA{caCert: caCert, caKey: caKey, cert: cert, key: key, roots: roots, now: na}
 }
 
 func (tsa *testTSA) Timestamp(_ context.Context, input []byte, hash crypto.Hash) ([]byte, error) {
@@ -211,6 +212,9 @@ func TestXAdESTSATrust(t *testing.T) {
 	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := (&Verifier{Roots: roots}).VerifyXAdES(doc, sigEl); err == nil {
+		t.Error("timestamp accepted without configured TSA roots")
+	}
 	// An unrelated TSA root pool must not trust this token.
 	otherTSA := newTestTSA(t)
 	if _, err := (&Verifier{Roots: roots, TSARoots: otherTSA.roots}).VerifyXAdES(doc, sigEl); err == nil {
@@ -222,9 +226,53 @@ func TestXAdESTSATrust(t *testing.T) {
 	}
 }
 
+func TestXAdESTimeStampRevokedTSARejectedFromValidationData(t *testing.T) {
+	signer, roots, _ := besSignerTS(t)
+	tsa := newTestTSA(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, _ := signer.SignEnveloped(doc, doc.Root())
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	crlDER := revokingCRL(t, tsa.caCert, tsa.caKey, tsa.now.Add(-time.Hour), tsa.now.Add(time.Hour), tsa.cert.SerialNumber)
+	tsvd, err := buildTimeStampValidationData(&ValidationData{CRLs: [][]byte{crlDER}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).AddChild(tsvd)
+	if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err == nil {
+		t.Fatal("timestamp from a revoked TSA certificate was accepted")
+	}
+}
+
+func TestRecoveredSignatureStillRejectsBadTimestamp(t *testing.T) {
+	leaf, leafKey, ca, caKey := expiredLeaf(t)
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(gSts, 0)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa}); err != nil {
+		t.Fatal(err)
+	}
+	badToken, err := tsa.Timestamp(context.Background(), []byte("not the signature value"), crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).AddChild(buildXAdESTimeStamp("SignatureTimeStamp", nil, AlgExcC14N, badToken))
+	crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
+	rep := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}).ValidateSignatureLTV(doc, sigEl)
+	if rep.Indication == Passed || rep.SubIndication != SigConstraintsFailure {
+		t.Fatalf("bad present timestamp must block recovery; got %s/%s (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
+	}
+}
+
 // nonTimeStampingTSA issues a leaf with a TLS (ServerAuth) EKU instead of timeStamping, while
 // still chaining to the same TSA-CA root — to exercise the RFC 3161 EKU requirement.
-func (tsa *testTSA) withServerAuthLeaf(t *testing.T, ca *x509.Certificate, caKey crypto.Signer) *testTSA {
+func (tsa *testTSA) withServerAuthLeaf(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey) *testTSA {
 	t.Helper()
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	tmpl := &x509.Certificate{
@@ -237,7 +285,7 @@ func (tsa *testTSA) withServerAuthLeaf(t *testing.T, ca *x509.Certificate, caKey
 	}
 	der, _ := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
 	cert, _ := x509.ParseCertificate(der)
-	return &testTSA{caCert: tsa.caCert, cert: cert, key: key, roots: tsa.roots, now: tsa.now}
+	return &testTSA{caCert: tsa.caCert, caKey: caKey, cert: cert, key: key, roots: tsa.roots, now: tsa.now}
 }
 
 func TestXAdESTimeStampRequiresTimeStampingEKU(t *testing.T) {
@@ -315,7 +363,7 @@ func TestVerifyTimeStampTokenMalformed(t *testing.T) {
 	}
 	for name, el := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := verifyTimeStampToken(el, []byte("x"), policy, nil); err == nil {
+			if _, err := verifyTimeStampToken(el, []byte("x"), policy, nil, timestampValidationMaterial{}); err == nil {
 				t.Error("expected an error for malformed timestamp")
 			}
 		})
@@ -365,7 +413,7 @@ func TestXAdESTimeStampRejectsBadEKU(t *testing.T) {
 		cert, _ := x509.ParseCertificate(leafDER)
 		pool := x509.NewCertPool()
 		pool.AddCert(caCert)
-		return &testTSA{caCert: caCert, cert: cert, key: key, roots: pool, now: time.Unix(1700000000, 0)}
+		return &testTSA{caCert: caCert, caKey: caKey, cert: cert, key: key, roots: pool, now: time.Unix(1700000000, 0)}
 	}
 
 	cases := map[string]*testTSA{
@@ -554,10 +602,10 @@ func TestVerifyTimeStampTokenExtraIntermediates(t *testing.T) {
 	el.CreateElement("xades:EncapsulatedTimeStamp").SetText(base64.StdEncoding.EncodeToString(token))
 	roots := rootsOf(root)
 
-	if _, err := verifyTimeStampToken(el, input, DefaultPolicy(), roots); err == nil {
+	if _, err := verifyTimeStampToken(el, input, DefaultPolicy(), roots, timestampValidationMaterial{}); err == nil {
 		t.Error("token missing its intermediate should NOT validate without an extra intermediate")
 	}
-	if _, err := verifyTimeStampToken(el, input, DefaultPolicy(), roots, inter); err != nil {
+	if _, err := verifyTimeStampToken(el, input, DefaultPolicy(), roots, timestampValidationMaterial{Intermediates: []*x509.Certificate{inter}}); err != nil {
 		t.Errorf("token validates once the intermediate is supplied: %v", err)
 	}
 }

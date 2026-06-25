@@ -16,6 +16,10 @@ import (
 // ocspResponder issues a delegated OCSP responder certificate under ca, with or without the
 // id-kp-OCSPSigning extended key usage.
 func ocspResponder(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey, withEKU bool) (*x509.Certificate, *rsa.PrivateKey) {
+	return ocspResponderWithValidity(t, ca, caKey, withEKU, time.Unix(0, 0), time.Unix(1<<31, 0))
+}
+
+func ocspResponderWithValidity(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey, withEKU bool, notBefore, notAfter time.Time) (*x509.Certificate, *rsa.PrivateKey) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -23,7 +27,7 @@ func ocspResponder(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey, wi
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(44), Subject: pkix.Name{CommonName: "OCSP Responder"},
-		NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<31, 0), KeyUsage: x509.KeyUsageDigitalSignature,
+		NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature,
 	}
 	if withEKU {
 		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageOCSPSigning}
@@ -41,10 +45,14 @@ func ocspResponder(t *testing.T, ca *x509.Certificate, caKey *rsa.PrivateKey, wi
 
 // signedOCSP mints an OCSP response for serial (issued under issuer) signed by the responder cert.
 func signedOCSP(t *testing.T, issuer, responder *x509.Certificate, responderKey *rsa.PrivateKey, serial *big.Int, status int) []byte {
+	return signedOCSPAt(t, issuer, responder, responderKey, serial, status, time.Unix(revPast, 0))
+}
+
+func signedOCSPAt(t *testing.T, issuer, responder *x509.Certificate, responderKey *rsa.PrivateKey, serial *big.Int, status int, thisUpdate time.Time) []byte {
 	t.Helper()
-	tmpl := ocsp.Response{Status: status, SerialNumber: serial, ThisUpdate: time.Unix(revPast, 0), NextUpdate: time.Unix(revFuture, 0), ProducedAt: time.Unix(revPast, 0)}
+	tmpl := ocsp.Response{Status: status, SerialNumber: serial, ThisUpdate: thisUpdate, NextUpdate: time.Unix(revFuture, 0), ProducedAt: thisUpdate}
 	if status == ocsp.Revoked {
-		tmpl.RevokedAt = time.Unix(revPast, 0)
+		tmpl.RevokedAt = thisUpdate
 		tmpl.RevocationReason = ocsp.Unspecified
 	}
 	if !responder.Equal(issuer) {
@@ -221,6 +229,29 @@ func TestRevocationDelegatedResponderRequiresEKU(t *testing.T) {
 	extendLTWith(t, doc2, sig2, &ValidationData{OCSPResponses: [][]byte{signedOCSP(t, ca2, good, goodKey, leaf2.SerialNumber, ocsp.Revoked)}})
 	if rep := (&Verifier{Roots: rootsOf(ca2)}).ValidateSignature(doc2, sig2); rep.SubIndication != RevokedNoPOE {
 		t.Errorf("OCSPSigning responder should be honoured; got %s/%s", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestRevocationDelegatedResponderMustBeValid(t *testing.T) {
+	doc, sigEl, ca, caKey, leaf := besWithCA(t)
+	leafRevoked := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
+	expired, expiredKey := ocspResponderWithValidity(t, ca, caKey, true, time.Unix(0, 0), time.Unix(revStaleU, 0))
+	freshGood := signedOCSPAt(t, ca, expired, expiredKey, leaf.SerialNumber, ocsp.Good, time.Unix(tNow, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{leafRevoked}, OCSPResponses: [][]byte{freshGood}})
+	if rep := (&Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}).ValidateSignature(doc, sigEl); rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("expired delegated responder must be ignored so CRL revocation wins; got %s/%s", rep.Indication, rep.SubIndication)
+	}
+}
+
+func TestRevocationDelegatedResponderMustNotBeRevoked(t *testing.T) {
+	doc, sigEl, ca, caKey, leaf := besWithCA(t)
+	responder, responderKey := ocspResponder(t, ca, caKey, true)
+	leafRevoked := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), leaf.SerialNumber)
+	responderRevoked := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0), responder.SerialNumber)
+	freshGood := signedOCSPAt(t, ca, responder, responderKey, leaf.SerialNumber, ocsp.Good, time.Unix(tNow, 0))
+	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{leafRevoked, responderRevoked}, OCSPResponses: [][]byte{freshGood}})
+	if rep := (&Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}).ValidateSignature(doc, sigEl); rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("revoked delegated responder must be ignored so CRL revocation wins; got %s/%s", rep.Indication, rep.SubIndication)
 	}
 }
 

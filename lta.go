@@ -241,8 +241,13 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	// across a chain of archive timestamps, so iterate to a fixed point. Only after a token is trusted
 	// are its POEs extracted (the signature value, and for a not-distributed archive timestamp the objects
 	// it covers), at the token's generation time.
+	tsaMaterial := timestampValidationMaterial{
+		Intermediates: allCerts,
+		CRLs:          append(append([]*x509.RevocationList(nil), crls...), v.CRLs...),
+		OCSPs:         append(append([]*ocsp.Response(nil), ocsps...), v.OCSPResponses...),
+	}
 	for i := range stamps {
-		if validateTSAChain(stamps[i].p7, v.TSARoots, now, allCerts...) == nil {
+		if validateTSAChain(stamps[i].p7, v.TSARoots, now, tsaMaterial) == nil {
 			stamps[i].trusted = true
 		}
 	}
@@ -258,7 +263,7 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 				// the §5.6.3-step-5c condition (no separate validity-window check needed: validateTSAChain
 				// enforces the signer's validity at stamps[j].genTime).
 				if stamps[j].trusted && stamps[j].covers &&
-					validateTSAChain(stamps[i].p7, v.TSARoots, stamps[j].genTime, allCerts...) == nil {
+					validateTSAChain(stamps[i].p7, v.TSARoots, stamps[j].genTime, tsaMaterial) == nil {
 					stamps[i].trusted, changed = true, true
 					break
 				}
@@ -396,8 +401,8 @@ func selectRevocationForSliding(cert, issuer *x509.Certificate, crls []*x509.Rev
 		if err != nil {
 			continue // unauthenticated against this issuer
 		}
-		if r.Certificate != nil && !r.Certificate.Equal(issuer) && !hasOCSPSigningEKU(r.Certificate) {
-			continue // delegated responder without OCSPSigning EKU (RFC 6960 §4.2.2.2)
+		if !authorizedOCSPResponder(r, issuer, crls, ocsps, control) {
+			continue // unauthorized, expired, or revoked delegated responder (RFC 6960 §4.2.2.2)
 		}
 		if r.SerialNumber == nil || r.SerialNumber.Cmp(cert.SerialNumber) != 0 {
 			continue

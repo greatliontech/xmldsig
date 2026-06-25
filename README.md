@@ -137,8 +137,9 @@ Three entry points cover the standard processes.
 - `ValidateSignatureLTA` runs the Validation with Archival Data process (clause 5.6), using the proof
   of existence chain from archive timestamps.
 
-Set `Verifier.TSARoots` to anchor timestamp certificates, `Verifier.CRLs` and `Verifier.OCSPResponses`
-to supply revocation data, and `Verifier.RequireBaseline` to require a specific baseline level.
+Set `Verifier.TSARoots` to anchor timestamp certificates; timestamp-bearing signatures fail closed
+when those roots are not configured. Set `Verifier.CRLs` and `Verifier.OCSPResponses` to supply
+revocation data, and `Verifier.RequireBaseline` to require a specific baseline level.
 
 ## Long-term and archival levels
 
@@ -152,7 +153,9 @@ err := xmldsig.Extend(doc, sig, xmldsig.LevelT, opts)
 
 `LevelT` adds a signature timestamp. `LevelLT` embeds the certificate and revocation values for
 long-term availability, and it takes the values through `ExtendOptions.ValidationData`. `LevelLTA`
-adds an archive timestamp over the whole signature for long-term integrity.
+adds an archive timestamp over the whole signature for long-term integrity; baseline-conformant
+B-LTA creation also supplies the timestamps' validation material through
+`ExtendOptions.TimeStampValidationData`.
 
 ## Supported algorithms
 

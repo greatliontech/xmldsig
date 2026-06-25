@@ -169,6 +169,9 @@ type ValidationReport struct {
 // their own sub-indications — are layered on in later sub-chunks, where the Basic process becomes a
 // pure building block. Here certificate validation is at the verifier's current time.
 func (v *Verifier) ValidateSignature(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
+	if err := checkVerificationDocument(doc); err != nil {
+		return &ValidationReport{Indication: Failed, SubIndication: FormatFailure, Detail: err.Error()}
+	}
 	// §5.2.2 Format Checking: the signature must parse into the (XAdES) AdES structure well enough
 	// for the cryptographic block to process it.
 	sig, err := ParseSignature(sigEl)
@@ -473,13 +476,17 @@ func (v *Verifier) bestSignatureTime(doc *etree.Document, sigEl *etree.Element) 
 	if usp == nil {
 		return best
 	}
+	material, err := v.timestampValidationMaterial(sigEl)
+	if err != nil {
+		return best
+	}
 	for _, tsEl := range xadesChildren(usp, "SignatureTimeStamp") {
 		c14n, prefixes := timestampC14N(tsEl)
 		input, err := signatureTimeStampInput(doc, sig, c14n, prefixes)
 		if err != nil {
 			continue // §5.5.4 step 3a: imprint cannot be computed — token removed from the set
 		}
-		info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots)
+		info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots, material)
 		if err != nil {
 			continue // §5.5.4 step 3b: token does not validate — removed from the set
 		}

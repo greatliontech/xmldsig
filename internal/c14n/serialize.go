@@ -11,6 +11,7 @@ import (
 type serializer struct {
 	opts Options
 	buf  []byte
+	err  error
 }
 
 func (s *serializer) writeString(str string) { s.buf = append(s.buf, str...) }
@@ -93,8 +94,17 @@ func sortC14NAttrs(attrs []c14nAttr) {
 // ancestors. isApex marks the top element(s) of the node-set, where inclusive c14n
 // renders inherited namespace context and (for V10) inherited xml:* attributes.
 func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isApex bool) {
+	if s.err != nil {
+		return
+	}
 	elScope := parentScope.clone()
 	maps.Copy(elScope, localDeclarations(el))
+	if s.opts.Version != Exclusive {
+		if err := validateAbsoluteNamespaceURIs(elScope); err != nil {
+			s.err = err
+			return
+		}
+	}
 
 	name := qname(el.Space, el.Tag)
 	s.writeByte('<')

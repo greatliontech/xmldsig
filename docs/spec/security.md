@@ -51,16 +51,15 @@ business logic reads instead. Defenses:
 - External `URI` dereference and `RetrievalMethod` are **disabled by default**; enabling requires an
   explicit caller-supplied resolver with its own limits. Circular `RetrievalMethod` chains are
   detected and rejected.
-- Tree traversal is bounded at the parse boundary: `Parse` enforces a maximum element nesting depth
-  (default 5000) and total element count (default 5,000,000), returning `ErrTraversalLimit`;
-  `WithLimits(maxDepth, maxNodes)` overrides them. Because every document destined for signing or
-  verifying must go through `Parse`, bounding the tree's depth there keeps all the library's recursive
-  walks (signature discovery, ID resolution, canonicalization, node-set string-value) within safe
-  stack depth — the limit check itself walks iteratively, so it cannot recurse into the exhaustion it
-  guards against. Combined with DTD rejection (below), this closes the entity-expansion ("billion
-  laughs") and pathological-nesting surfaces. etree is read in strict mode with
-  `PreserveDuplicateAttrs` so duplicate-attribute attacks are visible to the hashing layer, not
-  silently collapsed.
+- Tree traversal is bounded at the parse boundary and at verifier entry points: `Parse` enforces a
+  maximum element nesting depth (default 5000) and total element count (default 5,000,000), returning
+  `ErrTraversalLimit`; `WithLimits(maxDepth, maxNodes)` overrides them. `Verify`, `VerifyDocument`,
+  `VerifyXAdES`, and the validation-report entry points re-check those same default bounds for
+  caller-constructed `etree.Document` values that bypass `Parse`. The limit checks walk iteratively,
+  so they cannot recurse into the exhaustion they guard against. Combined with DTD rejection (below),
+  this closes the entity-expansion ("billion laughs") and pathological-nesting surfaces. etree is read
+  in strict mode with `PreserveDuplicateAttrs` so duplicate-attribute attacks are visible to the
+  hashing layer, not silently collapsed.
 - **DTDs are rejected by default.** `internal/xmltree.Parse` refuses any document containing a
   DOCTYPE or other markup declaration (`ErrDirectiveNotAllowed`) unless the caller passes the
   explicit `AllowDTD()` opt-in. DTDs are the XXE / external-entity / entity-expansion attack

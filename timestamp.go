@@ -17,6 +17,7 @@ import (
 	"github.com/beevik/etree"
 	"github.com/digitorus/pkcs7"
 	"github.com/digitorus/timestamp"
+	"golang.org/x/crypto/ocsp"
 )
 
 // ErrTimestampImprintMismatch is returned when a timestamp token's RFC 3161 message imprint does
@@ -45,6 +46,12 @@ type TimeStampInfo struct {
 	HashAlgorithm   crypto.Hash
 	TSACertificates []*x509.Certificate
 	Element         *etree.Element // the XAdESTimeStamp element it came from
+}
+
+type timestampValidationMaterial struct {
+	Intermediates []*x509.Certificate
+	CRLs          []*x509.RevocationList
+	OCSPs         []*ocsp.Response
 }
 
 // algorithmIDForHash is the reverse of digestHashes (crypto.Hash → digest URI).
@@ -139,12 +146,15 @@ func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {
 
 // verifyTimeStampToken parses and validates one XAdESTimeStamp element against expectedInput: it
 // checks the token's CMS signature, that its message imprint equals digest(expectedInput) under
-// the token's hash (INV-TS-IMPRINT), that the hash is policy-allowed, and — when tsaRoots is set
-// — that the TSA certificate chains to a trusted root at the token's genTime.
-func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy, tsaRoots *x509.CertPool, extraIntermediates ...*x509.Certificate) (*TimeStampInfo, error) {
+// the token's hash (INV-TS-IMPRINT), that the hash is policy-allowed, and that the TSA certificate
+// chains to a trusted root at the token's genTime.
+func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy, tsaRoots *x509.CertPool, material timestampValidationMaterial) (*TimeStampInfo, error) {
 	info, p7, err := parseTimeStampToken(tsEl, expectedInput, policy)
 	if err != nil {
 		return nil, err
+	}
+	if tsaRoots == nil {
+		return nil, errors.New("xmldsig: no TSA trust roots configured")
 	}
 	// The Basic timestamp validation (EN 319 102-1 §5.4 → §5.3) validates the TSA certificate at the
 	// token's generation time — the established behaviour used by VerifyXAdES and the §5.5
@@ -155,10 +165,8 @@ func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Poli
 	// — a regression with no demonstrated fault. The strict §5.4 model (validate at current time, recover
 	// an expired-TSA token via the §5.6.3-step-5c POE chain) is realised in the §5.6 LTA process
 	// (buildLTAContext), where the archive-timestamp POE chain makes recovery actionable.
-	if tsaRoots != nil {
-		if err := validateTSAChain(p7, tsaRoots, info.Time, extraIntermediates...); err != nil {
-			return nil, err
-		}
+	if err := validateTSAChain(p7, tsaRoots, info.Time, material); err != nil {
+		return nil, err
 	}
 	return info, nil
 }
@@ -200,15 +208,18 @@ func parseTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Polic
 }
 
 // validateTSAChain validates the TSA certificate chain of the parsed token to tsaRoots at
-// validationTime, requiring the timeStamping extended key usage (RFC 3161 §2.3). extraIntermediates
-// augment the candidate intermediate pool (e.g. an older archive timestamp's TSA-chain certificates
-// carried in a newer archive's TimeStampValidationData — §5.6 multi-archive).
-func validateTSAChain(p7 *pkcs7.PKCS7, tsaRoots *x509.CertPool, validationTime time.Time, extraIntermediates ...*x509.Certificate) error {
+// validationTime, requiring the timeStamping extended key usage (RFC 3161 §2.3). material augments the
+// candidate intermediate pool and supplies revocation data carried by TimeStampValidationData or the
+// verifier configuration.
+func validateTSAChain(p7 *pkcs7.PKCS7, tsaRoots *x509.CertPool, validationTime time.Time, material timestampValidationMaterial) error {
 	intermediates := x509.NewCertPool()
+	signer := p7.GetOnlySigner()
 	for _, c := range p7.Certificates {
-		intermediates.AddCert(c)
+		if signer == nil || !c.Equal(signer) {
+			intermediates.AddCert(c)
+		}
 	}
-	for _, c := range extraIntermediates {
+	for _, c := range material.Intermediates {
 		if c != nil {
 			intermediates.AddCert(c)
 		}
@@ -224,7 +235,29 @@ func validateTSAChain(p7 *pkcs7.PKCS7, tsaRoots *x509.CertPool, validationTime t
 	if err := p7.VerifyWithOpts(opts); err != nil {
 		return fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
 	}
-	return checkTimeStampingEKU(p7.GetOnlySigner())
+	if err := checkTimeStampingEKU(signer); err != nil {
+		return err
+	}
+	chains, err := signer.Verify(opts)
+	if err != nil {
+		return fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
+	}
+	if err := checkTSARevocation(chains[0], material.CRLs, material.OCSPs, validationTime); err != nil {
+		return err
+	}
+	return nil
+}
+
+func checkTSARevocation(chain []*x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, validationTime time.Time) error {
+	for i := 0; i < len(chain)-1; i++ {
+		switch certRevocationStatus(chain[i], chain[i+1], crls, ocsps, validationTime) {
+		case revRevoked:
+			return fmt.Errorf("xmldsig: TSA certificate %q is revoked at timestamp time", chain[i].Subject.String())
+		case revOnHold:
+			return fmt.Errorf("xmldsig: TSA certificate %q is suspended at timestamp time", chain[i].Subject.String())
+		}
+	}
+	return nil
 }
 
 // extKeyUsageOID is the id-ce-extKeyUsage extension OID (RFC 5280 §4.2.1.12).

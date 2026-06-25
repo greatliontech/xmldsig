@@ -52,6 +52,9 @@ type ParsedSignaturePolicy struct {
 // (INV-XADES-SIGNINGCERT-BINDING). It requires certificate-chain trust so a signing certificate
 // is established (EN 319 132-1 Annex G.2.2).
 func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdESResult, error) {
+	if err := checkVerificationDocument(doc); err != nil {
+		return nil, err
+	}
 	// The signing certificate's chain is validated against the union of KeyInfo, SigningCertificate
 	// and the embedded CertificateValues (EN 319 102-1 §5.2.6 "Other Certificates") — a B-LT
 	// signature may carry CA certificates only in CertificateValues, not in ds:KeyInfo.
@@ -67,8 +70,17 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 		// binding, wrong Target) is malformed and not recoverable, so its error dominates the chain
 		// status. If the structure is sound, the (recoverable) chain error is returned unchanged.
 		if res != nil {
-			if _, _, serr := v.checkXAdESStructure(res, sigEl); serr != nil {
+			qp, sp, serr := v.checkXAdESStructure(res, sigEl)
+			if serr != nil {
 				return nil, serr
+			}
+			material, merr := v.timestampValidationMaterial(sigEl)
+			if merr != nil {
+				return nil, merr
+			}
+			out := &XAdESResult{Result: res, QualifyingProperties: qp, SignedProperties: sp}
+			if terr := v.verifyTimeStamps(doc, sp, qp, out, material); terr != nil {
+				return nil, terr
 			}
 		}
 		return nil, err
@@ -103,7 +115,11 @@ func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdE
 	if err := validateDataObjectReferences(res.Signature, sp); err != nil {
 		return nil, err
 	}
-	if err := v.verifyTimeStamps(doc, sp, qp, out); err != nil {
+	material, err := v.timestampValidationMaterial(sigEl)
+	if err != nil {
+		return nil, err
+	}
+	if err := v.verifyTimeStamps(doc, sp, qp, out, material); err != nil {
 		return nil, err
 	}
 	if usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties"); usp != nil {
@@ -175,13 +191,45 @@ func (v *Verifier) checkXAdESStructure(res *Result, sigEl *etree.Element) (*etre
 // TestXAdESTSATrust, TestXAdESTimeStampRequiresTimeStampingEKU). The step-3b "remove from set" semantics
 // for the best-signature-time COMPUTATION live where they belong, in bestSignatureTime, which skips a
 // token it cannot validate; this strict rejection never produces a false PASS.
-func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, out *XAdESResult) error {
+func (v *Verifier) timestampValidationMaterial(sigEl *etree.Element) (timestampValidationMaterial, error) {
+	material := timestampValidationMaterial{
+		CRLs:  append([]*x509.RevocationList(nil), v.CRLs...),
+		OCSPs: append([]*ocsp.Response(nil), v.OCSPResponses...),
+	}
+	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	if usp == nil {
+		return material, nil
+	}
+	certs, err := parseCertificateValues(usp)
+	if err != nil {
+		return material, err
+	}
+	material.Intermediates = append(material.Intermediates, certs...)
+	crls, ocsps, err := parseRevocationValues(usp)
+	if err != nil {
+		return material, err
+	}
+	material.CRLs = append(material.CRLs, crls...)
+	material.OCSPs = append(material.OCSPs, ocsps...)
+	tsvd, err := parseTimeStampValidationData(usp)
+	if err != nil {
+		return material, err
+	}
+	for _, vd := range tsvd {
+		material.Intermediates = append(material.Intermediates, vd.Certificates...)
+		material.CRLs = append(material.CRLs, vd.CRLs...)
+		material.OCSPs = append(material.OCSPs, vd.OCSPs...)
+	}
+	return material, nil
+}
+
+func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, out *XAdESResult, material timestampValidationMaterial) error {
 	res := out.Result
 	policy := v.policy()
 
 	if sdop := xadesChild(sp, "SignedDataObjectProperties"); sdop != nil {
 		for _, tsEl := range xadesChildren(sdop, "AllDataObjectsTimeStamp") {
-			info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil)
+			info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, nil, material)
 			if err != nil {
 				return err
 			}
@@ -192,7 +240,7 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			if err != nil {
 				return err
 			}
-			info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, includeIDs)
+			info, err := v.verifyDataObjectTimeStamp(doc, res, tsEl, includeIDs, material)
 			if err != nil {
 				return err
 			}
@@ -207,7 +255,7 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			if err != nil {
 				return err
 			}
-			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots, material)
 			if err != nil {
 				return fmt.Errorf("xmldsig: SignatureTimeStamp: %w", err)
 			}
@@ -215,10 +263,8 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			// G.2.2). A timestamp BEFORE the certificate's notBefore is a definitive backdating indicator
 			// (the signature provably predates its own certificate) — surfaced specifically so the SVA
 			// layer reports FAILED/NOT_YET_VALID rather than the generic SIG_CONSTRAINTS_FAILURE. The
-			// definitive form is used only when the timestamp is TSA-trusted (TSARoots configured, so
-			// verifyTimeStampToken chain-validated it): an untrusted timestamp's time is attacker-
-			// controllable, so it stays the conservative generic constraint failure (INDETERMINATE), as
-			// does a timestamp after notAfter.
+			// verifyTimeStampToken already chain-validated the timestamp against TSARoots, so its genTime is
+			// trusted evidence for the Annex G.2.2 validity-window check.
 			if res.SigningCert != nil {
 				if info.Time.Before(res.SigningCert.NotBefore) && v.TSARoots != nil {
 					return fmt.Errorf("%w: SignatureTimeStamp time %s", ErrTimestampBeforeIssuance, info.Time)
@@ -246,7 +292,7 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 				if err != nil {
 					return err
 				}
-				info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+				info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots, material)
 				if err != nil {
 					return fmt.Errorf("xmldsig: %s: %w", name, err)
 				}
@@ -281,7 +327,7 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			if err != nil {
 				return err
 			}
-			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots)
+			info, err := verifyTimeStampToken(tsEl, input, policy, v.TSARoots, material)
 			if err != nil {
 				return fmt.Errorf("xmldsig: ArchiveTimeStamp: %w", err)
 			}
@@ -293,12 +339,12 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 
 // verifyDataObjectTimeStamp validates one data-object timestamp over its covered references
 // (includeIDs nil ⇒ all non-SignedProperties references).
-func (v *Verifier) verifyDataObjectTimeStamp(doc *etree.Document, res *Result, tsEl *etree.Element, includeIDs map[string]bool) (*TimeStampInfo, error) {
+func (v *Verifier) verifyDataObjectTimeStamp(doc *etree.Document, res *Result, tsEl *etree.Element, includeIDs map[string]bool, material timestampValidationMaterial) (*TimeStampInfo, error) {
 	input, err := dataObjectsTimeStampInput(doc, res.Signature, v.idAttrs(), includeIDs)
 	if err != nil {
 		return nil, err
 	}
-	info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots)
+	info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots, material)
 	if err != nil {
 		return nil, fmt.Errorf("xmldsig: data-object timestamp: %w", err)
 	}

@@ -129,16 +129,13 @@ func TestLTVKeepsRevokedBeforeTimestamp(t *testing.T) {
 
 func TestLTVNoRecoveryWithoutTrustedTimestamp(t *testing.T) {
 	doc, sigEl, roots, _ := btLtRevoked(t, time.Unix(tEarly, 0), time.Unix(tMid, 0))
-	// A trusted SignatureTimeStamp exists, but the verifier has no TSA trust anchors: the timestamp is
-	// not a trusted proof of existence, so best-signature-time stays at current time and the
-	// revocation is not cleared.
+	// A SignatureTimeStamp exists, but the verifier has no TSA trust anchors: the timestamp cannot be
+	// validated, so the present timestamp is reported as a signature constraint failure rather than
+	// silently removed from the proof set.
 	v := &Verifier{Roots: roots, TSARoots: nil, Now: fixedNow(tNow)}
 	rep := v.ValidateSignatureLTV(doc, sigEl)
-	if rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
-		t.Fatalf("no TSA roots: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
-	}
-	if !rep.BestSignatureTime.Equal(time.Unix(tNow, 0)) {
-		t.Errorf("best-signature-time without trusted timestamp: got %v, want current time %v", rep.BestSignatureTime, time.Unix(tNow, 0))
+	if rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
+		t.Fatalf("no TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
 	}
 }
 

@@ -6,10 +6,17 @@
 package c14n
 
 import (
+	"errors"
+	"fmt"
 	"maps"
+	"net/url"
 
 	"github.com/beevik/etree"
 )
+
+// ErrRelativeNamespaceURI reports the Canonical XML 1.0/1.1 operation failure required when a
+// document contains a relative namespace URI.
+var ErrRelativeNamespaceURI = errors.New("c14n: relative namespace URI")
 
 // xmlNamespaceURI is the URI bound implicitly to the reserved xml prefix; it is never
 // re-declared as an ordinary namespace node in canonical output.
@@ -71,6 +78,19 @@ func localDeclarations(el *etree.Element) nsMap {
 		}
 	}
 	return m
+}
+
+func validateAbsoluteNamespaceURIs(scope nsMap) error {
+	for p, v := range scope {
+		if v == "" || p == "xml" {
+			continue
+		}
+		u, err := url.Parse(v)
+		if err != nil || !u.IsAbs() {
+			return fmt.Errorf("%w %q for prefix %q", ErrRelativeNamespaceURI, v, p)
+		}
+	}
+	return nil
 }
 
 // inheritedScope returns the namespace bindings in scope for el from its (out-of-set)

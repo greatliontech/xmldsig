@@ -165,6 +165,9 @@ func TestParseSignatureRejectsMalformed(t *testing.T) {
 		"two DigestValue in Reference": `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">` +
 			`<SignedInfo><CanonicalizationMethod Algorithm="x"/><SignatureMethod Algorithm="y"/><Reference><DigestMethod Algorithm="z"/><DigestValue>YWJj</DigestValue><DigestValue>ZGVm</DigestValue></Reference></SignedInfo>` +
 			`<SignatureValue>ZGVm</SignatureValue></Signature>`,
+		"two Transforms in Reference": `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">` +
+			`<SignedInfo><CanonicalizationMethod Algorithm="x"/><SignatureMethod Algorithm="y"/><Reference><Transforms/><Transforms><Transform Algorithm="urn:hidden"/></Transforms><DigestMethod Algorithm="z"/><DigestValue>YWJj</DigestValue></Reference></SignedInfo>` +
+			`<SignatureValue>ZGVm</SignatureValue></Signature>`,
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {
