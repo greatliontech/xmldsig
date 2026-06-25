@@ -16,20 +16,60 @@ var ErrDirectiveNotAllowed = xmltree.ErrDirectiveNotAllowed
 // depth or node-count limit (a pathological deeply-nested or huge document). See WithLimits.
 var ErrTraversalLimit = xmltree.ErrTraversalLimit
 
+// parseConfig accumulates the ParseOption settings before they are translated into the
+// internal xmltree parser options. It keeps the public ParseOption type free of any
+// internal/xmltree type (it is not an alias for xmltree.Option).
+type parseConfig struct {
+	allowDTD bool
+	maxDepth int // 0 ⇒ keep the parser default
+	maxNodes int // 0 ⇒ keep the parser default
+}
+
 // ParseOption configures Parse.
-type ParseOption = xmltree.Option
+type ParseOption func(*parseConfig)
+
+// resolveParseConfig applies the options onto a zero parseConfig.
+func resolveParseConfig(opts []ParseOption) parseConfig {
+	var c parseConfig
+	for _, o := range opts {
+		o(&c)
+	}
+	return c
+}
+
+// xmltreeOptions translates the accumulated ParseOption settings into the internal parser's
+// options, preserving the "non-positive value keeps the default" semantics of WithLimits.
+func (c parseConfig) xmltreeOptions() []xmltree.Option {
+	var opts []xmltree.Option
+	if c.allowDTD {
+		opts = append(opts, xmltree.AllowDTD())
+	}
+	if c.maxDepth > 0 || c.maxNodes > 0 {
+		opts = append(opts, xmltree.WithLimits(c.maxDepth, c.maxNodes))
+	}
+	return opts
+}
 
 // AllowDTD opts into accepting documents that contain a DOCTYPE / markup declaration (off by
 // default). DTD-bearing documents are parsed unmodified, so the §3.3.3 attribute-value
 // normalization is not applied to them.
-func AllowDTD() ParseOption { return xmltree.AllowDTD() }
+func AllowDTD() ParseOption { return func(c *parseConfig) { c.allowDTD = true } }
 
 // WithLimits bounds the parsed document's element tree against resource exhaustion (deeply-nested
 // or huge documents): at most maxDepth nested elements and maxNodes total elements; exceeding
 // either returns ErrTraversalLimit. A non-positive value keeps that dimension's default (5000
 // depth / 5,000,000 nodes). These default bounds are generous for real signed documents while
 // keeping the library's recursive tree walks within safe stack depth.
-func WithLimits(maxDepth, maxNodes int) ParseOption { return xmltree.WithLimits(maxDepth, maxNodes) }
+func WithLimits(maxDepth, maxNodes int) ParseOption {
+	return func(c *parseConfig) {
+		if maxDepth > 0 {
+			c.maxDepth = maxDepth
+		}
+		if maxNodes > 0 {
+			c.maxNodes = maxNodes
+		}
+	}
+}
 
 // Parse reads XML into an etree.Document with the corrections the W3C canonicalization input
 // model requires but encoding/xml (and thus a plain etree parse) omits:
@@ -46,10 +86,10 @@ func WithLimits(maxDepth, maxNodes int) ParseOption { return xmltree.WithLimits(
 // with etree directly canonicalizes differently from conformant implementations and yields
 // non-interoperable or failing signatures.
 func Parse(data []byte, opts ...ParseOption) (*etree.Document, error) {
-	return xmltree.Parse(data, opts...)
+	return xmltree.Parse(data, resolveParseConfig(opts).xmltreeOptions()...)
 }
 
 // ParseString is Parse for a string.
 func ParseString(s string, opts ...ParseOption) (*etree.Document, error) {
-	return xmltree.ParseString(s, opts...)
+	return xmltree.ParseString(s, resolveParseConfig(opts).xmltreeOptions()...)
 }
