@@ -188,7 +188,10 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 				addRev(rs, os)
 			}
 		case ns == NamespaceXAdES && tag == "SignatureTimeStamp":
-			c14n, prefixes := timestampC14N(child)
+			c14n, prefixes, err := timestampC14N(child, policy)
+			if err != nil {
+				continue
+			}
 			input, err := signatureTimeStampInput(doc, sig, c14n, prefixes)
 			if err != nil {
 				continue
@@ -201,7 +204,10 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			// timestamps (covers=false).
 			stamps = append(stamps, tsRecord{genTime: info.Time, p7: p7})
 		case tag == "ArchiveTimeStamp" && (ns == NamespaceXAdES || ns == NamespaceXAdES141):
-			c14n, prefixes := timestampC14N(child)
+			c14n, prefixes, err := timestampC14N(child, policy)
+			if err != nil {
+				continue
+			}
 			input, err := archiveTimeStampInput(doc, sig, qp, usp, child, c14n, prefixes, v.idAttrs())
 			if err != nil {
 				continue
@@ -217,8 +223,9 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			// `seen`, plus the preceding timestamps (used by the step-5c recovery below). A DISTRIBUTED one
 			// (§5.5.2.4, carrying xades:Include) covers only the Include subset, which `seen` does not
 			// track; granting object POEs from `seen` would back-date an object it never covered, and it
-			// is not treated as a step-5c POE source for preceding timestamps (covers=false). The
-			// Include-scoped object POEs are filed (docs/issues/distributed-ats-poe-scope.md).
+			// is not treated as a step-5c POE source for preceding timestamps (covers=false). Its
+			// Include-scoped object POEs are extracted from the referenced elements instead — see the
+			// else branch below (includedObjectDER) and TestBuildLTAContextDistributedArchive*.
 			rec := tsRecord{genTime: info.Time, p7: p7}
 			if len(xadesChildren(child, "Include")) == 0 {
 				rec.covers = true

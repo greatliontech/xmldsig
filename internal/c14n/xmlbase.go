@@ -11,6 +11,16 @@ import (
 // leading "../" segments, collapse repeated "/", append "/" to a trailing "..", and keep a
 // relative result relative.
 
+// NOTE on spec conformance vs libxml2: this implementation follows the C14N 1.1 §2.4 algorithm and
+// reproduces every worked example the REC states verbatim — `"abc/"`⊕`"../"`→`""`, `"../"`⊕`"../"`→
+// `"../../"`, `".."`⊕`".."`→`"../../"`, and the headline `<a foo/bar><b ..><c ..><d x>` fragment
+// (all ancestors omitted) → `"../x"`. It also matches libxml2 on absolute-outermost-base chains (the
+// realistic XAdES case). libxml2 *deviates* from the REC's stated examples in a relative-OUTERMOST
+// corner (e.g. it emits `".."`⊕`".."` as `"../.."`, dropping the REC's trailing slash); that corner
+// is unreachable in real signed documents (a relative xml:base on an omitted ancestor of a C14N-1.1
+// canonicalized fragment) and the REC governs, so this code intentionally does NOT match libxml2
+// there. Do not "fix" toward libxml2 without re-reading §2.4 — it would break the stated examples.
+
 // joinXMLBase reduces the ordered xml:base values (outermost ancestor first, the apex's own
 // value last) to a single value. It is called only when at least one omitted ancestor had an
 // xml:base attribute.

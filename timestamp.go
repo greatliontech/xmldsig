@@ -135,13 +135,22 @@ func buildXAdESTimeStampV141(name string, c14n AlgorithmID, tokenDER []byte) *et
 }
 
 // timestampC14N reads a XAdESTimeStamp's ds:CanonicalizationMethod, defaulting to Canonical XML
-// 1.0 when absent (the XMLDSIG default, EN 319 132-1 §5.1.4).
-func timestampC14N(tsEl *etree.Element) (AlgorithmID, []string) {
+// 1.0 when absent (the XMLDSIG default, EN 319 132-1 §5.1.4). The resolved algorithm — read from
+// the unsigned timestamp container — is held to the same policy allow-list as SignedInfo/Reference
+// c14n (INV-ALG-ALLOWLIST, docs/spec/security.md §2): a timestamp must not select a canonicalization
+// the verifier's policy forbids. A non-allow-listed (or unrecognized) algorithm fails closed.
+func timestampC14N(tsEl *etree.Element, policy Policy) (AlgorithmID, []string, error) {
 	cm := childElem(tsEl, NamespaceDS, elemCanonicalizationMethod)
-	if cm == nil {
-		return AlgC14N10, nil
+	alg := AlgC14N10
+	var prefixes []string
+	if cm != nil {
+		alg = AlgorithmID(cm.SelectAttrValue(attrAlgorithm, ""))
+		prefixes = parseInclusiveNamespaces(cm)
 	}
-	return AlgorithmID(cm.SelectAttrValue(attrAlgorithm, "")), parseInclusiveNamespaces(cm)
+	if !policy.Canonicalization[alg] {
+		return "", nil, fmt.Errorf("%w: timestamp canonicalization %q", ErrAlgorithmNotAllowed, alg)
+	}
+	return alg, prefixes, nil
 }
 
 // verifyTimeStampToken parses and validates one XAdESTimeStamp element against expectedInput: it

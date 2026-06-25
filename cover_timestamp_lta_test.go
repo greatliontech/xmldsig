@@ -3,6 +3,7 @@ package xmldsig
 import (
 	"crypto"
 	"crypto/x509"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -37,7 +38,10 @@ func TestTlcovTimestampC14NDefaultsWhenAbsent(t *testing.T) {
 	// A XAdESTimeStamp element with no CanonicalizationMethod child.
 	bare := etree.NewElement("xades:SignatureTimeStamp")
 	bare.CreateAttr("xmlns:xades", NamespaceXAdES)
-	c14n, prefixes := timestampC14N(bare)
+	c14n, prefixes, err := timestampC14N(bare, DefaultPolicy())
+	if err != nil {
+		t.Fatalf("absent CanonicalizationMethod: unexpected error %v", err)
+	}
 	if c14n != AlgC14N10 {
 		t.Errorf("absent CanonicalizationMethod: c14n = %q, want %q (XMLDSIG default)", c14n, AlgC14N10)
 	}
@@ -52,8 +56,44 @@ func TestTlcovTimestampC14NDefaultsWhenAbsent(t *testing.T) {
 	cm := withCM.CreateElement("ds:CanonicalizationMethod")
 	cm.CreateAttr("xmlns:ds", NamespaceDS)
 	cm.CreateAttr(attrAlgorithm, string(AlgExcC14N))
-	if got, _ := timestampC14N(withCM); got != AlgExcC14N {
-		t.Errorf("present CanonicalizationMethod: c14n = %q, want %q", got, AlgExcC14N)
+	if got, _, err := timestampC14N(withCM, DefaultPolicy()); err != nil || got != AlgExcC14N {
+		t.Errorf("present CanonicalizationMethod: c14n = %q, err = %v, want %q", got, err, AlgExcC14N)
+	}
+}
+
+// TestTimestampC14NAllowList covers the INV-ALG-ALLOWLIST enforcement on the (unsigned) timestamp
+// ds:CanonicalizationMethod: a recognized-but-not-allow-listed algorithm, and the C14N 1.0 default
+// when the policy forbids it, both fail closed (ErrAlgorithmNotAllowed) rather than being honored.
+func TestTimestampC14NAllowList(t *testing.T) {
+	// A policy whose canonicalization allow-list permits ONLY exclusive c14n.
+	restricted := DefaultPolicy()
+	restricted.Canonicalization = map[AlgorithmID]bool{AlgExcC14N: true}
+
+	// A timestamp declaring a recognized but now-forbidden c14n (C14N 1.1) must be rejected.
+	forbidden := etree.NewElement("xades:SignatureTimeStamp")
+	forbidden.CreateAttr("xmlns:xades", NamespaceXAdES)
+	cm := forbidden.CreateElement("ds:CanonicalizationMethod")
+	cm.CreateAttr("xmlns:ds", NamespaceDS)
+	cm.CreateAttr(attrAlgorithm, string(AlgC14N11))
+	if _, _, err := timestampC14N(forbidden, restricted); !errors.Is(err, ErrAlgorithmNotAllowed) {
+		t.Errorf("forbidden c14n: got %v, want ErrAlgorithmNotAllowed", err)
+	}
+
+	// The absent-method C14N 1.0 default is also subject to the allow-list: forbidden here.
+	bare := etree.NewElement("xades:SignatureTimeStamp")
+	bare.CreateAttr("xmlns:xades", NamespaceXAdES)
+	if _, _, err := timestampC14N(bare, restricted); !errors.Is(err, ErrAlgorithmNotAllowed) {
+		t.Errorf("forbidden default c14n: got %v, want ErrAlgorithmNotAllowed", err)
+	}
+
+	// The allow-listed algorithm passes.
+	allowed := etree.NewElement("xades:SignatureTimeStamp")
+	allowed.CreateAttr("xmlns:xades", NamespaceXAdES)
+	cm2 := allowed.CreateElement("ds:CanonicalizationMethod")
+	cm2.CreateAttr("xmlns:ds", NamespaceDS)
+	cm2.CreateAttr(attrAlgorithm, string(AlgExcC14N))
+	if got, _, err := timestampC14N(allowed, restricted); err != nil || got != AlgExcC14N {
+		t.Errorf("allowed c14n: got %q err %v, want %q", got, err, AlgExcC14N)
 	}
 }
 

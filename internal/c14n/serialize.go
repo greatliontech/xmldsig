@@ -99,11 +99,16 @@ func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isA
 	}
 	elScope := parentScope.clone()
 	maps.Copy(elScope, localDeclarations(el))
-	if s.opts.Version != Exclusive {
-		if err := validateAbsoluteNamespaceURIs(elScope); err != nil {
-			s.err = err
-			return
-		}
+	// A relative namespace URI in scope is an operation failure for ALL THREE algorithms.
+	// Canonical XML 1.0/1.1 mandate it, and Exclusive C14N 1.0 §2 inherits that processing
+	// (only namespace rendering and xml:* inheritance are excepted) — libxml2 rejects relative
+	// namespace URIs under exclusive too, whether the prefix is utilized, unutilized, locally
+	// declared, or inherited from an out-of-set ancestor. A relative URI is base-URI-dependent,
+	// so admitting one lets a signed subtree's canonical form change with its document context
+	// (a relocation/substitution surface canonicalization exists to close).
+	if err := validateAbsoluteNamespaceURIs(elScope); err != nil {
+		s.err = err
+		return
 	}
 
 	name := qname(el.Space, el.Tag)

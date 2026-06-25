@@ -480,13 +480,17 @@ func (v *Verifier) bestSignatureTime(doc *etree.Document, sigEl *etree.Element) 
 	if err != nil {
 		return best
 	}
+	pol := v.policy()
 	for _, tsEl := range xadesChildren(usp, "SignatureTimeStamp") {
-		c14n, prefixes := timestampC14N(tsEl)
+		c14n, prefixes, err := timestampC14N(tsEl, pol)
+		if err != nil {
+			continue // forbidden timestamp canonicalization — token removed from the set
+		}
 		input, err := signatureTimeStampInput(doc, sig, c14n, prefixes)
 		if err != nil {
 			continue // §5.5.4 step 3a: imprint cannot be computed — token removed from the set
 		}
-		info, err := verifyTimeStampToken(tsEl, input, v.policy(), v.TSARoots, material)
+		info, err := verifyTimeStampToken(tsEl, input, pol, v.TSARoots, material)
 		if err != nil {
 			continue // §5.5.4 step 3b: token does not validate — removed from the set
 		}

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -11,6 +12,53 @@ import (
 	"github.com/beevik/etree"
 	"golang.org/x/crypto/ocsp"
 )
+
+// TestForbiddenTimestampC14NRejectedEndToEnd pins the L1 fix end to end: a B-T signature whose
+// SignatureTimeStamp is canonicalized with an algorithm the verifier's policy forbids (but which the
+// signer legitimately chose) is rejected — VerifyXAdES hard-fails with ErrAlgorithmNotAllowed and the
+// §5.3 Basic process does not report PASSED — rather than the unsigned timestamp container selecting a
+// canonicalization the policy excludes (INV-ALG-ALLOWLIST). A control policy that permits the
+// timestamp's c14n verifies the same signature cleanly, proving the rejection is the c14n gate and not
+// an unrelated failure.
+func TestForbiddenTimestampC14NRejectedEndToEnd(t *testing.T) {
+	ca, caKey := testCA(t)
+	leaf, leafKey := testLeaf(t, ca, caKey)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).
+		SignEnveloped(doc, doc.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := newTestTSA(t)
+	tsa.now = time.Unix(tEarly, 0)
+	// The SignatureTimeStamp is canonicalized with C14N 1.1 — recognized, but not the exclusive
+	// default the SignedInfo/references use.
+	if err := Extend(doc, sigEl, LevelT, ExtendOptions{TSA: tsa, Canonicalization: AlgC14N11}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Control: a policy that allows C14N 1.1 verifies the B-T signature cleanly.
+	allow := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
+	if _, err := allow.VerifyXAdES(doc, sigEl); err != nil {
+		t.Fatalf("control (c14n allowed): VerifyXAdES unexpected error %v", err)
+	}
+	if rep := allow.ValidateSignature(doc, sigEl); rep.Indication != Passed {
+		t.Fatalf("control: got %s/%s, want PASSED", rep.Indication, rep.SubIndication)
+	}
+
+	// Deny: a policy that forbids C14N 1.1 but still allows the exclusive c14n the SignedInfo and
+	// reference transforms use. The forbidden timestamp c14n must reject, not be silently honored.
+	pol := DefaultPolicy()
+	pol.Canonicalization = map[AlgorithmID]bool{AlgExcC14N: true, AlgExcC14NWithComments: true}
+	deny := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Policy: pol, Now: fixedNow(tNow)}
+	if _, err := deny.VerifyXAdES(doc, sigEl); !errors.Is(err, ErrAlgorithmNotAllowed) {
+		t.Fatalf("forbidden timestamp c14n: VerifyXAdES got %v, want ErrAlgorithmNotAllowed", err)
+	}
+	if rep := deny.ValidateSignature(doc, sigEl); rep.Indication == Passed {
+		t.Fatalf("forbidden timestamp c14n: ValidateSignature must not be PASSED, got %s/%s",
+			rep.Indication, rep.SubIndication)
+	}
+}
 
 // revokedOCSPAt mints an OCSP response (signed by the issuer itself) revoking serial at revokedAt,
 // fresh through revFuture.

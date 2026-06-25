@@ -14,8 +14,9 @@ import (
 	"github.com/beevik/etree"
 )
 
-// ErrRelativeNamespaceURI reports the Canonical XML 1.0/1.1 operation failure required when a
-// document contains a relative namespace URI.
+// ErrRelativeNamespaceURI reports the operation failure required when a document contains a
+// relative namespace URI. Canonical XML 1.0/1.1 mandate it directly; Exclusive C14N 1.0 inherits
+// the same processing, so all three algorithms fail closed on a relative namespace URI.
 var ErrRelativeNamespaceURI = errors.New("c14n: relative namespace URI")
 
 // xmlNamespaceURI is the URI bound implicitly to the reserved xml prefix; it is never

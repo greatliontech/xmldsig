@@ -250,7 +250,10 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 
 	if usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties"); usp != nil {
 		for _, tsEl := range xadesChildren(usp, "SignatureTimeStamp") {
-			c14n, prefixes := timestampC14N(tsEl)
+			c14n, prefixes, err := timestampC14N(tsEl, policy)
+			if err != nil {
+				return err
+			}
 			input, err := signatureTimeStampInput(doc, res.Signature, c14n, prefixes)
 			if err != nil {
 				return err
@@ -281,9 +284,11 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 		// properties appearing before it in document order (not-distributed, implicit mechanism).
 		verifyXTimeStamp := func(name string, covered []string, sigAndRefs bool) error {
 			for _, tsEl := range xadesChildren(usp, name) {
-				c14n, prefixes := timestampC14N(tsEl)
+				c14n, prefixes, err := timestampC14N(tsEl, policy)
+				if err != nil {
+					return err
+				}
 				var input []byte
-				var err error
 				if sigAndRefs {
 					input, err = sigAndRefsTimeStampInput(doc, res.Signature, usp, tsEl, c14n, prefixes, covered, v.idAttrs())
 				} else {
@@ -322,7 +327,10 @@ func (v *Verifier) verifyTimeStamps(doc *etree.Document, sp, qp *etree.Element, 
 			if ns := tsEl.NamespaceURI(); tsEl.Tag != "ArchiveTimeStamp" || (ns != NamespaceXAdES && ns != NamespaceXAdES141) {
 				continue
 			}
-			c14n, prefixes := timestampC14N(tsEl)
+			c14n, prefixes, err := timestampC14N(tsEl, policy)
+			if err != nil {
+				return err
+			}
 			input, err := archiveTimeStampInput(doc, res.Signature, qp, usp, tsEl, c14n, prefixes, v.idAttrs())
 			if err != nil {
 				return err

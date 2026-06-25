@@ -197,11 +197,53 @@ func TestUnknownVersionRejected(t *testing.T) {
 	}
 }
 
+// TestCanonicalizeRejectsRelativeNamespaceURI covers all three algorithms, including Exclusive
+// C14N 1.0, which inherits Canonical XML's relative-URI operation failure. The expected verdicts
+// match libxml2 (xmllint --c14n / --c14n11 / --exc-c14n), the reference implementation: a relative
+// namespace URI in scope fails closed whether the prefix is utilized, unutilized, locally declared,
+// or inherited from an out-of-set ancestor of a canonicalized fragment.
 func TestCanonicalizeRejectsRelativeNamespaceURI(t *testing.T) {
-	doc := parse(t, `<a xmlns:p="relative"><p:b/></a>`)
-	for _, version := range []Version{V10, V11} {
-		if _, err := Canonicalize(Options{Version: version}, doc.Root()); !errors.Is(err, ErrRelativeNamespaceURI) {
-			t.Fatalf("version %d relative namespace URI got %v, want ErrRelativeNamespaceURI", version, err)
+	allVersions := []Version{V10, V11, Exclusive}
+	cases := []struct {
+		name string
+		src  string
+		apex string // sub-element local name to canonicalize as a fragment apex; "" = root
+	}{
+		{"prefixed-utilized", `<a xmlns:p="relative"><p:b/></a>`, ""},
+		{"default-utilized", `<a xmlns="relative"><b/></a>`, ""},
+		{"prefixed-unutilized", `<a xmlns:p="relative"><b/></a>`, ""},
+		// Fragment apex inheriting a relative ns from its (out-of-set) ancestor: unutilized and
+		// utilized. Exclusive would not render the unutilized one, yet still must fail (libxml2 does).
+		{"inherited-unutilized", `<root xmlns:p="relative"><apex/></root>`, "apex"},
+		{"inherited-utilized", `<root xmlns:p="relative"><p:apex/></root>`, "apex"},
+	}
+	for _, tc := range cases {
+		for _, version := range allVersions {
+			doc := parse(t, tc.src)
+			node := doc.Root()
+			if tc.apex != "" {
+				node = doc.FindElement("//" + tc.apex)
+				if node == nil {
+					t.Fatalf("%s: apex %q not found", tc.name, tc.apex)
+				}
+			}
+			_, err := Canonicalize(Options{Version: version}, node)
+			if !errors.Is(err, ErrRelativeNamespaceURI) {
+				t.Errorf("%s version %d: got %v, want ErrRelativeNamespaceURI", tc.name, version, err)
+			}
+		}
+	}
+}
+
+// TestCanonicalizeAcceptsInheritedAbsoluteNamespaceURI guards against the relative-URI check
+// over-rejecting: an absolute namespace inherited from an out-of-set ancestor but unutilized must
+// canonicalize cleanly (libxml2 --exc-c14n produces "<apex></apex>").
+func TestCanonicalizeAcceptsInheritedAbsoluteNamespaceURI(t *testing.T) {
+	doc := parse(t, `<root xmlns:p="http://example.com/p"><apex/></root>`)
+	apex := doc.FindElement("//apex")
+	for _, version := range []Version{V10, V11, Exclusive} {
+		if _, err := Canonicalize(Options{Version: version}, apex); err != nil {
+			t.Errorf("version %d: unexpected error %v", version, err)
 		}
 	}
 }
