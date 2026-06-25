@@ -1,0 +1,2 @@
+# Claude Code agent isolation worktrees (transient; never commit)
+.claude/worktrees/
