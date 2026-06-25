@@ -59,13 +59,19 @@ func main() {
 		panic(err)
 	}
 
-	out, err := doc.WriteToBytes()
+	out, err := doc.Bytes()
 	if err != nil {
 		panic(err)
 	}
 	os.Stdout.Write(out)
 }
 ```
+
+`Parse`, the `Sign*`/`Verify*`/`Validate`/`Extend*` entry points, and the verified
+`ValidatedReference.Element` all use the opaque `xmldsig.Document` / `xmldsig.Element` types, so you
+never have to import `beevik/etree`. If you already hold an `*etree.Document` (or need the
+underlying tree), convert at the interop seam: `xmldsig.FromEtree(etreeDoc)` to wrap, and
+`doc.Etree()` / `element.Etree()` to unwrap.
 
 The `Signer` defaults to exclusive canonicalization and SHA-256 digests, and it derives the signature
 method from the key type. `SignDetached` and `SignEnveloping` cover the other signature placements.

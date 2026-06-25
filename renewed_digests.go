@@ -76,7 +76,7 @@ func buildRenewedDigestsV2(doc *etree.Document, sigEl *etree.Element, spec *Rene
 // the renewed digests are computed over the very manifest the signature covers, not a same-Id injected
 // one (INV-REF-IS-WHAT-APP-READS).
 func signedManifestElements(doc *etree.Document, sigEl *etree.Element) ([]*etree.Element, error) {
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return nil, err
 	}

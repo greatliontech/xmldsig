@@ -12,7 +12,7 @@ import (
 
 // buildCTSignature signs BES, then adds T (SignatureTimeStamp) and C (cert/revocation refs),
 // returning the signature ready for an X timestamp.
-func buildCTSignature(t *testing.T, tsa *testTSA) (*etree.Document, *etree.Element, *x509.CertPool) {
+func buildCTSignature(t *testing.T, tsa *testTSA) (*Document, *Element, *x509.CertPool) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -64,7 +64,7 @@ func TestXAdESXTimeStampCoversReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	cert := xadesChild(xadesChild(xadesChild(usp, "CompleteCertificateRefs"), "CertRefs"), "Cert")
 	dv := childElem(xadesChild(cert, "CertDigest"), NamespaceDS, elemDigestValue)
 	dv.SetText(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
@@ -86,7 +86,7 @@ func TestXAdESExtendXRefsOnly(t *testing.T) {
 	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly}); err != nil {
 		t.Fatal(err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	if xadesChild(usp, "RefsOnlyTimeStamp") == nil {
 		t.Fatal("RefsOnlyTimeStamp not emitted")
 	}
@@ -123,7 +123,7 @@ func TestXAdESRefsOnlyCoversReferences(t *testing.T) {
 	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly}); err != nil {
 		t.Fatal(err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	cert := xadesChild(xadesChild(xadesChild(usp, "CompleteCertificateRefs"), "CertRefs"), "Cert")
 	childElem(xadesChild(cert, "CertDigest"), NamespaceDS, elemDigestValue).
 		SetText(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
@@ -175,7 +175,7 @@ func TestXAdESExtendXSigAndRefsV2(t *testing.T) {
 	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	v2 := xadesChild(usp, "SigAndRefsTimeStampV2")
 	if v2 == nil || v2.NamespaceURI() != NamespaceXAdES141 {
 		t.Fatalf("expected a SigAndRefsTimeStampV2 in the v1.4.1 namespace, got %v", v2)
@@ -198,7 +198,7 @@ func TestXAdESXTimeStampV2CoversV2CertRefs(t *testing.T) {
 	// detected — this also proves the V2 covered set (not the V1 one) drives the imprint.
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs := addCompleteCertificateRefsV2(usp)
 	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend X V2: %v", err)
@@ -216,7 +216,7 @@ func TestXAdESXTimeStampV2CoversV2CertRefs(t *testing.T) {
 func TestXAdESExtendXRefsOnlyV2(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa)
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs := addCompleteCertificateRefsV2(usp)
 	if err := ExtendX(doc, sigEl, tsa, ExtendXOptions{XTimeStamp: XRefsOnly, UseV2: true}); err != nil {
 		t.Fatalf("extend X RefsOnly V2: %v", err)
@@ -254,7 +254,7 @@ func TestXAdESExtendCXV2RoundTrip(t *testing.T) {
 	}, ExtendCOptions{UseV2: true}); err != nil {
 		t.Fatalf("extend C V2: %v", err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	ccr2 := xadesChild(usp, "CompleteCertificateRefsV2")
 	if ccr2 == nil || ccr2.NamespaceURI() != NamespaceXAdES141 {
 		t.Fatalf("expected CompleteCertificateRefsV2 in the v1.4.1 namespace, got %v", ccr2)
@@ -291,7 +291,7 @@ func TestXAdESSigAndRefsTimeStampV2Distributed(t *testing.T) {
 	// imprint differs from the implicit one and validates only via the Include-driven path.
 	tsa := newTestTSA(t)
 	doc, sigEl, roots := buildCTSignature(t, tsa) // has SignatureTimeStamp + CompleteCertificateRefs + CompleteRevocationRefs
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	// Give two covered properties Ids (the V2 covered set includes CompleteRevocationRefs; add a V2
 	// cert refs and use the revocation refs as the second covered property).
 	certRefs := addCompleteCertificateRefsV2(usp)
@@ -308,7 +308,7 @@ func TestXAdESSigAndRefsTimeStampV2Distributed(t *testing.T) {
 	ts.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(AlgExcC14N))
 	enc := ts.CreateElement("xades:EncapsulatedTimeStamp")
 	usp.AddChild(ts)
-	implicit, err := sigAndRefsTimeStampInput(doc, sig, usp, ts, AlgExcC14N, nil, sigAndRefsV2Covered, defaultIDAttrs)
+	implicit, err := sigAndRefsTimeStampInput(etreeDoc(doc), sig, usp, ts, AlgExcC14N, nil, sigAndRefsV2Covered, defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestXAdESSigAndRefsTimeStampV2Distributed(t *testing.T) {
 	inc2.CreateAttr(attrURI, "#crr")
 	ts.InsertChildAt(0, inc1)
 	ts.InsertChildAt(0, inc2)
-	input, err := sigAndRefsTimeStampInput(doc, sig, usp, ts, AlgExcC14N, nil, sigAndRefsV2Covered, defaultIDAttrs)
+	input, err := sigAndRefsTimeStampInput(etreeDoc(doc), sig, usp, ts, AlgExcC14N, nil, sigAndRefsV2Covered, defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("distributed imprint: %v", err)
 	}

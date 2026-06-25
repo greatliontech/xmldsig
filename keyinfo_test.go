@@ -74,7 +74,7 @@ func TestParseKeyInfoContent(t *testing.T) {
 	  </X509Data>
 	</KeyInfo>`
 	doc := parseDoc(t, src)
-	ki, err := parseKeyInfo(doc.Root())
+	ki, err := parseKeyInfo(etreeEl(doc.Root()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestParseDSAKeyValue(t *testing.T) {
 		`<P>` + encodeCryptoBinary(priv.P) + `</P><Q>` + encodeCryptoBinary(priv.Q) + `</Q>` +
 		`<G>` + encodeCryptoBinary(priv.G) + `</G><Y>` + encodeCryptoBinary(priv.Y) + `</Y></DSAKeyValue>`
 	doc := parseDoc(t, src)
-	pub, err := parseDSAKeyValue(doc.Root())
+	pub, err := parseDSAKeyValue(etreeEl(doc.Root()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestVerifyDSAEndToEnd(t *testing.T) {
 	priv := dsaTestKey(t)
 	doc := parseDoc(t, `<doc><content>dsa signed</content></doc>`)
 
-	sig := doc.Root().CreateElement("ds:Signature")
+	sig := doc.Root().Etree().CreateElement("ds:Signature")
 	sig.CreateAttr("xmlns:ds", NamespaceDS)
 	si := sig.CreateElement("ds:SignedInfo")
 	si.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(AlgExcC14N))
@@ -225,14 +225,14 @@ func TestVerifyDSAEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := referenceDigestInput(parsedRef, doc, nil)
+	input, err := referenceDigestInput(parsedRef, etreeDoc(doc), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum, _ := digest(AlgSHA256, input)
 	childElem(ref, NamespaceDS, elemDigestValue).SetText(base64.StdEncoding.EncodeToString(sum))
 
-	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si}, AlgExcC14N, nil)
+	c14n, err := canonicalizeNodeSet(&nodeSet{doc: etreeDoc(doc), apex: si}, AlgExcC14N, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestVerifyDSAEndToEnd(t *testing.T) {
 	p := DefaultPolicy()
 	p.Signature[AlgDSASHA1] = true
 	v := &Verifier{Policy: p, TrustedKeys: []crypto.PublicKey{&priv.PublicKey}}
-	if _, err := v.Verify(doc, sig); err != nil {
+	if _, err := v.Verify(doc, wrapEl(sig)); err != nil {
 		t.Fatalf("end-to-end DSA verify failed: %v", err)
 	}
 }

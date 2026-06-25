@@ -29,7 +29,7 @@ func TestSignManifest(t *testing.T) {
 		t.Fatalf("want one Manifest-typed SignedInfo reference, got %d", len(sig.SignedInfo.References))
 	}
 	// A ds:Manifest with 2 inner references whose digests were computed.
-	objs := childElems(sigEl, NamespaceDS, elemObject)
+	objs := childElems(etreeEl(sigEl), NamespaceDS, elemObject)
 	if len(objs) != 1 {
 		t.Fatalf("want 1 ds:Object, got %d", len(objs))
 	}

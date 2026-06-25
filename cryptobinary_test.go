@@ -18,7 +18,7 @@ import (
 func parseKV(t *testing.T, inner string) *etree.Element {
 	t.Helper()
 	doc := parseDoc(t, `<w xmlns:ds="`+NamespaceDS+`" xmlns:dsig11="`+NamespaceDSig11+`">`+inner+`</w>`)
-	kids := doc.Root().ChildElements()
+	kids := doc.Root().Etree().ChildElements()
 	if len(kids) == 0 {
 		t.Fatal("no child element parsed")
 	}

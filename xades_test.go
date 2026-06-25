@@ -88,12 +88,11 @@ func TestXAdESBESRoundTrip(t *testing.T) {
 	t.Run("enveloping", func(t *testing.T) {
 		data := etree.NewElement("payload")
 		data.SetText("enveloped data")
-		sigEl, err := newSigner().SignEnveloping(data)
+		doc, err := newSigner().SignEnveloping(FromEtreeElement(data))
 		if err != nil {
 			t.Fatal(err)
 		}
-		doc := etree.NewDocument()
-		doc.SetRoot(sigEl)
+		sigEl := doc.Root()
 		if _, err := (&Verifier{Roots: roots}).VerifyXAdES(doc, sigEl); err != nil {
 			t.Fatalf("verify: %v", err)
 		}
@@ -187,7 +186,7 @@ func TestXAdESSignedPropertiesMustBeCovered(t *testing.T) {
 			// SignedProperties reference WITHOUT the SignedProperties Type — the only defect.
 			{URI: "#sp1", Transforms: []TransformSpec{{Algorithm: AlgExcC14N}}},
 		},
-		Objects: []*etree.Element{obj},
+		Objects: []*Element{FromEtreeElement(obj)},
 		Parent:  doc.Root(),
 	}
 	signer := &Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}} // plain signer, no XAdES augmentation
@@ -228,7 +227,7 @@ func TestXAdESTypedReferenceMustResolveToSignedProperties(t *testing.T) {
 			// A Type=SignedProperties reference that resolves to the DECOY, not realsp.
 			{URI: "#decoy", Type: XAdESSignedPropertiesType, Transforms: []TransformSpec{{Algorithm: AlgExcC14N}}},
 		},
-		Objects: []*etree.Element{obj},
+		Objects: []*Element{FromEtreeElement(obj)},
 		Parent:  doc.Root(),
 	}
 	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}}).Sign(doc, req)
@@ -267,7 +266,7 @@ func TestXAdESSigningCertBindingDetectsCertSwap(t *testing.T) {
 	}
 
 	// Swap the KeyInfo certificate to the same-key sibling.
-	ki := childElem(sigEl, NamespaceDS, elemKeyInfo)
+	ki := childElem(etreeEl(sigEl), NamespaceDS, elemKeyInfo)
 	xc := childElem(childElem(ki, NamespaceDS, "X509Data"), NamespaceDS, "X509Certificate")
 	xc.SetText(base64.StdEncoding.EncodeToString(certA2.Raw))
 
@@ -292,7 +291,7 @@ func TestXAdESTargetMustMatchSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	qp.CreateAttr("Target", "#somethingElse")
 	if _, err := (&Verifier{Roots: roots}).VerifyXAdES(doc, sigEl); err == nil {
 		t.Error("VerifyXAdES accepted a QualifyingProperties with a mismatched Target")
@@ -310,7 +309,7 @@ func TestXAdESSigningCertificateV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	// V1 form emits xades:SigningCertificate with IssuerSerial.
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	ssp := xadesChild(xadesChild(qp, "SignedProperties"), "SignedSignatureProperties")
 	if xadesChild(ssp, "SigningCertificate") == nil {
 		t.Error("V1 mode did not emit xades:SigningCertificate")

@@ -174,7 +174,7 @@ type Result struct {
 // docs/spec/security.md §1). Element is nil for the whole-document reference (URI="").
 type ValidatedReference struct {
 	Reference *Reference
-	Element   *etree.Element
+	Element   *Element
 }
 
 // policy returns the effective Policy: the caller's Policy with any UNSET field defaulted from
@@ -224,7 +224,11 @@ func (v *Verifier) idAttrs() []IDAttr {
 
 // FindSignatures returns every ds:Signature element in root's subtree (root included), in
 // document order.
-func FindSignatures(root *etree.Element) []*etree.Element {
+func FindSignatures(root *Element) []*Element {
+	return wrapEls(findSignatures(etreeEl(root)))
+}
+
+func findSignatures(root *etree.Element) []*etree.Element {
 	if root == nil {
 		return nil
 	}
@@ -252,14 +256,15 @@ func checkVerificationDocument(doc *etree.Document) error {
 }
 
 // VerifyDocument finds the single ds:Signature in doc and verifies it.
-func (v *Verifier) VerifyDocument(doc *etree.Document) (*Result, error) {
-	if err := checkVerificationDocument(doc); err != nil {
+func (v *Verifier) VerifyDocument(doc *Document) (*Result, error) {
+	edoc := etreeDoc(doc)
+	if err := checkVerificationDocument(edoc); err != nil {
 		return nil, err
 	}
-	sigs := FindSignatures(doc.Root())
+	sigs := findSignatures(edoc.Root())
 	switch len(sigs) {
 	case 1:
-		return v.Verify(doc, sigs[0])
+		return v.Verify(doc, wrapEl(sigs[0]))
 	case 0:
 		return nil, errors.New("xmldsig: no signature found")
 	default:
@@ -270,8 +275,8 @@ func (v *Verifier) VerifyDocument(doc *etree.Document) (*Result, error) {
 // Verify validates the ds:Signature element sigEl within doc: it enforces the algorithm
 // allow-list, validates every reference digest, binds the key to a trust anchor, and confirms
 // the signature over the canonicalized SignedInfo. All checks must pass.
-func (v *Verifier) Verify(doc *etree.Document, sigEl *etree.Element) (*Result, error) {
-	res, err := v.verify(doc, sigEl, nil)
+func (v *Verifier) Verify(doc *Document, sigEl *Element) (*Result, error) {
+	res, err := v.verify(etreeDoc(doc), etreeEl(sigEl), nil)
 	if err != nil {
 		return nil, err // verify may return a partial result on a chain-only failure; Verify never does
 	}
@@ -288,7 +293,7 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 		return nil, err
 	}
 	policy := v.policy()
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +412,7 @@ func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*V
 		if subtle.ConstantTimeCompare(sum, ref.DigestValue) != 1 {
 			return nil, fmt.Errorf("%w: reference %q", ErrDigestMismatch, ref.URI)
 		}
-		out = append(out, &ValidatedReference{Reference: ref, Element: v.resolvedElement(doc, ref)})
+		out = append(out, &ValidatedReference{Reference: ref, Element: wrapEl(v.resolvedElement(doc, ref))})
 	}
 	return out, nil
 }

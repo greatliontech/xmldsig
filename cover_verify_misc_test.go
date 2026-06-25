@@ -182,7 +182,7 @@ func TestVmcovVerifyHMACUnsupportedMethod(t *testing.T) {
 func vmcovParseX509Data(t *testing.T, inner string) (*X509Data, error) {
 	t.Helper()
 	doc := parseDoc(t, `<X509Data xmlns="`+NamespaceDS+`" xmlns:d11="`+NamespaceDSig11+`">`+inner+`</X509Data>`)
-	return parseX509Data(doc.Root())
+	return parseX509Data(etreeEl(doc.Root()))
 }
 
 func TestVmcovParseX509DataFailsClosed(t *testing.T) {
@@ -311,16 +311,16 @@ func TestVmcovResolvedElementResolveError(t *testing.T) {
 	// pick one of the colliding elements.
 	doc := parseDoc(t, `<doc><a Id="dup"/><b Id="dup"/></doc>`)
 	ref := &Reference{HasURI: true, URI: "#dup"}
-	if el := v.resolvedElement(doc, ref); el != nil {
+	if el := v.resolvedElement(etreeDoc(doc), ref); el != nil {
 		t.Fatalf("ambiguous (duplicate-id) reference resolved to %v, want nil", el)
 	}
 	// A same-document URI whose target ID does not exist: resolveID returns (nil, nil), and the
 	// function returns nil (no panic on the missing target).
-	if el := v.resolvedElement(doc, &Reference{HasURI: true, URI: "#no-such-id"}); el != nil {
+	if el := v.resolvedElement(etreeDoc(doc), &Reference{HasURI: true, URI: "#no-such-id"}); el != nil {
 		t.Fatalf("dangling same-document reference resolved to %v, want nil", el)
 	}
 	// Control: a non-same-document reference also yields nil via the first guard.
-	if el := v.resolvedElement(doc, &Reference{HasURI: true, URI: "https://example/x"}); el != nil {
+	if el := v.resolvedElement(etreeDoc(doc), &Reference{HasURI: true, URI: "https://example/x"}); el != nil {
 		t.Fatalf("external reference resolved to %v, want nil", el)
 	}
 }
@@ -374,7 +374,7 @@ func TestVmcovRefineExpiredLeafNoChain(t *testing.T) {
 		t.Fatal("test signature has no signing leaf")
 	}
 	v := &Verifier{} // Roots == nil ⇒ buildPastChain returns (nil, false)
-	if got := v.refineExpiredLeaf(doc, sigEl, sig, leaf); got != OutOfBoundsNoPOE {
+	if got := v.refineExpiredLeaf(etreeDoc(doc), etreeEl(sigEl), sig, leaf); got != OutOfBoundsNoPOE {
 		t.Fatalf("refineExpiredLeaf(no roots) = %s, want OUT_OF_BOUNDS_NO_POE", got)
 	}
 }
@@ -408,7 +408,7 @@ func TestVmcovSignatureValidationMaterialIncludesTSVD(t *testing.T) {
 	// signature stripped of its TimeStampValidationData would be brittle; instead assert that the TSA
 	// certificates (which live ONLY in TimeStampValidationData, never in KeyInfo/CertificateValues of
 	// the signer) appear in the returned union, proving lines 315-318 ran.
-	union, crls, ocsps := v.signatureValidationMaterial(sig, sigEl)
+	union, crls, ocsps := v.signatureValidationMaterial(sig, etreeEl(sigEl))
 	if !vmcovUnionContains(union, tsa.cert) || !vmcovUnionContains(union, tsa.caCert) {
 		t.Fatalf("TimeStampValidationData certificates not folded into the certificate union")
 	}
@@ -437,7 +437,7 @@ func TestVmcovBestSignatureTimeNoTSARoots(t *testing.T) {
 	doc, sigEl, _, _ := baselineSig(t, BaselineBT)
 	fixed := time.Unix(tNow, 0)
 	v := &Verifier{Now: func() time.Time { return fixed }} // TSARoots == nil
-	if got := v.bestSignatureTime(doc, sigEl); !got.Equal(fixed) {
+	if got := v.bestSignatureTime(etreeDoc(doc), etreeEl(sigEl)); !got.Equal(fixed) {
 		t.Fatalf("bestSignatureTime with no TSARoots = %v, want current time %v", got, fixed)
 	}
 }
@@ -449,7 +449,7 @@ func TestVmcovBestSignatureTimeUntrustedTimestamp(t *testing.T) {
 	fixed := time.Unix(tNow, 0)
 	otherTSA := newTestTSA(t) // a different, unrelated TSA root set
 	v := &Verifier{TSARoots: otherTSA.roots, Now: func() time.Time { return fixed }}
-	if got := v.bestSignatureTime(doc, sigEl); !got.Equal(fixed) {
+	if got := v.bestSignatureTime(etreeDoc(doc), etreeEl(sigEl)); !got.Equal(fixed) {
 		t.Fatalf("bestSignatureTime with an untrusted TSA token = %v, want current time %v", got, fixed)
 	}
 }
@@ -460,7 +460,7 @@ func TestVmcovBestSignatureTimeNoUnsignedProps(t *testing.T) {
 	doc, sigEl, _ := validBES(t)
 	fixed := time.Unix(tNow, 0)
 	v := &Verifier{TSARoots: x509.NewCertPool(), Now: func() time.Time { return fixed }}
-	if got := v.bestSignatureTime(doc, sigEl); !got.Equal(fixed) {
+	if got := v.bestSignatureTime(etreeDoc(doc), etreeEl(sigEl)); !got.Equal(fixed) {
 		t.Fatalf("bestSignatureTime on a BES (no UnsignedSignatureProperties) = %v, want %v", got, fixed)
 	}
 }
@@ -472,7 +472,7 @@ func TestVmcovBestSignatureTimeParseFailure(t *testing.T) {
 	bogus := etree.NewElement("ds:Signature") // no SignedInfo etc. ⇒ ParseSignature fails
 	fixed := time.Unix(tNow, 0)
 	v := &Verifier{TSARoots: x509.NewCertPool(), Now: func() time.Time { return fixed }}
-	if got := v.bestSignatureTime(doc, bogus); !got.Equal(fixed) {
+	if got := v.bestSignatureTime(etreeDoc(doc), bogus); !got.Equal(fixed) {
 		t.Fatalf("bestSignatureTime on an unparsable element = %v, want %v", got, fixed)
 	}
 }

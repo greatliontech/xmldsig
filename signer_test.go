@@ -21,9 +21,10 @@ import (
 // consistent and cryptographically valid: every reference digest recomputes to its stored
 // DigestValue, and the SignatureValue verifies over the canonicalized SignedInfo. It is the
 // core of what chunk 8 will do (minus trust/allowlist policy).
-func verifySig(t *testing.T, doc *etree.Document, sigEl *etree.Element, pub crypto.PublicKey) {
+func verifySig(t *testing.T, wdoc *Document, wsigEl *Element, pub crypto.PublicKey) {
 	t.Helper()
-	sig, err := ParseSignature(sigEl)
+	doc, sigEl := etreeDoc(wdoc), etreeEl(wsigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		t.Fatalf("parse produced signature: %v", err)
 	}
@@ -50,7 +51,7 @@ func verifySig(t *testing.T, doc *etree.Document, sigEl *etree.Element, pub cryp
 	}
 }
 
-func parseDoc(t *testing.T, src string) *etree.Document {
+func parseDoc(t *testing.T, src string) *Document {
 	t.Helper()
 	d, err := ParseString(src)
 	if err != nil {
@@ -80,7 +81,7 @@ func TestSignEnvelopedAllAlgorithms(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The signature is a child of the signed element.
-			if sigEl.Parent() != doc.Root() {
+			if etreeEl(sigEl).Parent() != etreeEl(doc.Root()) {
 				t.Error("enveloped signature is not a child of the target")
 			}
 			verifySig(t, doc, sigEl, kp.pub)
@@ -115,10 +116,10 @@ func TestSignEnvelopedTamperDetected(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Tamper with the signed content; the data-reference digest must no longer match.
-	doc.Root().FindElement("content").SetText("tampered")
+	doc.Root().Etree().FindElement("content").SetText("tampered")
 	sig, _ := ParseSignature(sigEl)
 	ref := sig.SignedInfo.References[0]
-	input, _ := referenceDigestInput(ref, doc, nil)
+	input, _ := referenceDigestInput(ref, etreeDoc(doc), nil)
 	sum, _ := digest(ref.DigestMethod, input)
 	if bytes.Equal(sum, ref.DigestValue) {
 		t.Error("digest still matched after tampering with signed content")
@@ -128,7 +129,7 @@ func TestSignEnvelopedTamperDetected(t *testing.T) {
 func TestSignEnvelopedTargetById(t *testing.T) {
 	kp := ecdsaKey(t, elliptic.P256())
 	doc := parseDoc(t, `<root><item Id="it1"><v>1</v></item><other>x</other></root>`)
-	target := doc.Root().FindElement("item")
+	target := wrapEl(doc.Root().Etree().FindElement("item"))
 	sigEl, err := (&Signer{Key: kp.priv}).SignEnveloped(doc, target)
 	if err != nil {
 		t.Fatal(err)
@@ -159,14 +160,13 @@ func TestSignEnveloping(t *testing.T) {
 	kp := ed25519Key(t)
 	data := etree.NewElement("payload")
 	data.SetText("enveloped data")
-	sigEl, err := (&Signer{Key: kp.priv}).SignEnveloping(data)
+	doc, err := (&Signer{Key: kp.priv}).SignEnveloping(FromEtreeElement(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The Signature is the root and contains the Object with the data.
-	doc := etree.NewDocument()
-	doc.SetRoot(sigEl)
-	if obj := sigEl.FindElement("Object/payload"); obj == nil || obj.Text() != "enveloped data" {
+	sigEl := doc.Root()
+	if obj := sigEl.Etree().FindElement("Object/payload"); obj == nil || obj.Text() != "enveloped data" {
 		t.Error("enveloping Object does not contain the data")
 	}
 	verifySig(t, doc, sigEl, kp.pub)

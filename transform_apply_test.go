@@ -10,7 +10,7 @@ import (
 // skipped), the base64 transform on both octet and node-set inputs, and the pipeline-shape guards.
 func TestApplyTransformFailClosedAndBase64(t *testing.T) {
 	doc := parseDoc(t, `<r><a>aGVsbG8=</a></r>`) // text is base64("hello")
-	ns := nodeData(&nodeSet{doc: doc, apex: doc.Root()})
+	ns := nodeData(&nodeSet{doc: etreeDoc(doc), apex: etreeDoc(doc).Root()})
 
 	// Fail-closed: XSLT, XPath, XPath Filter 2.0, and ANY unknown algorithm are refused.
 	for _, alg := range []AlgorithmID{AlgXSLT, AlgXPath, AlgXPathFilter2, AlgorithmID("urn:totally-bogus-transform")} {

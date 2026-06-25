@@ -84,7 +84,7 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	if v.TSARoots == nil {
 		return nil, false // without TSA trust anchors no timestamp is a trusted POE (§5.4)
 	}
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return nil, false
 	}
@@ -944,7 +944,7 @@ func (v *Verifier) validateArchival(doc *etree.Document, sigEl *etree.Element) *
 	// before the algorithm's sunset (the POE may be earlier than best-signature-time — e.g. an archive
 	// timestamp's — so §5.6 can recover where §5.5 could not).
 	if rep.SubIndication == CryptoConstraintsFailureNoPOE {
-		if sig, err := ParseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, ctx.poe.sig) == nil {
+		if sig, err := parseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, ctx.poe.sig) == nil {
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 		v.applyPostRecoverySAV(rep, sigEl, ctx.bestSig)

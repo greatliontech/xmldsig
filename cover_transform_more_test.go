@@ -12,7 +12,7 @@ import (
 // the uncovered branch is the loop running to exhaustion and returning nil.
 func TestTfcovAncestorSignatureNoAncestor(t *testing.T) {
 	doc := parseDoc(t, `<doc><inner><leaf/></inner></doc>`)
-	leaf := doc.Root().FindElement("inner/leaf")
+	leaf := doc.Etree().Root().FindElement("inner/leaf")
 	if leaf == nil {
 		t.Fatal("setup: leaf element not found")
 	}
@@ -30,7 +30,7 @@ func TestTfcovAncestorSignatureNoAncestor(t *testing.T) {
 	// Positive control: a properly-namespaced ds:Signature ancestor IS found, so the negative
 	// result above is not a false negative from a broken matcher.
 	sigDoc := parseDoc(t, `<ds:Signature xmlns:ds="`+NamespaceDS+`"><ds:Object><x/></ds:Object></ds:Signature>`)
-	x := sigDoc.Root().FindElement("Object/x")
+	x := sigDoc.Etree().Root().FindElement("Object/x")
 	if x == nil {
 		t.Fatal("setup: nested x element not found")
 	}
@@ -45,7 +45,7 @@ func TestTfcovAncestorSignatureNoAncestor(t *testing.T) {
 // would let an attacker strip a different subtree (or nothing) than the signature being verified.
 func TestTfcovTransformEnvelopedNotWithinSignature(t *testing.T) {
 	doc := parseDoc(t, `<doc><a>x</a></doc>`)
-	in := nodeData(&nodeSet{doc: doc, apex: doc.Root()})
+	in := nodeData(&nodeSet{doc: doc.Etree(), apex: doc.Etree().Root()})
 
 	// Transform element sitting outside any Signature.
 	transformEl := etree.NewElement("Transform")
@@ -82,7 +82,7 @@ func TestTfcovTransformCanonicalizeError(t *testing.T) {
 // skip, the whole-document (apex nil) walk over the root, and the rootless-document empty result.
 func TestTfcovStringValue(t *testing.T) {
 	doc := parseDoc(t, `<r>a<keep>b</keep><drop>c<deep>d</deep></drop>e</r>`)
-	root := doc.Root()
+	root := doc.Etree().Root()
 	dropEl := root.FindElement("drop")
 	if dropEl == nil {
 		t.Fatal("setup: drop element not found")
@@ -96,19 +96,19 @@ func TestTfcovStringValue(t *testing.T) {
 		{
 			// apex set, nothing excluded: full concatenation in document order.
 			name: "apex no exclusion",
-			ns:   &nodeSet{doc: doc, apex: root},
+			ns:   &nodeSet{doc: doc.Etree(), apex: root},
 			want: "abcde",
 		},
 		{
 			// apex set, the <drop> subtree (incl. its <deep> text) excluded: "c" and "d" vanish.
 			name: "apex excluded subtree",
-			ns:   &nodeSet{doc: doc, apex: root, excluded: map[*etree.Element]bool{dropEl: true}},
+			ns:   &nodeSet{doc: doc.Etree(), apex: root, excluded: map[*etree.Element]bool{dropEl: true}},
 			want: "abe",
 		},
 		{
 			// apex nil => walk the document root: same full text as the apex-root case.
 			name: "whole document apex nil",
-			ns:   &nodeSet{doc: doc, apex: nil},
+			ns:   &nodeSet{doc: doc.Etree(), apex: nil},
 			want: "abcde",
 		},
 		{

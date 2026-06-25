@@ -34,7 +34,7 @@ func TestArchiveTimeStampDistributed(t *testing.T) {
 	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties")
 	sts := xadesChildren(usp, "SignatureTimeStamp")
 	if len(sts) != 2 {
@@ -55,7 +55,7 @@ func TestArchiveTimeStampDistributed(t *testing.T) {
 	ats.CreateElement("ds:CanonicalizationMethod").CreateAttr(attrAlgorithm, string(AlgExcC14N))
 	enc := ats.CreateElement("xades:EncapsulatedTimeStamp")
 	usp.AddChild(ats)
-	implicit, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+	implicit, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestArchiveTimeStampDistributed(t *testing.T) {
 	inc1.CreateAttr(attrURI, "#p1")
 	ats.InsertChildAt(0, inc1)
 	ats.InsertChildAt(0, inc2)
-	input, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+	input, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("archiveTimeStampInput (distributed): %v", err)
 	}
@@ -113,7 +113,7 @@ func TestBuildLTAContextDistributedArchiveNoObjectPOE(t *testing.T) {
 	if err := ExtendT(doc, sigEl, tsa, ExtendTOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties")
 	xadesChildren(usp, "SignatureTimeStamp")[0].CreateAttr(attrID, "ts1")
 
@@ -129,7 +129,7 @@ func TestBuildLTAContextDistributedArchiveNoObjectPOE(t *testing.T) {
 	ats.InsertChildAt(0, inc)
 	enc := ats.CreateElement("xades:EncapsulatedTimeStamp")
 	usp.AddChild(ats)
-	input, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+	input, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestBuildLTAContextDistributedArchiveNoObjectPOE(t *testing.T) {
 	enc.SetText(base64.StdEncoding.EncodeToString(token))
 
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -172,7 +172,7 @@ func TestBuildLTAContextDistributedArchiveIncludedObjectPOE(t *testing.T) {
 	}
 	crlDER := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(revFuture, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crlDER}})
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties")
 	xadesChild(usp, "RevocationValues").CreateAttr(attrID, "rv1")
 
@@ -188,7 +188,7 @@ func TestBuildLTAContextDistributedArchiveIncludedObjectPOE(t *testing.T) {
 	ats.InsertChildAt(0, inc)
 	enc := ats.CreateElement("xades:EncapsulatedTimeStamp")
 	usp.AddChild(ats)
-	input, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+	input, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestBuildLTAContextDistributedArchiveIncludedObjectPOE(t *testing.T) {
 	enc.SetText(base64.StdEncoding.EncodeToString(token))
 
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -226,7 +226,7 @@ func TestArchiveTimeStampDistributedDanglingInclude(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ca
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	usp := ensureUnsignedSignatureProperties(qp)
 	ats := etree.NewElement("xadesv141:ArchiveTimeStamp")
 	ats.CreateAttr("xmlns:xadesv141", NamespaceXAdES141)
@@ -238,7 +238,7 @@ func TestArchiveTimeStampDistributedDanglingInclude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs); err == nil {
+	if _, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs); err == nil {
 		t.Error("an ArchiveTimeStamp Include referencing a missing element must error")
 	}
 }

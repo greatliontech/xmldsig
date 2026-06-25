@@ -15,7 +15,7 @@ func TestVerifyDocument(t *testing.T) {
 	v := &Verifier{Roots: rootsOf(ca)}
 
 	// No root element.
-	if _, err := v.VerifyDocument(etree.NewDocument()); err == nil || !strings.Contains(err.Error(), "no root") {
+	if _, err := v.VerifyDocument(wrapDoc(etree.NewDocument())); err == nil || !strings.Contains(err.Error(), "no root") {
 		t.Errorf("empty document: err = %v, want a 'no root element' error", err)
 	}
 
@@ -67,7 +67,7 @@ func TestXAdESEntryPointsRejectDirectEtreeOverLimit(t *testing.T) {
 	}
 }
 
-func overLimitDirectDocument() *etree.Document {
+func overLimitDirectDocument() *Document {
 	doc := etree.NewDocument()
 	root := etree.NewElement("a")
 	doc.SetRoot(root)
@@ -77,10 +77,10 @@ func overLimitDirectDocument() *etree.Document {
 		cur.AddChild(next)
 		cur = next
 	}
-	return doc
+	return wrapDoc(doc)
 }
 
-func overLimitXAdESDocument() (*etree.Document, *etree.Element) {
+func overLimitXAdESDocument() (*Document, *Element) {
 	doc := etree.NewDocument()
 	root := etree.NewElement("doc")
 	root.CreateAttr("xmlns:ds", NamespaceDS)
@@ -98,5 +98,5 @@ func overLimitXAdESDocument() (*etree.Document, *etree.Element) {
 		cur.AddChild(next)
 		cur = next
 	}
-	return doc, sigEl
+	return wrapDoc(doc), wrapEl(sigEl)
 }

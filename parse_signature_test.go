@@ -3,8 +3,6 @@ package xmldsig
 import (
 	"bytes"
 	"testing"
-
-	"github.com/beevik/etree"
 )
 
 // A representative enveloped signature: exclusive c14n with a PrefixList, RSA-SHA256, one
@@ -40,7 +38,7 @@ const sampleSignature = `<doc>
   </ds:Signature>
 </doc>`
 
-func mustParse(t *testing.T, src string) *etree.Document {
+func mustParse(t *testing.T, src string) *Document {
 	t.Helper()
 	d, err := ParseString(src)
 	if err != nil {
@@ -49,12 +47,12 @@ func mustParse(t *testing.T, src string) *etree.Document {
 	return d
 }
 
-func findSignatureEl(root *etree.Element) *etree.Element {
-	if nsLocal(root, NamespaceDS, elemSignature) {
+func findSignatureEl(root *Element) *Element {
+	if nsLocal(root.Etree(), NamespaceDS, elemSignature) {
 		return root
 	}
-	for _, c := range root.ChildElements() {
-		if r := findSignatureEl(c); r != nil {
+	for _, c := range root.Etree().ChildElements() {
+		if r := findSignatureEl(wrapEl(c)); r != nil {
 			return r
 		}
 	}

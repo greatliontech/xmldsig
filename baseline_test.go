@@ -5,13 +5,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/beevik/etree"
 )
 
 // baselineSig builds a XAdES signature augmented up to the given baseline level, returning the
 // document, the signature element, the CA roots, and the TSA roots.
-func baselineSig(t *testing.T, level BaselineLevel) (*etree.Document, *etree.Element, *x509.CertPool, *x509.CertPool) {
+func baselineSig(t *testing.T, level BaselineLevel) (*Document, *Element, *x509.CertPool, *x509.CertPool) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -83,7 +81,7 @@ func TestCheckBaselineCumulative(t *testing.T) {
 		}
 	}
 	_, sigBLTAWithoutTSVD, _, _ := baselineSig(t, BaselineBLTA)
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigBLTAWithoutTSVD), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigBLTAWithoutTSVD)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	for _, tsvd := range childElems(usp, NamespaceXAdES141, "TimeStampValidationData") {
 		usp.RemoveChild(tsvd)
 	}
@@ -96,7 +94,7 @@ func TestCheckBaselineForbidsLegacyForms(t *testing.T) {
 	// A V1 form (here SigningCertificate, replaced by SigningCertificateV2 in baseline signatures) is
 	// "shall not be present" at every baseline level.
 	_, sigEl, _, _ := baselineSig(t, BaselineBB)
-	ssp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "SignedProperties"), "SignedSignatureProperties")
+	ssp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "SignedProperties"), "SignedSignatureProperties")
 	ssp.CreateElement("xades:SigningCertificate")
 	for _, l := range []BaselineLevel{BaselineBB, BaselineBT, BaselineBLT, BaselineBLTA} {
 		if err := CheckBaseline(sigEl, l); err == nil {
@@ -109,7 +107,7 @@ func TestCheckBaselineForbidsRefsAtBLT(t *testing.T) {
 	// CompleteCertificateRefsV2 is allowed at B-B/B-T ("*") but "shall not be present" at B-LT/B-LTA
 	// (the baseline B-LT/B-LTA model embeds values, not references).
 	_, sigEl, _, _ := baselineSig(t, BaselineBLT)
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	usp.CreateElement("xades:CompleteCertificateRefsV2")
 	if err := CheckBaseline(sigEl, BaselineBT); err != nil {
 		t.Errorf("CompleteCertificateRefsV2 is allowed at B-T: %v", err)
@@ -122,7 +120,7 @@ func TestCheckBaselineForbidsRefsAtBLT(t *testing.T) {
 func TestCheckBaselineForbidsV132ArchiveTimeStamp(t *testing.T) {
 	// The v1.3.2 ArchiveTimeStamp is forbidden; only the v1.4.1 form is the baseline archive timestamp.
 	_, sigEl, _, _ := baselineSig(t, BaselineBLTA)
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	bad := usp.CreateElement("xades:ArchiveTimeStamp") // xades: → v1.3.2 namespace
 	bad.CreateAttr("xmlns:xades", NamespaceXAdES)
 	if err := CheckBaseline(sigEl, BaselineBLTA); err == nil {
@@ -133,7 +131,7 @@ func TestCheckBaselineForbidsV132ArchiveTimeStamp(t *testing.T) {
 func TestCheckBaselineMissingSigningCertV2(t *testing.T) {
 	// Removing the (mandatory) SigningCertificateV2 breaks conformance at every level.
 	_, sigEl, _, _ := baselineSig(t, BaselineBB)
-	ssp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "SignedProperties"), "SignedSignatureProperties")
+	ssp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "SignedProperties"), "SignedSignatureProperties")
 	ssp.RemoveChild(xadesChild(ssp, "SigningCertificateV2"))
 	if err := CheckBaseline(sigEl, BaselineBB); err == nil {
 		t.Error("a signature without SigningCertificateV2 must not conform to B-B")
@@ -159,7 +157,7 @@ func TestCheckBaselineNotXAdES(t *testing.T) {
 func TestCheckBaselineExactlyOne(t *testing.T) {
 	// SigningCertificateV2 has cardinality 1 (exactly one): a second instance violates conformance.
 	_, sigEl, _, _ := baselineSig(t, BaselineBB)
-	ssp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "SignedProperties"), "SignedSignatureProperties")
+	ssp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "SignedProperties"), "SignedSignatureProperties")
 	ssp.CreateElement("xades:SigningCertificateV2")
 	if err := CheckBaseline(sigEl, BaselineBB); err == nil {
 		t.Error("two SigningCertificateV2 (cardinality 1) must not conform to B-B")
@@ -169,7 +167,7 @@ func TestCheckBaselineExactlyOne(t *testing.T) {
 func TestCheckBaselineAccumulatesViolations(t *testing.T) {
 	// CheckBaseline reports every violation, not just the first.
 	_, sigEl, _, _ := baselineSig(t, BaselineBB)
-	ssp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "SignedProperties"), "SignedSignatureProperties")
+	ssp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "SignedProperties"), "SignedSignatureProperties")
 	ssp.CreateElement("xades:SigningCertificate")       // forbidden V1 form
 	ssp.CreateElement("xades:SignatureProductionPlace") // forbidden V1 form
 	err := CheckBaseline(sigEl, BaselineBB)

@@ -173,7 +173,11 @@ var baselineRules = []baselineRule{
 // established by the §5.6 LTA validation process — nor the deep content requirements that other
 // validation steps already enforce (e.g. the
 // SigningCertificateV2 binding).
-func CheckBaseline(sigEl *etree.Element, level BaselineLevel) error {
+func CheckBaseline(sigEl *Element, level BaselineLevel) error {
+	return checkBaseline(etreeEl(sigEl), level)
+}
+
+func checkBaseline(sigEl *etree.Element, level BaselineLevel) error {
 	if level < BaselineBB || level > BaselineBLTA {
 		return fmt.Errorf("xmldsig: invalid baseline level %d", int(level))
 	}
@@ -204,20 +208,24 @@ func CheckBaseline(sigEl *etree.Element, level BaselineLevel) error {
 // DetectBaseline returns the highest baseline level sigEl's signature conforms to, or ok=false when
 // it is not a XAdES signature or meets no level. B-T, B-LT, and B-LTA are distinguished by their
 // hard-required SignatureTimeStamp, validation-value containers, and v1.4.1 ArchiveTimeStamp.
-func DetectBaseline(sigEl *etree.Element) (BaselineLevel, bool) {
+func DetectBaseline(sigEl *Element) (BaselineLevel, bool) {
+	return detectBaseline(etreeEl(sigEl))
+}
+
+func detectBaseline(sigEl *etree.Element) (BaselineLevel, bool) {
 	if _, ok := countBaselineElements(sigEl); !ok {
 		return 0, false
 	}
-	if CheckBaseline(sigEl, BaselineBLTA) == nil {
+	if checkBaseline(sigEl, BaselineBLTA) == nil {
 		return BaselineBLTA, true
 	}
-	if CheckBaseline(sigEl, BaselineBLT) == nil {
+	if checkBaseline(sigEl, BaselineBLT) == nil {
 		return BaselineBLT, true
 	}
-	if CheckBaseline(sigEl, BaselineBT) == nil {
+	if checkBaseline(sigEl, BaselineBT) == nil {
 		return BaselineBT, true
 	}
-	if CheckBaseline(sigEl, BaselineBB) == nil {
+	if checkBaseline(sigEl, BaselineBB) == nil {
 		return BaselineBB, true
 	}
 	return 0, false

@@ -9,7 +9,7 @@ import (
 )
 
 // ltSigner produces a BES signature plus the material needed to extend it to B-LT.
-func ltSigner(t *testing.T) (doc *etree.Document, sigEl *etree.Element, roots *x509.CertPool, ca *x509.Certificate, crlDER, ocspDER []byte, leaf *x509.Certificate) {
+func ltSigner(t *testing.T) (doc *Document, sigEl *Element, roots *x509.CertPool, ca *x509.Certificate, crlDER, ocspDER []byte, leaf *x509.Certificate) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -78,9 +78,9 @@ func TestXAdESExtendLTRejectsMalformedBuildInput(t *testing.T) {
 	}
 }
 
-func ltUSP(t *testing.T, sigEl *etree.Element) *etree.Element {
+func ltUSP(t *testing.T, sigEl *Element) *etree.Element {
 	t.Helper()
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	if usp == nil {
 		t.Fatal("no UnsignedSignatureProperties")
 	}
@@ -110,7 +110,7 @@ func TestXAdESRefValueConsistency(t *testing.T) {
 	// INV-XADES-REF-VALUE-MATCH: a C reference and the embedded value that share an identity must
 	// have matching digests. Build a consistent C + B-LT signature, then make each kind of
 	// (timestamp-pinnable) reference digest disagree with its embedded value and confirm rejection.
-	build := func() (*etree.Document, *etree.Element, *x509.CertPool) {
+	build := func() (*Document, *Element, *x509.CertPool) {
 		doc, sigEl, roots, ca, crlDER, ocspDER, _ := ltSigner(t)
 		material := func() (certs []*x509.Certificate, crls, ocsps [][]byte) {
 			return []*x509.Certificate{ca}, [][]byte{crlDER}, [][]byte{ocspDER}

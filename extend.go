@@ -127,20 +127,21 @@ func extendQP(sigEl *etree.Element) (*etree.Element, error) {
 // ExtendT raises the XAdES signature sigEl in doc to B-T: a SignatureTimeStamp over the canonicalized
 // ds:SignatureValue, stamped by tsa. The signature must already be XAdES; the document is mutated in
 // place.
-func ExtendT(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts ExtendTOptions) error {
-	qp, err := extendQP(sigEl)
+func ExtendT(doc *Document, sigEl *Element, tsa TSAClient, opts ExtendTOptions) error {
+	esig := etreeEl(sigEl)
+	qp, err := extendQP(esig)
 	if err != nil {
 		return err
 	}
-	return extendT(doc, sigEl, qp, extendConfig{
+	return extendT(etreeDoc(doc), esig, qp, extendConfig{
 		TSA: tsa, Canonicalization: opts.Canonicalization, ImprintDigest: opts.ImprintDigest, Context: opts.Context,
 	})
 }
 
 // ExtendC raises the XAdES signature sigEl to XAdES-C: CompleteCertificateRefs and
 // CompleteRevocationRefs built from refs. The document is mutated in place.
-func ExtendC(doc *etree.Document, sigEl *etree.Element, refs *CompleteRefs, opts ExtendCOptions) error {
-	qp, err := extendQP(sigEl)
+func ExtendC(doc *Document, sigEl *Element, refs *CompleteRefs, opts ExtendCOptions) error {
+	qp, err := extendQP(etreeEl(sigEl))
 	if err != nil {
 		return err
 	}
@@ -150,12 +151,13 @@ func ExtendC(doc *etree.Document, sigEl *etree.Element, refs *CompleteRefs, opts
 // ExtendX raises the XAdES signature sigEl in doc to XAdES-X: a SigAndRefsTimeStamp (default) or
 // RefsOnlyTimeStamp, stamped by tsa. ExtendC must have run first (it timestamps the references). The
 // document is mutated in place.
-func ExtendX(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts ExtendXOptions) error {
-	qp, err := extendQP(sigEl)
+func ExtendX(doc *Document, sigEl *Element, tsa TSAClient, opts ExtendXOptions) error {
+	esig := etreeEl(sigEl)
+	qp, err := extendQP(esig)
 	if err != nil {
 		return err
 	}
-	return extendX(doc, sigEl, qp, extendConfig{
+	return extendX(etreeDoc(doc), esig, qp, extendConfig{
 		TSA: tsa, XTimeStamp: opts.XTimeStamp, UseV2: opts.UseV2,
 		Canonicalization: opts.Canonicalization, ImprintDigest: opts.ImprintDigest, Context: opts.Context,
 	})
@@ -164,8 +166,9 @@ func ExtendX(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts Exte
 // ExtendLT raises the XAdES signature sigEl to B-LT: the validation-data VALUES (CertificateValues,
 // RevocationValues) in data embedded so the signature is self-contained. The document is mutated in
 // place.
-func ExtendLT(doc *etree.Document, sigEl *etree.Element, data *ValidationData) error {
-	qp, err := extendQP(sigEl)
+func ExtendLT(doc *Document, sigEl *Element, data *ValidationData) error {
+	_ = doc // the B-LT values are embedded in the signature; no document-level work
+	qp, err := extendQP(etreeEl(sigEl))
 	if err != nil {
 		return err
 	}
@@ -174,12 +177,13 @@ func ExtendLT(doc *etree.Document, sigEl *etree.Element, data *ValidationData) e
 
 // ExtendLTA raises the XAdES signature sigEl in doc to B-LTA: an archive timestamp over the whole
 // signature, stamped by tsa. Repeatable for timestamp renewal. The document is mutated in place.
-func ExtendLTA(doc *etree.Document, sigEl *etree.Element, tsa TSAClient, opts ExtendLTAOptions) error {
-	qp, err := extendQP(sigEl)
+func ExtendLTA(doc *Document, sigEl *Element, tsa TSAClient, opts ExtendLTAOptions) error {
+	esig := etreeEl(sigEl)
+	qp, err := extendQP(esig)
 	if err != nil {
 		return err
 	}
-	return extendLTA(doc, sigEl, qp, extendConfig{
+	return extendLTA(etreeDoc(doc), esig, qp, extendConfig{
 		TSA: tsa, TimeStampValidationData: opts.TimeStampValidationData, RenewManifestDigests: opts.RenewManifestDigests,
 		Canonicalization: opts.Canonicalization, ImprintDigest: opts.ImprintDigest, Context: opts.Context,
 	})
@@ -190,7 +194,7 @@ func extendT(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig) e
 	if opts.TSA == nil {
 		return errors.New("xmldsig: ExtendT requires a non-nil TSA client")
 	}
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return err
 	}
@@ -222,7 +226,7 @@ func addDataObjectTimeStamps(doc *etree.Document, sigEl *etree.Element, cfg conf
 	if cfg.tsa == nil {
 		return errors.New("xmldsig: DataObjectTimeStamps require a TSA client (Signer.TSA)")
 	}
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return err
 	}

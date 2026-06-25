@@ -109,28 +109,45 @@ downgrade, transform abuse).
 
 ## 5. Public API shape (informative, refined per chunk)
 
+**Tree representation boundary (decided).** The public API speaks opaque `*xmldsig.Document` /
+`*xmldsig.Element` wrappers, never the `beevik/etree` types directly, so consumers are not coupled
+to that dependency in their own code. The library still uses etree internally as its working tree;
+each public entry point unwraps at the boundary and wraps results. etree appears in the public API
+*only* on a small, clearly-labelled interop seam — `FromEtree` / `FromEtreeElement` (wrap) and
+`(*Document).Etree()` / `(*Element).Etree()` (unwrap) — the escape hatch for callers that build or
+inspect the tree with etree directly. The verified-node-identity contract is preserved through the
+wrapper: `ValidatedReference.Element` wraps the exact digested node and `Etree()` returns it
+(INV-REF-IS-WHAT-APP-READS).
+
 ```
 package xmldsig
 
 // Canonicalization
 type Canonicalizer interface {
-    Canonicalize(nodes ...*etree.Element) ([]byte, error)
+    Canonicalize(nodes ...*etree.Element) ([]byte, error)   // internal working type; not a public entry point
     Algorithm() AlgorithmID
 }
 
+// Opaque tree wrappers + the etree interop seam (the only place etree appears publicly)
+type Document struct{ /* wraps *etree.Document */ }
+type Element  struct{ /* wraps *etree.Element  */ }
+func Parse(data []byte, opts ...ParseOption) (*Document, error)
+func FromEtree(*etree.Document) *Document; func (d *Document) Etree() *etree.Document
+func FromEtreeElement(*etree.Element) *Element; func (e *Element) Etree() *etree.Element
+
 // Signing
 type Signer struct { /* key, cert chain, c14n, digest+sig algs, packaging, xades opts */ }
-func (s *Signer) Sign(doc *etree.Document, opts ...Option) error
+func (s *Signer) SignEnveloped(doc *Document, target *Element) (*Element, error)
 
 // Verifying — two surfaces over the same trust core:
 //   Verify*   → (*Result, error)        boolean/error contract (XML-DSig + XAdES)
 //   Validate* → *ValidationReport        EN 319 102-1 three-valued PASSED/FAILED/INDETERMINATE
 type Verifier struct { /* trust roots, allowed algorithms, time source, revocation policy */ }
-func (v *Verifier) Verify(doc *etree.Document) (*Result, error)
+func (v *Verifier) Verify(doc *Document, sigEl *Element) (*Result, error)
 
 // One Validate entry point selects the EN 319 102-1 process (§5.3 / §5.5 / §5.6) via an argument,
 // rather than three near-identical methods:
-func (v *Verifier) Validate(doc *etree.Document, sigEl *etree.Element, process ValidationProcess) *ValidationReport
+func (v *Verifier) Validate(doc *Document, sigEl *Element, process ValidationProcess) *ValidationReport
 // ValidationProcess: ProcessBasic (§5.3) ⊂ ProcessWithTime (§5.5) ⊂ ProcessArchival (§5.6)
 ```
 

@@ -11,7 +11,7 @@ func TestResolveID(t *testing.T) {
 	  <b xml:id="two">B</b>
 	  <c ref="three">C</c>
 	</root>`)
-	root := doc.Root()
+	root := doc.Etree().Root()
 
 	if el, err := resolveID(root, "one", nil); err != nil || el == nil || el.Tag != "a" {
 		t.Errorf("resolve one: el=%v err=%v", el, err)
@@ -33,7 +33,7 @@ func TestResolveIDDuplicateIsHardError(t *testing.T) {
 	// Two elements sharing an Id is a signature-wrapping vector and must fail closed
 	// (INV-DUP-ID-REJECTED).
 	doc := mustParse(t, `<root><signed Id="dup">real</signed><evil Id="dup">injected</evil></root>`)
-	_, err := resolveID(doc.Root(), "dup", nil)
+	_, err := resolveID(etreeEl(doc.Root()), "dup", nil)
 	if err == nil {
 		t.Fatal("expected error for duplicate id")
 	}
@@ -42,7 +42,7 @@ func TestResolveIDDuplicateIsHardError(t *testing.T) {
 	}
 	// A duplicate across the Id / xml:id attribute kinds also collides.
 	doc2 := mustParse(t, `<root><a Id="dup"/><b xml:id="dup"/></root>`)
-	if _, err := resolveID(doc2.Root(), "dup", nil); err == nil {
+	if _, err := resolveID(etreeEl(doc2.Root()), "dup", nil); err == nil {
 		t.Error("expected error for Id/xml:id duplicate")
 	}
 }
@@ -51,11 +51,11 @@ func TestResolveIDCustomAttrs(t *testing.T) {
 	// A caller may register additional ID attribute names (e.g. SAML's "ID").
 	doc := mustParse(t, `<Assertion ID="a1"/>`)
 	attrs := []IDAttr{{"", "ID"}}
-	if el, err := resolveID(doc.Root(), "a1", attrs); err != nil || el == nil {
+	if el, err := resolveID(etreeEl(doc.Root()), "a1", attrs); err != nil || el == nil {
 		t.Errorf("custom ID attr: el=%v err=%v", el, err)
 	}
 	// Without registering it, "ID" is not recognized.
-	if el, _ := resolveID(doc.Root(), "a1", nil); el != nil {
+	if el, _ := resolveID(etreeEl(doc.Root()), "a1", nil); el != nil {
 		t.Error("default attrs should not match uppercase ID")
 	}
 }

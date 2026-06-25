@@ -175,7 +175,7 @@ func excludeAllSignatures(in *dataObject) (*dataObject, error) {
 		root = ns.doc.Root()
 	}
 	out := ns
-	for _, sig := range FindSignatures(root) {
+	for _, sig := range findSignatures(root) {
 		out = out.withExcluded(sig) // the idiom's membership predicate: every ds:Signature subtree
 	}
 	return nodeData(out), nil

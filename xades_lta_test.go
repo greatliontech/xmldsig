@@ -14,7 +14,7 @@ import (
 
 // ltaSigner produces a B-T signature (SignatureTimeStamp present) ready to extend to B-LTA, plus
 // the TSA and the material for TimeStampValidationData.
-func ltaSigner(t *testing.T) (doc *etree.Document, sigEl *etree.Element, roots *x509.CertPool, tsa *testTSA, ca, leaf *x509.Certificate, crlDER, ocspDER []byte) {
+func ltaSigner(t *testing.T) (doc *Document, sigEl *Element, roots *x509.CertPool, tsa *testTSA, ca, leaf *x509.Certificate, crlDER, ocspDER []byte) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -50,7 +50,7 @@ func TestXAdESExtendLTARoundTrip(t *testing.T) {
 
 	// The archive timestamp covers ds:KeyInfo (step 4) — make sure the signature actually has one,
 	// so that branch is exercised.
-	if childElem(sigEl, NamespaceDS, elemKeyInfo) == nil {
+	if childElem(etreeEl(sigEl), NamespaceDS, elemKeyInfo) == nil {
 		t.Fatal("test signature has no KeyInfo; the ArchiveTimeStamp KeyInfo step would be untested")
 	}
 	if _, err := (&Verifier{Roots: roots}).Verify(doc, sigEl); err != nil {
@@ -85,15 +85,15 @@ func TestArchiveTimeStampInputComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	usp := ensureUnsignedSignatureProperties(qp)
-	input, err := archiveTimeStampInput(doc, sig, qp, usp, nil, AlgExcC14N, nil, defaultIDAttrs)
+	input, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, nil, AlgExcC14N, nil, defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, ref := range sig.SignedInfo.References { // step 3
-		oct, err := referenceDigestInput(ref, doc, defaultIDAttrs)
+		oct, err := referenceDigestInput(ref, etreeDoc(doc), defaultIDAttrs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +104,7 @@ func TestArchiveTimeStampInputComposition(t *testing.T) {
 
 	// Step 4 must contribute SignedInfo, then SignatureValue, then KeyInfo — pin both presence and
 	// relative order by asserting their canonicalized octets appear at strictly increasing offsets.
-	keyInfo := childElem(sigEl, NamespaceDS, elemKeyInfo)
+	keyInfo := childElem(etreeEl(sigEl), NamespaceDS, elemKeyInfo)
 	step4 := []struct {
 		name string
 		el   *etree.Element
@@ -114,7 +114,7 @@ func TestArchiveTimeStampInputComposition(t *testing.T) {
 		if s.el == nil {
 			t.Fatalf("%s absent in fixture; cannot pin its coverage", s.name)
 		}
-		c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: s.el}, AlgExcC14N, nil)
+		c, err := canonicalizeNodeSet(&nodeSet{doc: etreeDoc(doc), apex: s.el}, AlgExcC14N, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +139,7 @@ func TestXAdESArchiveTimeStampImprintMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).
+	ensureUnsignedSignatureProperties(findQualifyingProperties(etreeEl(sigEl))).
 		AddChild(buildArchiveTimeStamp(AlgExcC14N, token))
 
 	if _, err := (&Verifier{Roots: roots}).Verify(doc, sigEl); err != nil {
@@ -209,7 +209,7 @@ func TestXAdESArchiveTimeStampCoversObject(t *testing.T) {
 	// unreferenced ds:Object after the archive timestamp must break it (core verify is unaffected,
 	// since the object is not referenced by ds:SignedInfo).
 	doc, sigEl, roots, tsa, _, _, _, _ := ltaSigner(t)
-	obj := sigEl.CreateElement("ds:Object")
+	obj := etreeEl(sigEl).CreateElement("ds:Object")
 	obj.CreateAttr(attrID, "extra-obj")
 	obj.SetText("original payload")
 

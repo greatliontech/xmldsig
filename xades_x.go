@@ -119,7 +119,7 @@ func extendX(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig) e
 	if opts.TSA == nil {
 		return errors.New("xmldsig: ExtendX requires a non-nil TSA client")
 	}
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return err
 	}

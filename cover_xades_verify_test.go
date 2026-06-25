@@ -171,7 +171,7 @@ func xvcovParsedSig(t *testing.T) (*Result, *etree.Document, *x509.CertPool) {
 	if err != nil {
 		t.Fatalf("core verify: %v", err)
 	}
-	return res, doc, roots
+	return res, etreeDoc(doc), roots
 }
 
 // TestXvcovVerifyDataObjectTimeStampInputError covers verifyDataObjectTimeStamp's first error branch:
@@ -263,7 +263,7 @@ func TestXvcovSigAndRefsTimeStampInputSignatureValueError(t *testing.T) {
 	usp := etree.NewElement("xades:UnsignedSignatureProperties")
 	usp.CreateAttr("xmlns:xades", NamespaceXAdES)
 	// &Signature{} has a nil SigValueEl.
-	_, err := sigAndRefsTimeStampInput(doc, &Signature{}, usp, nil, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
+	_, err := sigAndRefsTimeStampInput(etreeDoc(doc), &Signature{}, usp, nil, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
 	if err == nil {
 		t.Fatal("sigAndRefsTimeStampInput accepted a signature with no SignatureValue element")
 	}
@@ -279,7 +279,7 @@ func TestXvcovSigAndRefsTimeStampInputCollectError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 
 	// A SigAndRefsTimeStamp whose Include URI is not a same-document #id reference: the distributed
 	// collection path (collectTimestampedProps) errors on objectReferenceTarget.
@@ -288,7 +288,7 @@ func TestXvcovSigAndRefsTimeStampInputCollectError(t *testing.T) {
 	inc.CreateAttr(attrURI, "not-a-fragment")
 	usp.AddChild(ts)
 
-	_, err = sigAndRefsTimeStampInput(doc, sig, usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
+	_, err = sigAndRefsTimeStampInput(etreeDoc(doc), sig, usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
 	if err == nil {
 		t.Fatal("sigAndRefsTimeStampInput accepted a malformed X-timestamp Include URI")
 	}
@@ -304,7 +304,7 @@ func TestXvcovCollectTimestampedPropsIncludeErrors(t *testing.T) {
 	t.Run("bad Include URI", func(t *testing.T) {
 		ts := xvcovNSBind(etree.NewElement("xades:SigAndRefsTimeStamp"))
 		ts.CreateElement("xades:Include").CreateAttr(attrURI, "no-hash")
-		_, err := collectTimestampedProps(doc, usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
+		_, err := collectTimestampedProps(etreeDoc(doc), usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
 		if err == nil {
 			t.Fatal("collectTimestampedProps accepted a non-#id Include URI")
 		}
@@ -319,7 +319,7 @@ func TestXvcovCollectTimestampedPropsIncludeErrors(t *testing.T) {
 		ts := xvcovNSBind(etree.NewElement("xades:SigAndRefsTimeStamp"))
 		// Well-formed #id, but nothing in the document carries that Id.
 		ts.CreateElement("xades:Include").CreateAttr(attrURI, "#missing")
-		_, err := collectTimestampedProps(doc, usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
+		_, err := collectTimestampedProps(etreeDoc(doc), usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
 		if err == nil {
 			t.Fatal("collectTimestampedProps accepted an Include that resolves to no element")
 		}
@@ -334,7 +334,7 @@ func TestXvcovCollectTimestampedPropsIncludeErrors(t *testing.T) {
 func TestXvcovCollectTimestampedPropsIncludeResolves(t *testing.T) {
 	tsa := newTestTSA(t)
 	doc, sigEl, _ := buildCTSignature(t, tsa)
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	crr := xadesChild(usp, "CompleteRevocationRefs")
 	if crr == nil {
 		t.Fatal("expected CompleteRevocationRefs in the C signature")
@@ -345,7 +345,7 @@ func TestXvcovCollectTimestampedPropsIncludeResolves(t *testing.T) {
 	ts.CreateElement("xades:Include").CreateAttr(attrURI, "#xvcovCrr")
 	usp.AddChild(ts)
 
-	out, err := collectTimestampedProps(doc, usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
+	out, err := collectTimestampedProps(etreeDoc(doc), usp, ts, AlgC14N10, nil, sigAndRefsCovered, defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("collectTimestampedProps with a resolvable Include: %v", err)
 	}

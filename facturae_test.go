@@ -48,11 +48,11 @@ func TestFacturaeProfileVerification(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Confirm the Facturae shape was emitted: C14N 1.0 SignedInfo + V1 SigningCertificate + EPES.
-		si := childElem(childElem(sigEl, NamespaceDS, elemSignedInfo), NamespaceDS, elemCanonicalizationMethod)
+		si := childElem(childElem(etreeEl(sigEl), NamespaceDS, elemSignedInfo), NamespaceDS, elemCanonicalizationMethod)
 		if got := si.SelectAttrValue(attrAlgorithm, ""); got != string(AlgC14N10) {
 			t.Errorf("SignedInfo c14n = %q, want Canonical XML 1.0", got)
 		}
-		qp := findQualifyingProperties(sigEl)
+		qp := findQualifyingProperties(etreeEl(sigEl))
 		ssp := xadesChild(xadesChild(qp, "SignedProperties"), "SignedSignatureProperties")
 		if xadesChild(ssp, "SigningCertificate") == nil {
 			t.Error("expected legacy V1 xades:SigningCertificate")

@@ -6,22 +6,21 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/beevik/etree"
 )
 
 // addCounterSignatureTyped gives parentSigEl's SignatureValue an Id (if absent) and appends a
 // countersignature — a ds:Signature whose single reference (with the given refType) digests that
 // SignatureValue — inside a new xades:CounterSignature property in the parent's USP.
-func addCounterSignatureTyped(t *testing.T, doc *etree.Document, parentSigEl *etree.Element, cert *x509.Certificate, key *rsa.PrivateKey, refType string) *etree.Element {
+func addCounterSignatureTyped(t *testing.T, doc *Document, parentSigEl *Element, cert *x509.Certificate, key *rsa.PrivateKey, refType string) *Element {
 	t.Helper()
-	sv := childElem(parentSigEl, NamespaceDS, elemSignatureValue)
+	parentEt := etreeEl(parentSigEl)
+	sv := childElem(parentEt, NamespaceDS, elemSignatureValue)
 	id := sv.SelectAttrValue(attrID, "")
 	if id == "" {
-		id = "sigval-" + parentSigEl.SelectAttrValue(attrID, "p")
+		id = "sigval-" + parentEt.SelectAttrValue(attrID, "p")
 		sv.CreateAttr(attrID, id)
 	}
-	usp := ensureUnsignedSignatureProperties(findQualifyingProperties(parentSigEl))
+	usp := ensureUnsignedSignatureProperties(findQualifyingProperties(parentEt))
 	cs := usp.CreateElement("xades:CounterSignature")
 	counter, err := (&Signer{Key: key, Certs: []*x509.Certificate{cert}}).Sign(doc, &Request{
 		References: []RefSpec{{
@@ -29,7 +28,7 @@ func addCounterSignatureTyped(t *testing.T, doc *etree.Document, parentSigEl *et
 			Type:       refType,
 			Transforms: []TransformSpec{{Algorithm: AlgExcC14N}},
 		}},
-		Parent: cs,
+		Parent: wrapEl(cs),
 	})
 	if err != nil {
 		t.Fatalf("countersign: %v", err)
@@ -37,11 +36,11 @@ func addCounterSignatureTyped(t *testing.T, doc *etree.Document, parentSigEl *et
 	return counter
 }
 
-func addCounterSignature(t *testing.T, doc *etree.Document, parentSigEl *etree.Element, cert *x509.Certificate, key *rsa.PrivateKey) *etree.Element {
+func addCounterSignature(t *testing.T, doc *Document, parentSigEl *Element, cert *x509.Certificate, key *rsa.PrivateKey) *Element {
 	return addCounterSignatureTyped(t, doc, parentSigEl, cert, key, XAdESCounterSignatureType)
 }
 
-func counterSignedDoc(t *testing.T) (*etree.Document, *etree.Element, *etree.Element, *x509.CertPool, *x509.Certificate, *rsa.PrivateKey) {
+func counterSignedDoc(t *testing.T) (*Document, *Element, *Element, *x509.CertPool, *x509.Certificate, *rsa.PrivateKey) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -65,7 +64,7 @@ func TestCounterSignatureVerify(t *testing.T) {
 		t.Error("expected a verified countersignature with a signing certificate")
 	}
 	// Discovery + bulk verification agree.
-	if els := CounterSignatureElements(parent); len(els) != 1 || els[0] != counter {
+	if els := CounterSignatureElements(parent); len(els) != 1 || etreeEl(els[0]) != etreeEl(counter) {
 		t.Errorf("CounterSignatureElements: got %d, want the one countersignature", len(els))
 	}
 	all := v.VerifyCounterSignatures(doc, parent)
@@ -81,16 +80,16 @@ func TestCounterSignatureBindingRejectsWrongParent(t *testing.T) {
 	leaf, leafKey := testLeaf(t, ca, caKey)
 	doc := parseDoc(t, `<doc><a Id="a">x</a><b Id="b">y</b></doc>`)
 	signer := &Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{SigningTime: time.Unix(gSts, 0)}}
-	parentA, err := signer.SignEnveloped(doc, doc.Root().SelectElement("a"))
+	parentA, err := signer.SignEnveloped(doc, wrapEl(doc.Etree().Root().SelectElement("a")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	parentA.CreateAttr(attrID, "A")
-	parentB, err := signer.SignEnveloped(doc, doc.Root().SelectElement("b"))
+	etreeEl(parentA).CreateAttr(attrID, "A")
+	parentB, err := signer.SignEnveloped(doc, wrapEl(doc.Etree().Root().SelectElement("b")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	parentB.CreateAttr(attrID, "B")
+	etreeEl(parentB).CreateAttr(attrID, "B")
 	counter := addCounterSignature(t, doc, parentA, leaf, leafKey)
 	v := &Verifier{Roots: rootsOf(ca)}
 	if _, err := v.VerifyCounterSignature(doc, parentA, counter); err != nil {
@@ -191,7 +190,7 @@ func TestCounterSignatureMalformedParentRejected(t *testing.T) {
 	// A parent carrying two ds:SignatureValue elements is a wrapping shape; the binding rejects it
 	// rather than silently picking one.
 	doc, parent, counter, roots, _, _ := counterSignedDoc(t)
-	extra := parent.CreateElement("ds:SignatureValue")
+	extra := etreeEl(parent).CreateElement("ds:SignatureValue")
 	extra.SetText("AAAA")
 	if _, err := (&Verifier{Roots: roots}).VerifyCounterSignature(doc, parent, counter); err == nil {
 		t.Error("a parent with two SignatureValue elements must be rejected")
@@ -202,7 +201,7 @@ func TestCounterSignatureTamperedParentBreaks(t *testing.T) {
 	// The countersignature attests to the parent's SignatureValue, so tampering with it breaks the
 	// countersignature's digest.
 	doc, parent, counter, roots, _, _ := counterSignedDoc(t)
-	sv := childElem(parent, NamespaceDS, elemSignatureValue)
+	sv := childElem(etreeEl(parent), NamespaceDS, elemSignatureValue)
 	sv.SetText(sv.Text() + "AA") // corrupt the countersigned octets
 	if _, err := (&Verifier{Roots: roots}).VerifyCounterSignature(doc, parent, counter); err == nil {
 		t.Error("a tampered parent SignatureValue must break the countersignature")

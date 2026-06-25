@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beevik/etree"
 	"golang.org/x/crypto/ocsp"
 )
 
@@ -27,7 +26,7 @@ const (
 // signBLTA builds a B-B signature with leaf, then optionally adds a SignatureTimeStamp (gSts != 0), an
 // embedded CRL (crl != nil), and an ArchiveTimeStamp (gAts != 0), in that document order. The single
 // TSA's clock is moved between the T and LTA extensions so both timestamps chain to the same root.
-func signBLTA(t *testing.T, leaf *x509.Certificate, leafKey *rsa.PrivateKey, tsa *testTSA, gStsU int64, crl []byte, gAtsU int64) (*etree.Document, *etree.Element) {
+func signBLTA(t *testing.T, leaf *x509.Certificate, leafKey *rsa.PrivateKey, tsa *testTSA, gStsU int64, crl []byte, gAtsU int64) (*Document, *Element) {
 	t.Helper()
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
 	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{}}).SignEnveloped(doc, doc.Root())
@@ -91,7 +90,7 @@ func TestLTAPOEExtraction(t *testing.T) {
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}
 
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -166,7 +165,7 @@ func TestLTANotYetValid(t *testing.T) {
 // signBLTA3 builds a 3-certificate-chain (root → intermediate → leaf, both leaf and intermediate
 // expired by tNow) B-T + B-LT signature, embedding the intermediate and fresh non-revoking CRLs for
 // both. With archive=true it also adds an ArchiveTimeStamp (which covers the embedded intermediate).
-func signBLTA3(t *testing.T, archive bool, gStsU int64) (*etree.Document, *etree.Element, *x509.CertPool, *x509.CertPool) {
+func signBLTA3(t *testing.T, archive bool, gStsU int64) (*Document, *Element, *x509.CertPool, *x509.CertPool) {
 	t.Helper()
 	root, rootKey := testCA(t)
 	inter, interKey := issuedCert(t, "LTA Inter", 70, true, root, rootKey, time.Unix(leafNB, 0), time.Unix(leafNA, 0))
@@ -1011,7 +1010,7 @@ func TestLTAStep5cRecoversExpiredTSACert(t *testing.T) {
 		t.Fatalf("extend LTA (archive 2): %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -1038,7 +1037,7 @@ func TestLTAArchiveTimestampRejectsRevokedTSAFromValidationData(t *testing.T) {
 	}
 
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsa.roots, Now: fixedNow(verifierNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -1080,7 +1079,7 @@ func TestLTAStep5cLateCoverDoesNotRecover(t *testing.T) {
 		t.Fatalf("extend LTA (archive 2): %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -1116,7 +1115,7 @@ func TestLTAExpiredTSANotRecoveredWithoutPOE(t *testing.T) {
 		t.Fatalf("extend LTA: %v", err)
 	}
 	v := &Verifier{Roots: rootsOf(signCA), TSARoots: tsaRoots, Now: fixedNow(verifierNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}
@@ -1152,7 +1151,7 @@ func TestLTAExternalRevocationInPOESet(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, CRLs: []*x509.RevocationList{extParsed}, Now: fixedNow(tNow)}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContext(etreeDoc(doc), etreeEl(sigEl))
 	if !ok {
 		t.Fatal("buildLTAContext: not ok")
 	}

@@ -20,7 +20,7 @@ func TestParseNormalizesLineEndingsInComments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := c.Canonicalize(doc.Root())
+		out, err := c.Canonicalize(etreeEl(doc.Root()))
 		if err != nil {
 			t.Fatal(err)
 		}

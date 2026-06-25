@@ -1,8 +1,6 @@
 package xmldsig
 
 import (
-	"github.com/beevik/etree"
-
 	"github.com/greatliontech/xmldsig/internal/xmltree"
 )
 
@@ -71,7 +69,7 @@ func WithLimits(maxDepth, maxNodes int) ParseOption {
 	}
 }
 
-// Parse reads XML into an etree.Document with the corrections the W3C canonicalization input
+// Parse reads XML into a Document with the corrections the W3C canonicalization input
 // model requires but encoding/xml (and thus a plain etree parse) omits:
 //
 //   - XML 1.0 §2.11 end-of-line normalization over the WHOLE document — including comments and
@@ -85,11 +83,19 @@ func WithLimits(maxDepth, maxNodes int) ParseOption {
 // Documents that will be signed or verified MUST be parsed with this function. A tree parsed
 // with etree directly canonicalizes differently from conformant implementations and yields
 // non-interoperable or failing signatures.
-func Parse(data []byte, opts ...ParseOption) (*etree.Document, error) {
-	return xmltree.Parse(data, resolveParseConfig(opts).xmltreeOptions()...)
+func Parse(data []byte, opts ...ParseOption) (*Document, error) {
+	doc, err := xmltree.Parse(data, resolveParseConfig(opts).xmltreeOptions()...)
+	if err != nil {
+		return nil, err
+	}
+	return wrapDoc(doc), nil
 }
 
 // ParseString is Parse for a string.
-func ParseString(s string, opts ...ParseOption) (*etree.Document, error) {
-	return xmltree.ParseString(s, resolveParseConfig(opts).xmltreeOptions()...)
+func ParseString(s string, opts ...ParseOption) (*Document, error) {
+	doc, err := xmltree.ParseString(s, resolveParseConfig(opts).xmltreeOptions()...)
+	if err != nil {
+		return nil, err
+	}
+	return wrapDoc(doc), nil
 }

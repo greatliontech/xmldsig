@@ -84,7 +84,7 @@ func TestParseEntryPoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse(valid) error: %v", err)
 	}
-	if doc.Root() == nil || doc.Root().Tag != "root" {
+	if doc.Root() == nil || doc.Root().Tag() != "root" {
 		t.Fatalf("Parse(valid) root = %v, want <root>", doc.Root())
 	}
 	if _, err := Parse([]byte(`<root><child></root>`)); err == nil {

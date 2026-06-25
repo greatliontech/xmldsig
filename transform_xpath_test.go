@@ -30,11 +30,11 @@ func canonMinusSignaturesOracle(t *testing.T, src string) []byte {
 	t.Helper()
 	doc := parseDoc(t, src)
 	for _, sig := range FindSignatures(doc.Root()) {
-		if p := sig.Parent(); p != nil {
-			p.RemoveChild(sig)
+		if p := sig.Etree().Parent(); p != nil {
+			p.RemoveChild(sig.Etree())
 		}
 	}
-	octets, err := canonicalizeNodeSet(&nodeSet{doc: doc, withComments: false}, AlgC14N10, nil)
+	octets, err := canonicalizeNodeSet(&nodeSet{doc: etreeDoc(doc), withComments: false}, AlgC14N10, nil)
 	if err != nil {
 		t.Fatalf("oracle canonicalize %q: %v", src, err)
 	}
@@ -71,7 +71,7 @@ func TestXPathIdiomFaithfulnessCorpus(t *testing.T) {
 		oracle := canonMinusSignaturesOracle(t, src)
 		for _, id := range idioms {
 			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: id.alg, El: id.el()}}}
-			got, err := referenceDigestInput(ref, parseDoc(t, src), defaultIDAttrs)
+			got, err := referenceDigestInput(ref, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
 			if err != nil {
 				t.Errorf("%s on %q: %v", id.name, src, err)
 				continue
@@ -102,7 +102,7 @@ func FuzzXPathIdiomRecognizers(f *testing.F) {
 		oracle := canonMinusSignaturesOracle(t, src)
 		check := func(alg AlgorithmID, el *etree.Element, recognized bool) {
 			ref := &Reference{HasURI: true, URI: "", DigestMethod: AlgSHA256, Transforms: []Transform{{Algorithm: alg, El: el}}}
-			got, err := referenceDigestInput(ref, parseDoc(t, src), defaultIDAttrs)
+			got, err := referenceDigestInput(ref, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
 			if recognized {
 				if err != nil {
 					t.Fatalf("recognized expr %q but transform errored: %v", expr, err)
@@ -156,11 +156,11 @@ func TestXPathFilter2EquivalentToXPathIdiom(t *testing.T) {
 		El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
 	}}}
 
-	f2, err := referenceDigestInput(filter2Ref, parseDoc(t, src), defaultIDAttrs)
+	f2, err := referenceDigestInput(filter2Ref, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("filter2 chain: %v", err)
 	}
-	xp, err := referenceDigestInput(xpathRef, parseDoc(t, src), defaultIDAttrs)
+	xp, err := referenceDigestInput(xpathRef, etreeDoc(parseDoc(t, src)), defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("xpath chain: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestXPathIdiomChainEquivalence(t *testing.T) {
 	}
 
 	// octets over the as-signed [enveloped, c14n] chain.
-	base, err := referenceDigestInput(ref, doc, defaultIDAttrs)
+	base, err := referenceDigestInput(ref, etreeDoc(doc), defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("base chain: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestXPathIdiomChainEquivalence(t *testing.T) {
 		Algorithm: AlgXPath,
 		El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
 	})
-	withXPath, err := referenceDigestInput(ref, doc, defaultIDAttrs)
+	withXPath, err := referenceDigestInput(ref, etreeDoc(doc), defaultIDAttrs)
 	if err != nil {
 		t.Fatalf("xpath chain: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestXPathIdiomExcludesAllSignatures(t *testing.T) {
 			El:        xpathTransformEl("ds", NamespaceDS, "not(ancestor-or-self::ds:Signature)"),
 		}},
 	}
-	octets, err := referenceDigestInput(ref, doc, defaultIDAttrs)
+	octets, err := referenceDigestInput(ref, etreeDoc(doc), defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}

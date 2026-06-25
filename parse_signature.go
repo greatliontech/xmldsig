@@ -68,7 +68,11 @@ func parseInclusiveNamespaces(parent *etree.Element) []string {
 
 // ParseSignature parses a ds:Signature element into a typed Signature. The element's prefix is
 // irrelevant; membership in the ds namespace is checked by resolved URI.
-func ParseSignature(el *etree.Element) (*Signature, error) {
+func ParseSignature(el *Element) (*Signature, error) {
+	return parseSignature(etreeEl(el))
+}
+
+func parseSignature(el *etree.Element) (*Signature, error) {
 	if !nsLocal(el, NamespaceDS, elemSignature) {
 		return nil, fmt.Errorf("xmldsig: element is not a %s Signature", NamespaceDS)
 	}

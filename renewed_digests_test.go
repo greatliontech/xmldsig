@@ -25,7 +25,7 @@ func TestRenewedDigestsV2(t *testing.T) {
 		t.Fatalf("extend LTA + renew: %v", err)
 	}
 
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	rd := xadesChild(usp, "RenewedDigestsV2")
 	if rd == nil || rd.NamespaceURI() != NamespaceXAdES141 {
 		t.Fatalf("RenewedDigestsV2 not emitted in v1.4.1 namespace: %v", rd)
@@ -36,7 +36,7 @@ func TestRenewedDigestsV2(t *testing.T) {
 	}
 
 	// The first NewSDODigestValue is SHA-512 over d1's processed octets.
-	manis, err := signedManifestElements(doc, sigEl)
+	manis, err := signedManifestElements(etreeDoc(doc), etreeEl(sigEl))
 	if err != nil || len(manis) != 1 {
 		t.Fatalf("signedManifestElements: %v (%d)", err, len(manis))
 	}
@@ -45,7 +45,7 @@ func TestRenewedDigestsV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := referenceDigestInput(innerRef, doc, defaultIDAttrs)
+	data, err := referenceDigestInput(innerRef, etreeDoc(doc), defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestRenewedDigestsV2(t *testing.T) {
 	}
 	// OriginalRefDigest is SHA-512 over the canonicalized manifest ds:Reference element (not the SDO
 	// octets, and not the whole manifest) — pin the exact octets so a swap/wrong-element regression fails.
-	c14nRef, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: innerRefEl}, AlgExcC14N, nil)
+	c14nRef, err := canonicalizeNodeSet(&nodeSet{doc: etreeDoc(doc), apex: innerRefEl}, AlgExcC14N, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

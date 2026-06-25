@@ -94,7 +94,7 @@ func TestXlcovParseEncapsulatedRevocationRejectsMalformed(t *testing.T) {
 // that matches an embedded value by identity but whose digest disagrees must be rejected
 // (INV-XADES-REF-VALUE-MATCH). Built end-to-end so the matchers see real identifiers.
 func TestXlcovValidateRefValueConsistencyMismatch(t *testing.T) {
-	build := func() (*etree.Document, *etree.Element, *x509.CertPool) {
+	build := func() (*Document, *Element, *x509.CertPool) {
 		doc, sigEl, roots, ca, crlDER, ocspDER, _ := ltSigner(t)
 		c := []*x509.Certificate{ca}
 		cr := [][]byte{crlDER}
@@ -362,7 +362,7 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	usp := ensureUnsignedSignatureProperties(qp)
 
 	t.Run("unparsable include uri", func(t *testing.T) {
@@ -375,7 +375,7 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 		ats.CreateElement("xades:Include").CreateAttr(attrURI, "no-hash-prefix")
 		usp.AddChild(ats)
 		defer usp.RemoveChild(ats)
-		_, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+		_, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
 		if err == nil {
 			t.Fatal("an Include URI without a #id must fail the imprint computation")
 		}
@@ -390,7 +390,7 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 		// this guard — which falls through to the "resolves to no element" guard (resolveID returns a
 		// nil target on the dup error), still fail-closed but reporting a DIFFERENT, security-relevant-
 		// ly weaker cause — is detected rather than masked by that downstream guard.
-		root := doc.Root()
+		root := doc.Etree().Root()
 		dupA := root.CreateElement("dupholder")
 		dupA.CreateAttr(attrID, "xlcov-dup-id")
 		dupB := root.CreateElement("dupholder")
@@ -403,7 +403,7 @@ func TestXlcovArchiveTimeStampInputIncludeErrors(t *testing.T) {
 		ats.CreateElement("xades:Include").CreateAttr(attrURI, "#xlcov-dup-id")
 		usp.AddChild(ats)
 		defer usp.RemoveChild(ats)
-		_, err := archiveTimeStampInput(doc, sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
+		_, err := archiveTimeStampInput(etreeDoc(doc), sig, qp, usp, ats, AlgExcC14N, nil, defaultIDAttrs)
 		if err == nil {
 			t.Fatal("an Include resolving to multiple elements must fail the imprint computation")
 		}

@@ -52,7 +52,7 @@ func TestValidateCryptoFailureDominatesChain(t *testing.T) {
 	// untrusted-chain INDETERMINATE. A signature with BOTH a bad SignatureValue and untrusted roots
 	// must read TOTAL-FAILED/SIG_CRYPTO_FAILURE, not INDETERMINATE/NO_CERTIFICATE_CHAIN_FOUND.
 	doc, sigEl, _ := validBES(t)
-	sv := childElem(sigEl, NamespaceDS, elemSignatureValue)
+	sv := childElem(etreeEl(sigEl), NamespaceDS, elemSignatureValue)
 	raw, err := decodeBase64(sv.Text())
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestValidateExpiredIntermediateIsChainFailure(t *testing.T) {
 }
 
 // validBES builds a verifiable B-B XAdES signature and its trust roots.
-func validBES(t *testing.T) (*etree.Document, *etree.Element, *x509.CertPool) {
+func validBES(t *testing.T) (*Document, *Element, *x509.CertPool) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -160,21 +160,21 @@ func TestValidateSignatureSubIndications(t *testing.T) {
 		name    string
 		roots   func(def *x509.CertPool) *x509.CertPool
 		policy  *Policy
-		tamper  func(t *testing.T, doc *etree.Document, sigEl *etree.Element)
+		tamper  func(t *testing.T, doc *Document, sigEl *Element)
 		wantInd Indication
 		wantSub SubIndication
 	}{
 		{
 			name: "HASH_FAILURE — signed content altered",
-			tamper: func(t *testing.T, doc *etree.Document, sigEl *etree.Element) {
-				doc.FindElement("//content").SetText("tampered")
+			tamper: func(t *testing.T, doc *Document, sigEl *Element) {
+				etreeDoc(doc).FindElement("//content").SetText("tampered")
 			},
 			wantInd: Failed, wantSub: HashFailure,
 		},
 		{
 			name: "SIG_CRYPTO_FAILURE — SignatureValue altered",
-			tamper: func(t *testing.T, doc *etree.Document, sigEl *etree.Element) {
-				sv := childElem(sigEl, NamespaceDS, elemSignatureValue)
+			tamper: func(t *testing.T, doc *Document, sigEl *Element) {
+				sv := childElem(etreeEl(sigEl), NamespaceDS, elemSignatureValue)
 				raw, err := decodeBase64(sv.Text())
 				if err != nil {
 					t.Fatal(err)
@@ -191,9 +191,9 @@ func TestValidateSignatureSubIndications(t *testing.T) {
 		},
 		{
 			name: "NO_SIGNING_CERTIFICATE_FOUND — KeyInfo removed",
-			tamper: func(t *testing.T, doc *etree.Document, sigEl *etree.Element) {
-				ki := childElem(sigEl, NamespaceDS, elemKeyInfo)
-				sigEl.RemoveChild(ki)
+			tamper: func(t *testing.T, doc *Document, sigEl *Element) {
+				ki := childElem(etreeEl(sigEl), NamespaceDS, elemKeyInfo)
+				etreeEl(sigEl).RemoveChild(ki)
 			},
 			wantInd: Indeterminate, wantSub: NoSigningCertificateFound,
 		},
@@ -204,8 +204,8 @@ func TestValidateSignatureSubIndications(t *testing.T) {
 		},
 		{
 			name: "SIG_CONSTRAINTS_FAILURE — QualifyingProperties Target altered",
-			tamper: func(t *testing.T, doc *etree.Document, sigEl *etree.Element) {
-				findQualifyingProperties(sigEl).CreateAttr(attrTarget, "#wrong")
+			tamper: func(t *testing.T, doc *Document, sigEl *Element) {
+				findQualifyingProperties(etreeEl(sigEl)).CreateAttr(attrTarget, "#wrong")
 			},
 			wantInd: Indeterminate, wantSub: SigConstraintsFailure,
 		},
@@ -248,7 +248,7 @@ func TestValidateSignatureTimestampSurfacesIndeterminate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).
+	ensureUnsignedSignatureProperties(findQualifyingProperties(etreeEl(sigEl))).
 		AddChild(buildXAdESTimeStamp("SignatureTimeStamp", nil, AlgExcC14N, token))
 
 	rep := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).Validate(doc, sigEl, ProcessBasic)
@@ -273,7 +273,7 @@ func TestValidateSignatureFormatFailure(t *testing.T) {
 	// A structurally invalid element does not parse as a Signature.
 	bad := etree.NewDocument()
 	badEl := bad.CreateElement("notASignature")
-	if rep := (&Verifier{Roots: roots}).Validate(bad, badEl, ProcessBasic); rep.Indication != Failed || rep.SubIndication != FormatFailure {
+	if rep := (&Verifier{Roots: roots}).Validate(wrapDoc(bad), wrapEl(badEl), ProcessBasic); rep.Indication != Failed || rep.SubIndication != FormatFailure {
 		t.Errorf("malformed element: got %s/%s, want TOTAL-FAILED/FORMAT_FAILURE", rep.Indication, rep.SubIndication)
 	}
 }

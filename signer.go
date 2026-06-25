@@ -72,11 +72,21 @@ type TransformSpec struct {
 
 // Request fully describes a signature for the general Sign entry point.
 type Request struct {
-	Id         string           // ds:Signature/@Id (optional)
-	References []RefSpec        // at least one
-	Objects    []*etree.Element // ds:Object payloads to embed (e.g. enveloping data, XAdES props)
-	Manifests  []ManifestSpec   // signed ds:Manifest objects (each indirectly signed via a Manifest reference)
-	Parent     *etree.Element   // element to append the Signature to; nil => document root
+	Id         string         // ds:Signature/@Id (optional)
+	References []RefSpec      // at least one
+	Objects    []*Element     // ds:Object payloads to embed (e.g. enveloping data, XAdES props)
+	Manifests  []ManifestSpec // signed ds:Manifest objects (each indirectly signed via a Manifest reference)
+	Parent     *Element       // element to append the Signature to; nil => document root
+}
+
+// signRequest is the internal, etree-typed twin of Request the signing builders operate on; the
+// public Sign translates Request into it at the boundary.
+type signRequest struct {
+	id         string
+	references []RefSpec
+	objects    []*etree.Element
+	manifests  []ManifestSpec
+	parent     *etree.Element
 }
 
 // ManifestSpec describes a ds:Manifest to embed and sign indirectly: the signer builds a
@@ -209,25 +219,41 @@ func defaultSignatureMethod(key crypto.PrivateKey) (AlgorithmID, error) {
 // Sign builds a ds:Signature for req, appends it under req.Parent (or the document root),
 // fills every reference digest and the signature value, and returns the Signature element.
 // The document is mutated in place; serialize it to emit the signed XML.
-func (s *Signer) Sign(doc *etree.Document, req *Request) (*etree.Element, error) {
+func (s *Signer) Sign(doc *Document, req *Request) (*Element, error) {
+	el, err := s.sign(etreeDoc(doc), &signRequest{
+		id:         req.Id,
+		references: req.References,
+		objects:    etreeEls(req.Objects),
+		manifests:  req.Manifests,
+		parent:     etreeEl(req.Parent),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wrapEl(el), nil
+}
+
+// sign is the etree-level core of Sign, reused by the SignEnveloped/SignDetached/SignEnveloping and
+// CounterSign convenience entry points.
+func (s *Signer) sign(doc *etree.Document, req *signRequest) (*etree.Element, error) {
 	cfg, err := s.config()
 	if err != nil {
 		return nil, err
 	}
-	if len(req.References) == 0 && len(req.Manifests) == 0 {
+	if len(req.references) == 0 && len(req.manifests) == 0 {
 		return nil, errors.New("xmldsig: request has no references")
 	}
 	if cfg.xades != nil {
-		// Augment a copy so the caller's Request is never mutated (it stays reusable).
+		// Augment a copy so the caller's request is never mutated (it stays reusable).
 		working := *req
-		working.References = append([]RefSpec(nil), req.References...)
-		working.Objects = append([]*etree.Element(nil), req.Objects...)
+		working.references = append([]RefSpec(nil), req.references...)
+		working.objects = append([]*etree.Element(nil), req.objects...)
 		if err := augmentRequestForXAdES(cfg, &working); err != nil {
 			return nil, err
 		}
 		req = &working
 	}
-	parent := req.Parent
+	parent := req.parent
 	if parent == nil {
 		parent = doc.Root()
 		if parent == nil {
@@ -251,14 +277,15 @@ func (s *Signer) Sign(doc *etree.Document, req *Request) (*etree.Element, error)
 // Signature. Adding a second whole-document enveloped signature afterwards therefore changes
 // the first signature's digest input and invalidates it. For multiple signatures, sign
 // distinct elements by Id or use detached signatures.
-func (s *Signer) SignEnveloped(doc *etree.Document, target *etree.Element) (*etree.Element, error) {
+func (s *Signer) SignEnveloped(doc *Document, target *Element) (*Element, error) {
 	cfg, err := s.config()
 	if err != nil {
 		return nil, err
 	}
+	edoc, etarget := etreeDoc(doc), etreeEl(target)
 	uri := ""
-	if target != doc.Root() {
-		id := target.SelectAttrValue(attrID, "")
+	if etarget != edoc.Root() {
+		id := etarget.SelectAttrValue(attrID, "")
 		if id == "" {
 			return nil, errors.New("xmldsig: enveloped target needs an Id, or sign the document root with URI=\"\"")
 		}
@@ -272,13 +299,17 @@ func (s *Signer) SignEnveloped(doc *etree.Document, target *etree.Element) (*etr
 		},
 		DigestMethod: cfg.digestMethod,
 	}
-	return s.Sign(doc, &Request{References: []RefSpec{ref}, Parent: target})
+	el, err := s.sign(edoc, &signRequest{references: []RefSpec{ref}, parent: etarget})
+	if err != nil {
+		return nil, err
+	}
+	return wrapEl(el), nil
 }
 
 // SignDetached signs the given references (typically same-document "#id" siblings) and places
 // the Signature at the document root. Each reference defaults to the signer's canonicalization
 // transform and digest method when unset.
-func (s *Signer) SignDetached(doc *etree.Document, refs ...RefSpec) (*etree.Element, error) {
+func (s *Signer) SignDetached(doc *Document, refs ...RefSpec) (*Element, error) {
 	cfg, err := s.config()
 	if err != nil {
 		return nil, err
@@ -294,12 +325,18 @@ func (s *Signer) SignDetached(doc *etree.Document, refs ...RefSpec) (*etree.Elem
 			refs[i].Transforms = []TransformSpec{{Algorithm: cfg.canonicalization, InclusivePrefixes: cfg.inclusivePrefixes}}
 		}
 	}
-	return s.Sign(doc, &Request{References: refs, Parent: doc.Root()})
+	edoc := etreeDoc(doc)
+	el, err := s.sign(edoc, &signRequest{references: refs, parent: edoc.Root()})
+	if err != nil {
+		return nil, err
+	}
+	return wrapEl(el), nil
 }
 
-// SignEnveloping wraps data in a ds:Object inside a new enveloping Signature (the Signature is
-// the root), signs the Object, and returns the Signature element.
-func (s *Signer) SignEnveloping(data *etree.Element) (*etree.Element, error) {
+// SignEnveloping wraps data in a ds:Object inside a new enveloping Signature (the Signature is the
+// document root), signs the Object, and returns the new self-contained document; its Root is the
+// Signature.
+func (s *Signer) SignEnveloping(data *Element) (*Document, error) {
 	cfg, err := s.config()
 	if err != nil {
 		return nil, err
@@ -308,7 +345,7 @@ func (s *Signer) SignEnveloping(data *etree.Element) (*etree.Element, error) {
 	obj := etree.NewElement("Object")
 	obj.Space = "ds"
 	obj.CreateAttr(attrID, objID)
-	obj.AddChild(data.Copy())
+	obj.AddChild(etreeEl(data).Copy())
 
 	ref := RefSpec{
 		URI:          "#" + objID,
@@ -316,7 +353,7 @@ func (s *Signer) SignEnveloping(data *etree.Element) (*etree.Element, error) {
 		DigestMethod: cfg.digestMethod,
 		Type:         string(refTypeObject),
 	}
-	req := &Request{References: []RefSpec{ref}, Objects: []*etree.Element{obj}}
+	req := &signRequest{references: []RefSpec{ref}, objects: []*etree.Element{obj}}
 	if cfg.xades != nil {
 		if err := augmentRequestForXAdES(cfg, req); err != nil {
 			return nil, err
@@ -328,7 +365,7 @@ func (s *Signer) SignEnveloping(data *etree.Element) (*etree.Element, error) {
 	if err := s.signInPlace(doc, sigEl, cfg); err != nil {
 		return nil, err
 	}
-	return sigEl, nil
+	return wrapDoc(doc), nil
 }
 
 const refTypeObject AlgorithmID = "http://www.w3.org/2000/09/xmldsig#Object"
@@ -397,12 +434,12 @@ func fillSignatureValue(doc *etree.Document, sigEl *etree.Element, cfg config) e
 
 // buildSignatureSkeleton constructs the ds:Signature element with placeholder DigestValue and
 // SignatureValue, ready for signInPlace to fill once it is positioned in the tree.
-func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
+func buildSignatureSkeleton(cfg config, req *signRequest) *etree.Element {
 	sig := etree.NewElement("Signature")
 	sig.Space = "ds"
 	sig.CreateAttr("xmlns:ds", NamespaceDS)
-	if req.Id != "" {
-		sig.CreateAttr(attrID, req.Id)
+	if req.id != "" {
+		sig.CreateAttr(attrID, req.id)
 	}
 
 	si := sig.CreateElement("ds:SignedInfo")
@@ -412,14 +449,14 @@ func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
 	sm := si.CreateElement("ds:SignatureMethod")
 	sm.CreateAttr(attrAlgorithm, string(cfg.signatureMethod))
 
-	for _, r := range req.References {
+	for _, r := range req.references {
 		buildReferenceElement(si, r, cfg.digestMethod)
 	}
 	// Each signed Manifest contributes one SignedInfo Reference (of Type ManifestReferenceType,
 	// pointing at the manifest) so the signature covers the manifest element and its inner reference
 	// digests; the ds:Object/ds:Manifest itself is appended below.
-	manifestObjects := make([]*etree.Element, 0, len(req.Manifests))
-	for _, m := range req.Manifests {
+	manifestObjects := make([]*etree.Element, 0, len(req.manifests))
+	for _, m := range req.manifests {
 		buildReferenceElement(si, RefSpec{URI: "#" + m.Id, Type: ManifestReferenceType, DigestMethod: m.DigestMethod}, cfg.digestMethod)
 		obj := etree.NewElement("ds:Object")
 		mani := obj.CreateElement("ds:Manifest")
@@ -451,7 +488,7 @@ func buildSignatureSkeleton(cfg config, req *Request) *etree.Element {
 		}
 	}
 
-	for _, obj := range req.Objects {
+	for _, obj := range req.objects {
 		sig.AddChild(obj)
 	}
 	for _, obj := range manifestObjects {

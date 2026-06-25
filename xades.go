@@ -57,23 +57,23 @@ type XAdESProperties struct {
 // augmentRequestForXAdES weaves the XAdES qualifying properties into a signing request: it
 // assigns the Signature an Id, builds the QualifyingProperties ds:Object, and appends the
 // SignedProperties ds:Reference so SignedProperties is signed (INV-XADES-SIGNEDPROPS-COVERED).
-func augmentRequestForXAdES(cfg config, req *Request) error {
+func augmentRequestForXAdES(cfg config, req *signRequest) error {
 	if len(cfg.certs) == 0 {
 		return errors.New("xmldsig: XAdES signature requires a certificate (Signer.Certs)")
 	}
-	if req.Id == "" {
-		req.Id = genID("xmldsig-sig")
+	if req.id == "" {
+		req.id = genID("xmldsig-sig")
 	}
 	signedPropsID := genID("xmldsig-signedprops")
-	qp, err := buildQualifyingProperties(cfg, req.Id, signedPropsID)
+	qp, err := buildQualifyingProperties(cfg, req.id, signedPropsID)
 	if err != nil {
 		return err
 	}
 	// QualifyingProperties lives inside a ds:Object (EN 319 132-1 §6.3.1).
 	obj := etree.NewElement("ds:Object")
 	obj.AddChild(qp)
-	req.Objects = append(req.Objects, obj)
-	req.References = append(req.References, RefSpec{
+	req.objects = append(req.objects, obj)
+	req.references = append(req.references, RefSpec{
 		URI:          "#" + signedPropsID,
 		Type:         XAdESSignedPropertiesType,
 		Transforms:   []TransformSpec{{Algorithm: cfg.canonicalization, InclusivePrefixes: cfg.inclusivePrefixes}},

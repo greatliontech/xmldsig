@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/beevik/etree"
 )
 
 // TestSignaturePolicyHashVerification covers the EPES SigPolicyHash check: with a trusted policy
@@ -21,7 +19,7 @@ func TestSignaturePolicyHashVerification(t *testing.T) {
 	const polID = "urn:oid:1.2.3.4.5"
 	policyDoc := []byte("the signature policy document (e.g. a PDF)")
 
-	sign := func(t *testing.T, hashMethod AlgorithmID, hashValue []byte) (*etree.Document, *etree.Element) {
+	sign := func(t *testing.T, hashMethod AlgorithmID, hashValue []byte) (*Document, *Element) {
 		t.Helper()
 		doc := parseDoc(t, `<doc><content>x</content></doc>`)
 		sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, XAdES: &XAdESProperties{

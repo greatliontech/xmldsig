@@ -42,7 +42,7 @@ func TestTSACovExtendNoQualifyingProperties(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if findQualifyingProperties(sigEl) != nil {
+	if findQualifyingProperties(etreeEl(sigEl)) != nil {
 		t.Skip("signer unexpectedly produced QualifyingProperties; guard not reachable here")
 	}
 	if err := ExtendT(doc, sigEl, newTestTSA(t), ExtendTOptions{}); err == nil {
@@ -63,7 +63,7 @@ func TestTSACovExtendTNonDefaultCanonicalization(t *testing.T) {
 	if err := ExtendT(doc, sigEl, newTestTSA(t), ExtendTOptions{Canonicalization: AlgC14N11}); err != nil {
 		t.Fatalf("extend T: %v", err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	ts := xadesChild(usp, "SignatureTimeStamp")
 	if ts == nil {
 		t.Fatal("SignatureTimeStamp not added")
@@ -117,7 +117,7 @@ func TestTSACovCompleteRefsDigestOverride(t *testing.T) {
 	if err := ExtendC(doc, sigEl, refs, ExtendCOptions{}); err != nil {
 		t.Fatalf("extend C: %v", err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	certRefs, revRefs, err := parseCompleteRefs(usp)
 	if err != nil {
 		t.Fatal(err)

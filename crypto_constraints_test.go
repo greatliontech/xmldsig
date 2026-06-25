@@ -5,8 +5,6 @@ import (
 	"crypto/x509"
 	"testing"
 	"time"
-
-	"github.com/beevik/etree"
 )
 
 const (
@@ -16,7 +14,7 @@ const (
 
 // signValidBES signs a BES signature with a non-expired certificate, returning the document,
 // signature element, and CA.
-func signValidBES(t *testing.T) (*etree.Document, *etree.Element, *x509.Certificate, *rsa.PrivateKey) {
+func signValidBES(t *testing.T) (*Document, *Element, *x509.Certificate, *rsa.PrivateKey) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)

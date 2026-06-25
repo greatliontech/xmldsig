@@ -39,12 +39,12 @@ func TestLTVForbiddenAlgorithmNotRecovered(t *testing.T) {
 	}
 	cases := []struct {
 		name string
-		sign func(doc *etree.Document) (*etree.Element, error)
+		sign func(doc *Document) (*Element, error)
 		pol  func() Policy
 	}{
 		{
 			name: "forbidden_canonicalization",
-			sign: func(doc *etree.Document) (*etree.Element, error) {
+			sign: func(doc *Document) (*Element, error) {
 				return (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}, Canonicalization: AlgC14N10,
 					XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0)}}).SignEnveloped(doc, doc.Root())
 			},
@@ -56,7 +56,7 @@ func TestLTVForbiddenAlgorithmNotRecovered(t *testing.T) {
 		},
 		{
 			name: "forbidden_transform",
-			sign: func(doc *etree.Document) (*etree.Element, error) {
+			sign: func(doc *Document) (*Element, error) {
 				return (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf},
 					XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0)}}).SignEnveloped(doc, doc.Root())
 			},
@@ -71,13 +71,13 @@ func TestLTVForbiddenAlgorithmNotRecovered(t *testing.T) {
 			// a forbidden algorithm, leaving the (exclusive) reference transforms allowed, so the
 			// transform re-check cannot mask a regression in the c14n-method re-check.
 			name: "forbidden_signedinfo_c14n_isolated",
-			sign: func(doc *etree.Document) (*etree.Element, error) {
+			sign: func(doc *Document) (*Element, error) {
 				sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf},
 					XAdES: &XAdESProperties{SigningTime: time.Unix(tEarly, 0)}}).SignEnveloped(doc, doc.Root())
 				if err != nil {
 					return nil, err
 				}
-				cm := childElem(childElem(sigEl, NamespaceDS, elemSignedInfo), NamespaceDS, elemCanonicalizationMethod)
+				cm := childElem(childElem(etreeEl(sigEl), NamespaceDS, elemSignedInfo), NamespaceDS, elemCanonicalizationMethod)
 				cm.CreateAttr(attrAlgorithm, string(AlgC14N10)) // C14N10 is forbidden by the policy below
 				return sigEl, nil
 			},
@@ -96,7 +96,7 @@ func TestLTVForbiddenAlgorithmNotRecovered(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tamper(t, sigEl)
+			tamper(t, etreeEl(sigEl))
 			v := &Verifier{Roots: rootsOf(ca), Policy: tc.pol(), Now: fixedNow(tNow)}
 			notPassed(t, "Basic", v.Validate(doc, sigEl, ProcessBasic))
 			notPassed(t, "LTV", v.Validate(doc, sigEl, ProcessWithTime))
@@ -220,7 +220,7 @@ func holdingCRL(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateKe
 // then embeds a CRL revoking that leaf at revTime (XAdES B-LT). It returns the document, the
 // signature element, the CA roots and the TSA roots. The leaf has a wide-open validity window, so the
 // only time-sensitive factor is the revocation.
-func btLtRevoked(t *testing.T, tsTime, revTime time.Time) (*etree.Document, *etree.Element, *x509.CertPool, *x509.CertPool) {
+func btLtRevoked(t *testing.T, tsTime, revTime time.Time) (*Document, *Element, *x509.CertPool, *x509.CertPool) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -371,7 +371,7 @@ func TestLTVNonRecoverableReturnedUnchanged(t *testing.T) {
 	_ = leaf
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	// Tamper with the signed content so the reference digest no longer matches.
-	doc.Root().SelectElement("content").SetText("tampered")
+	doc.Root().Etree().SelectElement("content").SetText("tampered")
 	v := &Verifier{Roots: rootsOf(ca), Now: fixedNow(tNow)}
 	rep := v.Validate(doc, sigEl, ProcessWithTime)
 	if rep.Indication != Failed || rep.SubIndication != HashFailure {

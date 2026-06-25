@@ -114,7 +114,7 @@ func TestXAdESSignaturePolicyIsSigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	ssp := xadesChild(xadesChild(qp, "SignedProperties"), "SignedSignatureProperties")
 	ident := xadesChild(xadesChild(xadesChild(xadesChild(ssp, "SignaturePolicyIdentifier"), "SignaturePolicyId"), "SigPolicyId"), "Identifier")
 	ident.SetText("urn:tampered")
@@ -181,7 +181,7 @@ func TestXAdESSignaturePolicyTransforms(t *testing.T) {
 	}
 	// The ds:Transforms element must sit strictly between SigPolicyId and SigPolicyHash
 	// (XSD sequence order; a wrong position is schema-invalid).
-	qp := findQualifyingProperties(sigEl)
+	qp := findQualifyingProperties(etreeEl(sigEl))
 	ssp := xadesChild(xadesChild(qp, "SignedProperties"), "SignedSignatureProperties")
 	id := xadesChild(xadesChild(ssp, "SignaturePolicyIdentifier"), "SignaturePolicyId")
 	var tags []string

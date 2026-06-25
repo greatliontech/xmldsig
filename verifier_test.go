@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/beevik/etree"
 )
 
 // TestVerifyEnforcesAllowlistPerAlgorithmClass guards that checkAlgorithms — via the shared
@@ -26,7 +24,7 @@ import (
 // SignedInfo CanonicalizationMethod and the reference DigestMethod.)
 func TestVerifyEnforcesAllowlistPerAlgorithmClass(t *testing.T) {
 	kp := rsaKey(t)
-	sign := func(t *testing.T, c14n, digest AlgorithmID) (*etree.Document, *etree.Element) {
+	sign := func(t *testing.T, c14n, digest AlgorithmID) (*Document, *Element) {
 		t.Helper()
 		doc := parseDoc(t, `<doc><content>x</content></doc>`)
 		sigEl, err := (&Signer{Key: kp.priv, Canonicalization: c14n}).Sign(doc, &Request{
@@ -106,7 +104,7 @@ func TestVerifyTamperedContentFails(t *testing.T) {
 	kp := rsaKey(t)
 	doc := parseDoc(t, `<doc><content>original</content></doc>`)
 	sigEl, _ := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root())
-	doc.Root().FindElement("content").SetText("tampered")
+	doc.Root().Etree().FindElement("content").SetText("tampered")
 	if _, err := pinnedKey(kp.pub).Verify(doc, sigEl); err == nil {
 		t.Error("verification accepted tampered content")
 	}
@@ -279,7 +277,7 @@ func TestVerifyDuplicateIDRejected(t *testing.T) {
 	doc := parseDoc(t, `<root><data Id="d1">real</data></root>`)
 	sigEl, _ := (&Signer{Key: kp.priv}).SignDetached(doc, RefSpec{URI: "#d1"})
 	// Inject a second element with the same Id (the wrapping attack).
-	evil := doc.Root().CreateElement("data")
+	evil := doc.Root().Etree().CreateElement("data")
 	evil.CreateAttr("Id", "d1")
 	evil.SetText("injected")
 	if _, err := pinnedKey(kp.pub).Verify(doc, sigEl); err == nil {
@@ -296,8 +294,27 @@ func TestVerifyValidatedReferenceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if el := res.References[0].Element; el == nil || el.Tag != "data" || el.Text() != "payload" {
+	if el := res.References[0].Element; el == nil || el.Tag() != "data" || el.Text() != "payload" {
 		t.Errorf("validated element = %v, want the <data> element", el)
+	}
+}
+
+func TestVerifyValidatedReferenceWholeDocNil(t *testing.T) {
+	// The ValidatedReference.Element contract: a whole-document reference (URI="") resolves to no
+	// single node, so its Element is nil. A non-nil wrapper around a nil etree node would mislead a
+	// caller that checks Element != nil, so wrapEl(nil) must stay nil.
+	kp := rsaKey(t)
+	doc := parseDoc(t, `<doc><content>x</content></doc>`)
+	sigEl, _ := (&Signer{Key: kp.priv}).SignEnveloped(doc, doc.Root())
+	res, err := pinnedKey(kp.pub).Verify(doc, sigEl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.References[0].Reference.URI; got != "" {
+		t.Fatalf("expected the whole-document reference (URI=%q), got %q", "", got)
+	}
+	if res.References[0].Element != nil {
+		t.Errorf("whole-document reference Element = %v, want nil", res.References[0].Element)
 	}
 }
 
@@ -324,7 +341,7 @@ func TestVerifyCustomIDAttrWrappingRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evil := doc.Root().CreateElement("evil")
+	evil := doc.Root().Etree().CreateElement("evil")
 	evil.CreateAttr("ID", "d1") // same id, but under the "ID" attribute the verifier also honors
 	evil.SetText("ATTACKER")
 	v := &Verifier{

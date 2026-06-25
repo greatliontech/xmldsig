@@ -51,7 +51,13 @@ type ParsedSignaturePolicy struct {
 // SigningCertificate(V2) binds the certificate that actually verified the signature
 // (INV-XADES-SIGNINGCERT-BINDING). It requires certificate-chain trust so a signing certificate
 // is established (EN 319 132-1 Annex G.2.2).
-func (v *Verifier) VerifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdESResult, error) {
+func (v *Verifier) VerifyXAdES(doc *Document, sigEl *Element) (*XAdESResult, error) {
+	return v.verifyXAdES(etreeDoc(doc), etreeEl(sigEl))
+}
+
+// verifyXAdES is the etree-level core of VerifyXAdES, reused by the §5.3/§5.5/§5.6 validation
+// processes (validateBasic etc.).
+func (v *Verifier) verifyXAdES(doc *etree.Document, sigEl *etree.Element) (*XAdESResult, error) {
 	if err := checkVerificationDocument(doc); err != nil {
 		return nil, err
 	}
@@ -473,7 +479,7 @@ func validateDataObjectReferences(sig *Signature, sp *etree.Element) error {
 // checked over that element by core validation).
 func signedPropertiesCovered(res *Result, sp *etree.Element) bool {
 	for _, vr := range res.References {
-		if vr.Reference.Type == XAdESSignedPropertiesType && vr.Element == sp {
+		if vr.Reference.Type == XAdESSignedPropertiesType && etreeEl(vr.Element) == sp {
 			return true
 		}
 	}

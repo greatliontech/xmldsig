@@ -30,7 +30,7 @@ func (sgcovFailTSA) Timestamp(_ context.Context, _ []byte, _ crypto.Hash) ([]byt
 // sgcovManifestSig signs doc with a single signed ds:Manifest holding the given inner references,
 // returning the produced ds:Signature. It is the shared fixture for the renewed-digests error
 // paths, mirroring renewed_digests_test.go's construction.
-func sgcovManifestSig(t *testing.T, doc *etree.Document, mani ManifestSpec) *etree.Element {
+func sgcovManifestSig(t *testing.T, doc *Document, mani ManifestSpec) *Element {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -79,7 +79,7 @@ func TestSgcovSignNoReferences(t *testing.T) {
 	kp := rsaKey(t)
 	doc := parseDoc(t, `<root><a Id="a1">A</a></root>`)
 	parent := doc.Root()
-	before := len(parent.ChildElements())
+	before := len(parent.Etree().ChildElements())
 	sigEl, err := (&Signer{Key: kp.priv}).Sign(doc, &Request{Parent: parent})
 	if err == nil {
 		t.Fatal("Sign accepted a request with no references and no manifests")
@@ -87,7 +87,7 @@ func TestSgcovSignNoReferences(t *testing.T) {
 	if sigEl != nil {
 		t.Errorf("expected nil Signature on error, got %v", sigEl)
 	}
-	if after := len(parent.ChildElements()); after != before {
+	if after := len(parent.Etree().ChildElements()); after != before {
 		t.Errorf("tree mutated on rejected request: before=%d after=%d", before, after)
 	}
 }
@@ -97,11 +97,11 @@ func TestSgcovSignNoReferences(t *testing.T) {
 func TestSgcovSignConfigError(t *testing.T) {
 	doc := parseDoc(t, `<root><a Id="a1">A</a></root>`)
 	parent := doc.Root()
-	before := len(parent.ChildElements())
+	before := len(parent.Etree().ChildElements())
 	if _, err := (&Signer{}).Sign(doc, &Request{References: []RefSpec{{URI: "#a1"}}, Parent: parent}); err == nil {
 		t.Fatal("Sign accepted a keyless Signer")
 	}
-	if after := len(parent.ChildElements()); after != before {
+	if after := len(parent.Etree().ChildElements()); after != before {
 		t.Errorf("tree mutated despite config error: before=%d after=%d", before, after)
 	}
 }
@@ -110,7 +110,7 @@ func TestSgcovSignConfigError(t *testing.T) {
 // nil and the document has no root element, Sign must error rather than dereference a nil root.
 func TestSgcovSignNoRootElement(t *testing.T) {
 	kp := rsaKey(t)
-	doc := etree.NewDocument() // empty: no root element
+	doc := FromEtree(etree.NewDocument()) // empty: no root element
 	if _, err := (&Signer{Key: kp.priv}).Sign(doc, &Request{References: []RefSpec{{URI: ""}}}); err == nil {
 		t.Fatal("Sign accepted a request against a document with no root element")
 	}
@@ -146,7 +146,7 @@ func TestSgcovSignDetachedConfigError(t *testing.T) {
 func TestSgcovSignEnvelopingConfigError(t *testing.T) {
 	data := etree.NewElement("payload")
 	data.SetText("x")
-	if _, err := (&Signer{}).SignEnveloping(data); err == nil {
+	if _, err := (&Signer{}).SignEnveloping(FromEtreeElement(data)); err == nil {
 		t.Fatal("SignEnveloping accepted a keyless Signer")
 	}
 }
@@ -165,7 +165,7 @@ func TestSgcovSignEnvelopingDataObjectTSAFail(t *testing.T) {
 	}
 	data := etree.NewElement("payload")
 	data.SetText("x")
-	if _, err := signer.SignEnveloping(data); err == nil {
+	if _, err := signer.SignEnveloping(FromEtreeElement(data)); err == nil {
 		t.Fatal("SignEnveloping ignored a failing data-object timestamp TSA")
 	}
 }
@@ -182,7 +182,7 @@ func TestSgcovFillReferenceDigestsErrors(t *testing.T) {
 		container.CreateAttr("xmlns:ds", NamespaceDS)
 		ref := container.CreateElement("ds:Reference")
 		ref.CreateAttr(attrURI, "#a1")
-		if err := fillReferenceDigests(doc, container); err == nil {
+		if err := fillReferenceDigests(etreeDoc(doc), container); err == nil {
 			t.Fatal("fillReferenceDigests accepted a Reference missing DigestMethod/DigestValue")
 		}
 	})
@@ -194,7 +194,7 @@ func TestSgcovFillReferenceDigestsErrors(t *testing.T) {
 		ref.CreateAttr(attrURI, "#a1")
 		ref.CreateElement("ds:DigestMethod").CreateAttr(attrAlgorithm, "urn:sgcov:no-such-digest")
 		ref.CreateElement("ds:DigestValue")
-		if err := fillReferenceDigests(doc, container); err == nil {
+		if err := fillReferenceDigests(etreeDoc(doc), container); err == nil {
 			t.Fatal("fillReferenceDigests accepted a Reference with an unknown digest algorithm")
 		}
 	})
@@ -208,7 +208,7 @@ func TestSgcovFillReferenceDigestsErrors(t *testing.T) {
 		ref.CreateAttr(attrURI, "#a1")
 		ref.CreateElement("ds:DigestMethod").CreateAttr(attrAlgorithm, string(AlgSHA256))
 		ref.CreateElement("ds:DigestValue")
-		if err := fillReferenceDigests(doc, container); err != nil {
+		if err := fillReferenceDigests(etreeDoc(doc), container); err != nil {
 			t.Fatalf("fillReferenceDigests rejected a valid Reference: %v", err)
 		}
 		if dv := childElem(ref, NamespaceDS, elemDigestValue); dv == nil || dv.Text() == "" {
@@ -219,7 +219,7 @@ func TestSgcovFillReferenceDigestsErrors(t *testing.T) {
 
 // sgcovBESSig produces a XAdES-BES signature (with QualifyingProperties) over doc, returning the
 // Signature element ready for Extend. Shared by the extendT error-path tests.
-func sgcovBESSig(t *testing.T, doc *etree.Document) *etree.Element {
+func sgcovBESSig(t *testing.T, doc *Document) *Element {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -228,7 +228,7 @@ func sgcovBESSig(t *testing.T, doc *etree.Document) *etree.Element {
 	if err != nil {
 		t.Fatalf("sign BES: %v", err)
 	}
-	if findQualifyingProperties(sigEl) == nil {
+	if findQualifyingProperties(etreeEl(sigEl)) == nil {
 		t.Fatal("expected a XAdES signature with QualifyingProperties")
 	}
 	return sigEl
@@ -259,7 +259,7 @@ func TestSgcovExtendTUnsupportedImprintDigest(t *testing.T) {
 	if !strings.Contains(err.Error(), "unsupported imprint digest") {
 		t.Errorf("error = %q, want the imprintHash unsupported-digest rejection", err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	if usp != nil && xadesChild(usp, "SignatureTimeStamp") != nil {
 		t.Error("a SignatureTimeStamp was added despite the unsupported imprint digest")
 	}
@@ -274,7 +274,7 @@ func TestSgcovExtendTTSAFailure(t *testing.T) {
 		t.Fatal("ExtendT succeeded despite a failing TSA")
 	}
 	// No SignatureTimeStamp must have been added on failure.
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	if usp != nil && xadesChild(usp, "SignatureTimeStamp") != nil {
 		t.Error("a SignatureTimeStamp was added despite the TSA failure")
 	}
@@ -340,7 +340,7 @@ func TestSgcovAddDataObjectTimeStampsTSAFailure(t *testing.T) {
 func TestSgcovBuildRenewedDigestsV2MissingDigestMethod(t *testing.T) {
 	doc := parseDoc(t, `<root><d1 Id="d1">payload</d1></root>`)
 	sigEl := sgcovManifestSig(t, doc, ManifestSpec{Id: "mani1", References: []RefSpec{{URI: "#d1"}}})
-	_, err := buildRenewedDigestsV2(doc, sigEl, &RenewedDigestsSpec{})
+	_, err := buildRenewedDigestsV2(etreeDoc(doc), etreeEl(sigEl), &RenewedDigestsSpec{})
 	if err == nil {
 		t.Fatal("buildRenewedDigestsV2 accepted an empty DigestMethod")
 	}
@@ -360,7 +360,7 @@ func TestSgcovBuildRenewedDigestsV2NoManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildRenewedDigestsV2(doc, sigEl, &RenewedDigestsSpec{DigestMethod: AlgSHA512}); err == nil {
+	if _, err := buildRenewedDigestsV2(etreeDoc(doc), etreeEl(sigEl), &RenewedDigestsSpec{DigestMethod: AlgSHA512}); err == nil {
 		t.Fatal("buildRenewedDigestsV2 accepted a signature with no signed ds:Manifest references")
 	}
 }
@@ -371,7 +371,7 @@ func TestSgcovBuildRenewedDigestsV2NoManifest(t *testing.T) {
 func TestSgcovBuildRenewedDigestsV2UnknownDigest(t *testing.T) {
 	doc := parseDoc(t, `<root><d1 Id="d1">payload</d1></root>`)
 	sigEl := sgcovManifestSig(t, doc, ManifestSpec{Id: "mani1", References: []RefSpec{{URI: "#d1"}}})
-	if _, err := buildRenewedDigestsV2(doc, sigEl, &RenewedDigestsSpec{DigestMethod: "urn:sgcov:no-such-digest"}); err == nil {
+	if _, err := buildRenewedDigestsV2(etreeDoc(doc), etreeEl(sigEl), &RenewedDigestsSpec{DigestMethod: "urn:sgcov:no-such-digest"}); err == nil {
 		t.Fatal("buildRenewedDigestsV2 accepted an unknown DigestMethod algorithm")
 	}
 }
@@ -384,17 +384,17 @@ func TestSgcovBuildRenewedDigestsV2ReferenceInputError(t *testing.T) {
 	doc := parseDoc(t, `<root><d1 Id="d1">payload</d1></root>`)
 	sigEl := sgcovManifestSig(t, doc, ManifestSpec{Id: "mani1", References: []RefSpec{{URI: "#d1"}}})
 	// Remove the detached object the manifest reference targets: referenceDigestInput now fails.
-	doc.Root().RemoveChild(doc.Root().FindElement("d1"))
-	if _, err := buildRenewedDigestsV2(doc, sigEl, &RenewedDigestsSpec{DigestMethod: AlgSHA512}); err == nil {
+	doc.Etree().Root().RemoveChild(doc.Etree().Root().FindElement("d1"))
+	if _, err := buildRenewedDigestsV2(etreeDoc(doc), etreeEl(sigEl), &RenewedDigestsSpec{DigestMethod: AlgSHA512}); err == nil {
 		t.Fatal("buildRenewedDigestsV2 ignored a manifest reference to a missing detached object")
 	}
 }
 
 // sgcovManifestRefEl returns the SignedInfo ds:Reference of Type ManifestReferenceType in sigEl,
 // i.e. the reference pointing at the signed ds:Manifest.
-func sgcovManifestRefEl(t *testing.T, sigEl *etree.Element) *etree.Element {
+func sgcovManifestRefEl(t *testing.T, sigEl *Element) *etree.Element {
 	t.Helper()
-	si := childElem(sigEl, NamespaceDS, elemSignedInfo)
+	si := childElem(etreeEl(sigEl), NamespaceDS, elemSignedInfo)
 	for _, ref := range childElems(si, NamespaceDS, elemReference) {
 		if ref.SelectAttrValue(attrType, "") == ManifestReferenceType {
 			return ref
@@ -412,7 +412,7 @@ func TestSgcovSignedManifestElementsBadURI(t *testing.T) {
 	sigEl := sgcovManifestSig(t, doc, ManifestSpec{Id: "mani1", References: []RefSpec{{URI: "#d1"}}})
 	// Corrupt the manifest reference URI to a non-"#id" value: objectReferenceTarget must reject it.
 	sgcovManifestRefEl(t, sigEl).CreateAttr(attrURI, "not-a-fragment")
-	if _, err := signedManifestElements(doc, sigEl); err == nil {
+	if _, err := signedManifestElements(etreeDoc(doc), etreeEl(sigEl)); err == nil {
 		t.Fatal("signedManifestElements accepted a manifest reference with a non-#id URI")
 	}
 }
@@ -425,9 +425,9 @@ func TestSgcovSignedManifestElementsAmbiguousID(t *testing.T) {
 	sigEl := sgcovManifestSig(t, doc, ManifestSpec{Id: "mani1", References: []RefSpec{{URI: "#d1"}}})
 	// Inject a second element bearing the same Id as the signed manifest: resolveID must reject the
 	// now-ambiguous dereference.
-	dup := doc.Root().CreateElement("decoy")
+	dup := doc.Etree().Root().CreateElement("decoy")
 	dup.CreateAttr(attrID, "mani1")
-	if _, err := signedManifestElements(doc, sigEl); err == nil {
+	if _, err := signedManifestElements(etreeDoc(doc), etreeEl(sigEl)); err == nil {
 		t.Fatal("signedManifestElements resolved an Id matching multiple elements (wrapping risk)")
 	}
 }

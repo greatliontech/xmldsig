@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beevik/etree"
 	"golang.org/x/crypto/ocsp"
 )
 
@@ -73,7 +72,7 @@ const (
 
 // besWithCA builds a B-B XAdES signature over a leaf issued directly by a CA, returning the pieces
 // needed to mint revocation data.
-func besWithCA(t *testing.T) (*etree.Document, *etree.Element, *x509.Certificate, *rsa.PrivateKey, *x509.Certificate) {
+func besWithCA(t *testing.T) (*Document, *Element, *x509.Certificate, *rsa.PrivateKey, *x509.Certificate) {
 	t.Helper()
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
@@ -143,7 +142,7 @@ func revokedOCSP(t *testing.T, issuer *x509.Certificate, issuerKey *rsa.PrivateK
 	return der
 }
 
-func extendLTWith(t *testing.T, doc *etree.Document, sigEl *etree.Element, vd *ValidationData) {
+func extendLTWith(t *testing.T, doc *Document, sigEl *Element, vd *ValidationData) {
 	t.Helper()
 	if err := ExtendLT(doc, sigEl, vd); err != nil {
 		t.Fatal(err)

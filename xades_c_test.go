@@ -114,7 +114,7 @@ func TestXAdESCRefIdentifiers(t *testing.T) {
 	if err := ExtendC(doc, sigEl, refs, ExtendCOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChild(xadesChild(findQualifyingProperties(etreeEl(sigEl)), "UnsignedProperties"), "UnsignedSignatureProperties")
 	crr := xadesChild(usp, "CompleteRevocationRefs")
 
 	crlID := xadesChild(xadesChild(xadesChild(crr, "CRLRefs"), "CRLRef"), "CRLIdentifier")
@@ -133,7 +133,7 @@ func TestParseCompleteRefsMalformed(t *testing.T) {
 	mk := func(inner string) *etree.Element {
 		doc := parseDoc(t, `<xades:UnsignedSignatureProperties xmlns:xades="`+NamespaceXAdES+
 			`" xmlns:ds="`+NamespaceDS+`">`+inner+`</xades:UnsignedSignatureProperties>`)
-		return doc.Root()
+		return doc.Etree().Root()
 	}
 	t.Run("Cert without CertDigest errors", func(t *testing.T) {
 		_, _, err := parseCompleteRefs(mk(`<xades:CompleteCertificateRefs><xades:CertRefs><xades:Cert/></xades:CertRefs></xades:CompleteCertificateRefs>`))

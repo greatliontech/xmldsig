@@ -294,26 +294,26 @@ func TestTlcovBuildLTAContextGuards(t *testing.T) {
 
 	// Sanity: WITH TSA roots, the B-T signature yields a context (so the no-roots case below isolates
 	// only the lta.go:84 guard, not some other failure).
-	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(btDoc, btSig); !ok {
+	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(etreeDoc(btDoc), etreeEl(btSig)); !ok {
 		t.Fatal("buildLTAContext on a B-T signature WITH TSA roots must return ok=true")
 	}
 
 	// No TSA roots → no timestamp can be a trusted POE (lta.go:84). The B-T signature has a USP, so
 	// only the lta.go:84 guard can produce ok=false here.
-	if _, ok := (&Verifier{Roots: rootsOf(ca)}).buildLTAContext(btDoc, btSig); ok {
+	if _, ok := (&Verifier{Roots: rootsOf(ca)}).buildLTAContext(etreeDoc(btDoc), etreeEl(btSig)); ok {
 		t.Error("buildLTAContext without TSA roots must return ok=false")
 	}
 
 	// A signature element that does not parse (lta.go:88): an empty ds:Signature has no SignedInfo.
 	empty := etree.NewElement("ds:Signature")
 	empty.CreateAttr("xmlns:ds", NamespaceDS)
-	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(bbDoc, empty); ok {
+	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(etreeDoc(bbDoc), empty); ok {
 		t.Error("buildLTAContext on an unparseable signature must return ok=false")
 	}
 
 	// A valid B-B signature has no UnsignedSignatureProperties (lta.go:100): buildLTAContext reaches
 	// the USP guard and returns ok=false.
-	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(bbDoc, bbSig); ok {
+	if _, ok := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots}).buildLTAContext(etreeDoc(bbDoc), etreeEl(bbSig)); ok {
 		t.Error("buildLTAContext on a B-B signature with no UnsignedSignatureProperties must return ok=false")
 	}
 }

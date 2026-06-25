@@ -5,13 +5,11 @@ import (
 	"crypto/x509"
 	"testing"
 	"time"
-
-	"github.com/beevik/etree"
 )
 
 // signExpired signs a BES signature with an expired signing certificate, returning the document,
 // signature element, and the issuing CA (so a test can build revocation data under the SAME CA).
-func signExpired(t *testing.T) (*etree.Document, *etree.Element, *x509.Certificate, *x509.Certificate, *rsa.PrivateKey) {
+func signExpired(t *testing.T) (*Document, *Element, *x509.Certificate, *x509.Certificate, *rsa.PrivateKey) {
 	t.Helper()
 	leaf, leafKey, ca, caKey := expiredLeaf(t)
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
@@ -117,7 +115,7 @@ func TestXAdESStructureCheckedOnRecovery(t *testing.T) {
 		t.Fatalf("untampered: got %s/%s, want TOTAL-PASSED (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
 	// Tamper the (unsigned) @Target.
-	findQualifyingProperties(sigEl).CreateAttr(attrTarget, "#wrong")
+	findQualifyingProperties(etreeEl(sigEl)).CreateAttr(attrTarget, "#wrong")
 	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
 		t.Fatalf("tampered @Target: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE (must not recover)", rep.Indication, rep.SubIndication)
 	}

@@ -93,7 +93,7 @@ func TestSignCovInclusiveNamespacesThroughSign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cm := sigEl.FindElement("SignedInfo/CanonicalizationMethod")
+	cm := sigEl.Etree().FindElement("SignedInfo/CanonicalizationMethod")
 	if cm == nil {
 		t.Fatal("CanonicalizationMethod element missing")
 	}
@@ -115,7 +115,7 @@ func TestSignCovSignInPlaceMissingReference(t *testing.T) {
 	kp := rsaKey(t)
 	doc := parseDoc(t, `<root><a Id="a1">A</a></root>`)
 	parent := doc.Root()
-	before := len(parent.ChildElements())
+	before := len(parent.Etree().ChildElements())
 
 	sigEl, err := (&Signer{Key: kp.priv}).Sign(doc, &Request{
 		References: []RefSpec{{URI: "#does-not-exist"}},
@@ -127,10 +127,10 @@ func TestSignCovSignInPlaceMissingReference(t *testing.T) {
 	if sigEl != nil {
 		t.Errorf("expected nil Signature element on error, got %v", sigEl)
 	}
-	if after := len(parent.ChildElements()); after != before {
+	if after := len(parent.Etree().ChildElements()); after != before {
 		t.Errorf("Signature not removed after error: child count before=%d after=%d", before, after)
 	}
-	if parent.FindElement("Signature") != nil {
+	if parent.Etree().FindElement("Signature") != nil {
 		t.Error("a half-built Signature element was left in the tree after a signing error")
 	}
 }
@@ -142,7 +142,7 @@ func TestSignCovSignInPlaceManifestMissingReference(t *testing.T) {
 	kp := rsaKey(t)
 	doc := parseDoc(t, `<root><a Id="a1">A</a></root>`)
 	parent := doc.Root()
-	before := len(parent.ChildElements())
+	before := len(parent.Etree().ChildElements())
 
 	_, err := (&Signer{Key: kp.priv}).Sign(doc, &Request{
 		Manifests: []ManifestSpec{{
@@ -154,7 +154,7 @@ func TestSignCovSignInPlaceManifestMissingReference(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error: manifest inner reference targets a missing element")
 	}
-	if after := len(parent.ChildElements()); after != before {
+	if after := len(parent.Etree().ChildElements()); after != before {
 		t.Errorf("Signature not removed after manifest error: before=%d after=%d", before, after)
 	}
 }

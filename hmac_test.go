@@ -55,7 +55,7 @@ func TestHMACEndToEndVerify(t *testing.T) {
 	if _, err := verifier.Verify(doc, sigEl); err != nil {
 		t.Fatalf("HMAC signature did not verify end-to-end: %v", err)
 	}
-	doc.Root().FindElement("content").SetText("tampered")
+	doc.Root().Etree().FindElement("content").SetText("tampered")
 	if _, err := verifier.Verify(doc, sigEl); err == nil {
 		t.Fatal("HMAC signature accepted tampered content")
 	}

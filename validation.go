@@ -184,14 +184,15 @@ const (
 // signature is proven to predate), but it also applies the additional acceptance checks its tier
 // mandates (e.g. time-stamp delay and timestamp coherence in §5.5), so it is not a pure refinement —
 // a higher process may report INDETERMINATE where the Basic process PASSED.
-func (v *Verifier) Validate(doc *etree.Document, sigEl *etree.Element, process ValidationProcess) *ValidationReport {
+func (v *Verifier) Validate(doc *Document, sigEl *Element, process ValidationProcess) *ValidationReport {
+	edoc, esig := etreeDoc(doc), etreeEl(sigEl)
 	switch process {
 	case ProcessBasic:
-		return v.validateBasic(doc, sigEl)
+		return v.validateBasic(edoc, esig)
 	case ProcessWithTime:
-		return v.validateWithTime(doc, sigEl)
+		return v.validateWithTime(edoc, esig)
 	case ProcessArchival:
-		return v.validateArchival(doc, sigEl)
+		return v.validateArchival(edoc, esig)
 	default:
 		return &ValidationReport{Indication: Indeterminate, Detail: fmt.Sprintf("xmldsig: unknown validation process %d", int(process))}
 	}
@@ -215,7 +216,7 @@ func (v *Verifier) validateBasic(doc *etree.Document, sigEl *etree.Element) *Val
 	}
 	// §5.2.2 Format Checking: the signature must parse into the (XAdES) AdES structure well enough
 	// for the cryptographic block to process it.
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return &ValidationReport{Indication: Failed, SubIndication: FormatFailure, Detail: err.Error()}
 	}
@@ -223,7 +224,7 @@ func (v *Verifier) validateBasic(doc *etree.Document, sigEl *etree.Element) *Val
 		return &ValidationReport{Indication: Failed, SubIndication: FormatFailure, Detail: "xmldsig: not a XAdES signature (no QualifyingProperties)"}
 	}
 
-	res, err := v.VerifyXAdES(doc, sigEl)
+	res, err := v.verifyXAdES(doc, sigEl)
 	if err == nil {
 		rep := &ValidationReport{Indication: Passed, XAdES: res}
 		if len(res.Chains) > 0 {
@@ -295,7 +296,7 @@ func (v *Verifier) refineExpiredLeaf(doc *etree.Document, sigEl *etree.Element, 
 // while skipping a configured baseline constraint (the constraint is time-independent). Idempotent.
 func (v *Verifier) applyBaselineSAV(rep *ValidationReport, sigEl *etree.Element) {
 	if rep.Indication == Passed && v.RequireBaseline != nil {
-		if err := CheckBaseline(sigEl, *v.RequireBaseline); err != nil {
+		if err := checkBaseline(sigEl, *v.RequireBaseline); err != nil {
 			rep.Indication, rep.SubIndication, rep.Detail = Indeterminate, SigConstraintsFailure, err.Error()
 		}
 	}
@@ -446,7 +447,7 @@ func (v *Verifier) validateWithTime(doc *etree.Document, sigEl *etree.Element) *
 	// no recovery (step 4)d)c). rep.XAdES is nil here (the Basic process's chain build failed on the
 	// expiry), so the signing leaf comes from the parsed KeyInfo.
 	if oobRecoverable {
-		if sig, err := ParseSignature(sigEl); err == nil {
+		if sig, err := parseSignature(sigEl); err == nil {
 			if leaf := signingLeaf(sig); leaf != nil {
 				switch {
 				case bst.Before(leaf.NotBefore):
@@ -461,7 +462,7 @@ func (v *Verifier) validateWithTime(doc *etree.Document, sigEl *etree.Element) *
 	// at best-signature-time (re-running the constraints check at that time; an off-allow-list algorithm
 	// has no sunset and so never clears).
 	if cryptoRecoverable {
-		if sig, err := ParseSignature(sigEl); err == nil && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, bst) == nil {
+		if sig, err := parseSignature(sigEl); err == nil && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, bst) == nil {
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
 		}
 	}
@@ -532,7 +533,7 @@ func (v *Verifier) bestSignatureTime(doc *etree.Document, sigEl *etree.Element) 
 	if v.TSARoots == nil {
 		return best
 	}
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return best
 	}

@@ -192,7 +192,7 @@ func TestXAdESSignatureTimeStampImprintMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usp := ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl))
+	usp := ensureUnsignedSignatureProperties(findQualifyingProperties(etreeEl(sigEl)))
 	usp.AddChild(buildXAdESTimeStamp("SignatureTimeStamp", nil, AlgExcC14N, token))
 
 	if _, err := (&Verifier{Roots: roots}).Verify(doc, sigEl); err != nil {
@@ -239,7 +239,7 @@ func TestXAdESTimeStampRevokedTSARejectedFromValidationData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).AddChild(tsvd)
+	ensureUnsignedSignatureProperties(findQualifyingProperties(etreeEl(sigEl))).AddChild(tsvd)
 	if _, err := (&Verifier{Roots: roots, TSARoots: tsa.roots}).VerifyXAdES(doc, sigEl); err == nil {
 		t.Fatal("timestamp from a revoked TSA certificate was accepted")
 	}
@@ -261,7 +261,7 @@ func TestRecoveredSignatureStillRejectsBadTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ensureUnsignedSignatureProperties(findQualifyingProperties(sigEl)).AddChild(buildXAdESTimeStamp("SignatureTimeStamp", nil, AlgExcC14N, badToken))
+	ensureUnsignedSignatureProperties(findQualifyingProperties(etreeEl(sigEl))).AddChild(buildXAdESTimeStamp("SignatureTimeStamp", nil, AlgExcC14N, badToken))
 	crl := revokingCRL(t, ca, caKey, time.Unix(revPast, 0), time.Unix(revFuture, 0))
 	extendLTWith(t, doc, sigEl, &ValidationData{CRLs: [][]byte{crl}})
 	rep := (&Verifier{Roots: rootsOf(ca), TSARoots: tsa.roots, Now: fixedNow(tNow)}).Validate(doc, sigEl, ProcessWithTime)
@@ -334,7 +334,7 @@ func TestDataObjectsTimeStampExcludesSignedProperties(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := dataObjectsTimeStampInput(doc, sig, defaultIDAttrs, nil)
+	got, err := dataObjectsTimeStampInput(etreeDoc(doc), sig, defaultIDAttrs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestDataObjectsTimeStampExcludesSignedProperties(t *testing.T) {
 			dataRef = r
 		}
 	}
-	want, err := referenceDigestInput(dataRef, doc, defaultIDAttrs)
+	want, err := referenceDigestInput(dataRef, etreeDoc(doc), defaultIDAttrs)
 	if err != nil {
 		t.Fatal(err)
 	}

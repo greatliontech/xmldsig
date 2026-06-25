@@ -29,7 +29,7 @@ func extendLTA(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig)
 	if opts.TSA == nil {
 		return errors.New("xmldsig: ExtendLTA requires a non-nil TSA client")
 	}
-	sig, err := ParseSignature(sigEl)
+	sig, err := parseSignature(sigEl)
 	if err != nil {
 		return err
 	}
