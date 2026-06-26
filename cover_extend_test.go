@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/x509"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -31,22 +32,42 @@ func (t *extcovCtxTSA) Timestamp(ctx context.Context, input []byte, hash crypto.
 }
 
 // TestTSACovExtendNoQualifyingProperties covers the Extend* guard for a non-XAdES signature
-// (extendQP): without QualifyingProperties, ExtendT must refuse rather than dereference nil.
+// (extendQP): without QualifyingProperties, EVERY Extend* function must refuse — before any
+// level-specific work — rather than dereference nil.
 func TestTSACovExtendNoQualifyingProperties(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
-	doc := parseDoc(t, `<doc><content>x</content></doc>`)
-	// Plain (non-XAdES) signature: no XAdES properties => no QualifyingProperties.
-	sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}}).
-		SignEnveloped(doc, doc.Root())
-	if err != nil {
-		t.Fatal(err)
+	tsa := newTestTSA(t)
+	refs := &CompleteRefs{Certificates: []*x509.Certificate{ca}}
+	data := &ValidationData{Certificates: []*x509.Certificate{ca}}
+	cases := []struct {
+		name string
+		fn   func(doc *Document, sig *Element) error
+	}{
+		{"ExtendT", func(d *Document, s *Element) error { return ExtendT(d, s, tsa, ExtendTOptions{}) }},
+		{"ExtendC", func(d *Document, s *Element) error { return ExtendC(d, s, refs, ExtendCOptions{}) }},
+		{"ExtendX", func(d *Document, s *Element) error { return ExtendX(d, s, tsa, ExtendXOptions{}) }},
+		{"ExtendLT", func(d *Document, s *Element) error { return ExtendLT(d, s, data) }},
+		{"ExtendLTA", func(d *Document, s *Element) error { return ExtendLTA(d, s, tsa, ExtendLTAOptions{}) }},
 	}
-	if findQualifyingProperties(etreeEl(sigEl)) != nil {
-		t.Skip("signer unexpectedly produced QualifyingProperties; guard not reachable here")
-	}
-	if err := ExtendT(doc, sigEl, newTestTSA(t), ExtendTOptions{}); err == nil {
-		t.Error("ExtendT on a non-XAdES signature should error (no QualifyingProperties)")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := parseDoc(t, `<doc><content>x</content></doc>`)
+			// Plain (non-XAdES) signature: no XAdES properties => no QualifyingProperties.
+			sigEl, err := (&Signer{Key: leafKey, Certs: []*x509.Certificate{leaf}}).SignEnveloped(doc, doc.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Precondition (asserted, not skipped): a plain Signer must not emit QualifyingProperties,
+			// so the extendQP guard is genuinely reachable. If this ever breaks, fail loudly rather
+			// than let the test pass green while testing nothing.
+			if findQualifyingProperties(etreeEl(sigEl)) != nil {
+				t.Fatal("plain (non-XAdES) Signer unexpectedly produced QualifyingProperties — test precondition violated")
+			}
+			if err := tc.fn(doc, sigEl); err == nil || !strings.Contains(err.Error(), "not a XAdES signature") {
+				t.Errorf("%s on a non-XAdES signature: got %v, want the no-QualifyingProperties guard error", tc.name, err)
+			}
+		})
 	}
 }
 

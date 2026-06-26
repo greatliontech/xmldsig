@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/asn1"
 	"math/big"
 	"testing"
 )
@@ -68,25 +69,23 @@ func TestECDSAP1363RoundTrip(t *testing.T) {
 }
 
 func TestDecodeECDSAP1363RejectsWrongLength(t *testing.T) {
-	// A DER-encoded ECDSA signature is variable length and must be rejected — this is
-	// the interop trap INV-ECDSA-P1363 guards against.
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// A DER-encoded ECDSA signature is variable length and must be rejected — this is the interop
+	// trap INV-ECDSA-P1363 guards against. A 64-byte blob is by definition a valid P1363 P-256
+	// signature, so rather than sign with a random key (whose DER form is occasionally 64 bytes,
+	// forcing a skip) we build a DETERMINISTIC DER signature that is never 64 bytes: a SEQUENCE of
+	// two INTEGERs at the curve order, which marshals to ~72 bytes. Rejection is then asserted
+	// unconditionally.
+	type ecdsaSig struct{ R, S *big.Int }
+	rs := new(big.Int).Sub(elliptic.P256().Params().N, big.NewInt(1)) // a full-width 32-byte integer
+	der, err := asn1.Marshal(ecdsaSig{R: rs, S: rs})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := sha256.Sum256([]byte("x"))
-	der, err := ecdsa.SignASN1(rand.Reader, priv, h[:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A 64-byte string is by definition a valid P1363 P-256 signature, so the test is
-	// only meaningful when the DER form is not coincidentally 64 bytes — assert that as
-	// a precondition, then require rejection unconditionally.
 	if len(der) == 64 {
-		t.Skipf("DER signature coincidentally %d bytes; P1363/DER are ambiguous at this length", len(der))
+		t.Fatalf("deterministic DER vector is 64 bytes (%d); the rejection test needs a non-64 length", len(der))
 	}
 	if _, _, err := decodeECDSAP1363(elliptic.P256(), der); err == nil {
-		t.Fatalf("decode accepted %d-byte DER signature, want rejection", len(der))
+		t.Fatalf("decode accepted a %d-byte DER signature, want rejection", len(der))
 	}
 	for _, n := range []int{0, 63, 65, 32, 128} {
 		if _, _, err := decodeECDSAP1363(elliptic.P256(), make([]byte, n)); err == nil {
