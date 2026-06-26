@@ -1,0 +1,39 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The c14n differential tests (TestC14NDifferentialVsXmllint, TestExclusiveDifferentialVsXmllint)
+      # and the openssl interop test (TestSignatureInteropOpenSSL) verify the library against reference
+      # implementations. They t.Skip when the tool is absent, so install both — otherwise those checks
+      # would silently skip in CI and the green would be meaningless for cross-implementation correctness.
+      - name: Install xmllint and openssl
+        run: sudo apt-get update && sudo apt-get install -y libxml2-utils openssl
+
+      - name: Verify the reference tools are present (so the differential/interop tests run, not skip)
+        run: xmllint --version && openssl version
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "gofmt needs to run on:"; echo "$unformatted"; exit 1; fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
