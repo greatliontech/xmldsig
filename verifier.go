@@ -1,16 +1,22 @@
 package xmldsig
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/dsa" //nolint:staticcheck // DSA is verify-only and obsolete, but supported for key pinning
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/subtle"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/beevik/etree"
+	"github.com/greatliontech/xmldsig/internal/c14n"
 	"github.com/greatliontech/xmldsig/internal/xmltree"
 	"golang.org/x/crypto/ocsp"
 )
@@ -39,15 +45,15 @@ const (
 )
 
 // Policy is the verifier's allow-list and strength policy: which algorithms are acceptable,
-// minimum key strength, and whether external references are dereferenced. A document never
-// selects its own acceptable algorithm — anything outside the policy fails closed
-// (INV-ALG-ALLOWLIST, docs/spec/security.md §2).
+// minimum key strength, and whether external references or legacy XAdES forms are accepted. A
+// document never selects its own acceptable algorithm — anything outside the policy fails closed
+// (INV-ALG-ALLOWLIST, docs/specs/security.md §2).
 type Policy struct {
 	Canonicalization map[AlgorithmID]bool // acceptable CanonicalizationMethod / c14n transforms
 	Digest           map[AlgorithmID]bool // acceptable DigestMethod
 	Signature        map[AlgorithmID]bool // acceptable SignatureMethod
 	Transform        map[AlgorithmID]bool // acceptable transforms (besides canonicalization)
-	MinRSABits       int                  // minimum RSA modulus size; 0 disables the check
+	MinRSABits       int                  // minimum RSA modulus size; 0 uses default (2048), <0 disables
 	// AlgorithmExpiry optionally records, per signature/digest algorithm, the time up to which it is
 	// considered cryptographically reliable (a "sunset date", à la ETSI TS 119 312). An algorithm
 	// allowed by the lists above but used at or after its sunset is INDETERMINATE/
@@ -56,7 +62,7 @@ type Policy struct {
 	// sunset. Absent ⇒ no sunset (the algorithm is reliable as long as it is on the allow-lists).
 	AlgorithmExpiry map[AlgorithmID]time.Time
 	// ValidationModel selects the X.509 validity model for the §5.6 past-validation processes
-	// (ShellModel default; see ValidationModel). Affects only the §5.6.2.2 step-2b revocation slide.
+	// (ShellModel default; see ValidationModel).
 	ValidationModel ValidationModel
 	// TimeStampDelay optionally bounds how long after the claimed SigningTime the signature may first be
 	// timestamped (EN 319 102-1 §5.5.4 step 5 / §5.6.3 step 8). When > 0 and the signature carries a
@@ -67,11 +73,22 @@ type Policy struct {
 
 	RequireKeyInfo          bool // require a ds:KeyInfo
 	AllowExternalReferences bool // permit dereferencing non-same-document references
+
+	// AllowLegacyXAdES permits legacy ETSI TS 101 903 v1.2.2 XAdES elements
+	// (http://uri.etsi.org/01903/v1.2.2#) and versioned SignedProperties Reference/@Type URIs
+	// (.../v1.2.2#SignedProperties, .../v1.3.2#SignedProperties, .../v1.4.1#SignedProperties).
+	// Disabled in DefaultPolicy; enabled in FacturaePolicy. CheckBaseline remains strict regardless.
+	AllowLegacyXAdES bool
+	// AllowKeyInfoReferenceBinding permits legacy TS 101 903 §4.4.1 / EN 319 102-1 §5.2.3.4 XAdES
+	// signatures that omit xades:SigningCertificate(V2) when ds:KeyInfo carrying the signing
+	// certificate is itself signed by a validated ds:Reference (e.g. URI="#Certificate1"). Disabled
+	// in DefaultPolicy; enabled in FacturaePolicy(true).
+	AllowKeyInfoReferenceBinding bool
 }
 
 // DefaultPolicy is the strict-secure default: SHA-2 digests only (no SHA-1), modern signature
 // methods (no DSA, no SHA-1 signatures, no HMAC — HMAC proves shared-key authentication, not
-// signer identity, docs/spec/security.md §4), RSA ≥ 2048 bits, and no external dereference.
+// signer identity, docs/specs/security.md §4), RSA ≥ 2048 bits, and no external dereference.
 func DefaultPolicy() Policy {
 	allC14N := map[AlgorithmID]bool{
 		AlgC14N10: true, AlgC14N10WithComments: true,
@@ -101,14 +118,14 @@ func DefaultPolicy() Policy {
 // Verifier validates signatures under a Policy and a trust configuration. The verification key
 // is established by binding KeyInfo to a trust anchor: either a configured certificate-chain
 // root set (Roots) or a caller-supplied KeyFunc. A key is never trusted merely because it
-// appears in KeyInfo (INV-KEYINFO-UNTRUSTED, docs/spec/security.md §4).
+// appears in KeyInfo (INV-KEYINFO-UNTRUSTED, docs/specs/security.md §4).
 type Verifier struct {
 	Policy        Policy
 	Roots         *x509.CertPool // trust anchors; KeyInfo certificates are chain-validated against these
 	Intermediates *x509.CertPool // optional additional intermediate certificates
 	// KeyFunc, if set, supplies the verification key directly (e.g. a pinned public key, or an
 	// HMAC secret as []byte), bypassing certificate-chain validation. It is the caller's
-	// responsibility to return only a trusted key.
+	// responsibility to return only a trusted key; Policy.MinRSABits is still enforced on it.
 	KeyFunc func(ki *KeyInfo, method AlgorithmID) (crypto.PublicKey, error)
 	// TrustedKeys pins public keys: a signature whose KeyInfo carries a bare ds:KeyValue is
 	// trusted only when that key matches one of these (there is no certificate chain to
@@ -123,7 +140,7 @@ type Verifier struct {
 	RequireSignaturePolicy *SignaturePolicyRequirement
 	// TSARoots are the trust anchors for timestamp (TSA) certificates: each timestamp token's TSA
 	// certificate is chain-validated against these at the token's genTime. A signature that carries
-	// timestamp tokens cannot validate those tokens when TSARoots is nil.
+	// timestamp tokens cannot validate those tokens' chains when TSARoots is nil.
 	TSARoots *x509.CertPool
 	// Now supplies the time for certificate validity checks; defaults to time.Now.
 	Now func() time.Time
@@ -165,16 +182,177 @@ type SignaturePolicyRequirement struct {
 type Result struct {
 	Signature   *Signature
 	References  []*ValidatedReference // the references whose digests were validated
-	SigningCert *x509.Certificate     // the leaf certificate, when verified via a chain
+	SigningCert *x509.Certificate     // the signing leaf certificate, when verified via a certificate
 	Chains      [][]*x509.Certificate
 }
 
-// ValidatedReference pairs a validated reference with the exact element it digested, so the
-// caller acts on that node rather than re-resolving by name (INV-REF-IS-WHAT-APP-READS,
-// docs/spec/security.md §1). Element is nil for the whole-document reference (URI="").
+// DataReferences returns the validated references that represent signed application data payloads —
+// excluding XAdES SignedProperties references, CountersignedSignature references, Manifest
+// references, ds:Signature / ds:SignedInfo / ds:SignatureValue targets, empty-DigestInput
+// ds:Signature subtrees, and any same-document reference whose resolved element is ds:KeyInfo (such
+// as AutoFirma's #Certificate1) or lies within ds:KeyInfo or xades:QualifyingProperties.
+func (r *Result) DataReferences() []*ValidatedReference {
+	if r == nil {
+		return nil
+	}
+	var out []*ValidatedReference
+	for _, vr := range r.References {
+		if vr == nil || vr.Reference == nil || isNonPayloadReference(vr) {
+			continue
+		}
+		out = append(out, vr)
+	}
+	return out
+}
+
+func isNonPayloadReference(vr *ValidatedReference) bool {
+	typ := vr.Reference.Type
+	if isAnySignedPropertiesType(typ) || typ == XAdESCounterSignatureType || typ == ManifestReferenceType {
+		return true
+	}
+	el := vr.targetElement()
+	if el == nil {
+		return false
+	}
+	if nsLocal(el, NamespaceDS, elemManifest) ||
+		nsLocal(el, NamespaceDS, elemSignature) ||
+		nsLocal(el, NamespaceDS, elemSignedInfo) ||
+		nsLocal(el, NamespaceDS, elemSignatureValue) {
+		return true
+	}
+	if len(vr.DigestInput) == 0 && ancestorSignature(el) != nil {
+		return true
+	}
+	for p := el; p != nil; p = p.Parent() {
+		if nsLocal(p, NamespaceDS, elemKeyInfo) {
+			return true
+		}
+		if p.Tag == "QualifyingProperties" && isXAdESNamespace(p.NamespaceURI(), true) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidatedReference pairs a validated reference with the exact post-transform octets it digested
+// and (when the transform pipeline yields a non-empty canonicalized XML node-set for a same-document
+// #id target) the resolved element identity (INV-REF-IS-WHAT-APP-READS, docs/specs/security.md §1).
+//
+// Element is nil for whole-document references (URI=""), external references, octet-producing
+// references (AlgBase64, which digests decoded character data rather than element markup), and
+// empty-output references (len(DigestInput) == 0, such as a #id inside ds:Signature stripped by a
+// signature-excluding transform). Applications unmarshaling signed XML or reading signed bytes
+// should call PayloadBytes() (or inspect DigestInput directly), which derives exclusively from the
+// digest-verified octets rather than the live pre-transform DOM.
 type ValidatedReference struct {
 	Reference *Reference
 	Element   *Element
+	// DigestInput holds an immutable copy of the exact post-transform octets whose digest matched
+	// Reference.DigestValue (INV-DIGEST-OVER-TRANSFORMED).
+	DigestInput []byte
+
+	// resolvedEl retains the same-document #id target element even when Element is nil (e.g. under
+	// AlgBase64), so internal structural classifiers (DataReferences, KeyInfo binding) can still
+	// identify ds:KeyInfo / QualifyingProperties / ds:Manifest targets.
+	resolvedEl *etree.Element
+}
+
+func (vr *ValidatedReference) targetElement() *etree.Element {
+	if vr == nil {
+		return nil
+	}
+	if el := etreeEl(vr.Element); el != nil {
+		return el
+	}
+	return vr.resolvedEl
+}
+
+func hasBase64Transform(ref *Reference) bool {
+	if ref == nil {
+		return false
+	}
+	for _, t := range ref.Transforms {
+		if t.Algorithm == AlgBase64 {
+			return true
+		}
+	}
+	return false
+}
+
+func isXMLMediaType(mimeType string) bool {
+	base, _, _ := strings.Cut(mimeType, ";")
+	mt := strings.ToLower(strings.TrimSpace(base))
+	if mt == "text/xml" || mt == "application/xml" {
+		return true
+	}
+	slash := strings.IndexByte(mt, '/')
+	return slash > 0 && strings.HasSuffix(mt[slash+1:], "+xml")
+}
+
+// PayloadBytes returns a fresh copy of the verified application payload bytes for vr, derived
+// exclusively from vr.DigestInput (never from the live untrusted DOM — INV-REF-IS-WHAT-APP-READS):
+//
+//   - For enveloped whole-document references (URI=""), same-document #id element references,
+//     detached external references, and AlgBase64 references, it returns a defensive copy of
+//     vr.DigestInput (which already has any excluded Signature subtrees removed and signed
+//     namespaces materialized).
+//   - For enveloping ds:Object references (without AlgBase64), it parses vr.DigestInput, verifies
+//     that the digested ds:Object carries an XML-compatible MimeType (empty, text/xml,
+//     application/xml, or *+xml), no Encoding attribute, whitespace-only surrounding character
+//     data, and exactly one child payload element, and canonicalizes that child element under
+//     Canonical XML 1.1 (materializing signed namespace bindings, xml:lang, xml:space, and xml:base
+//     from the digested ds:Object while never copying ds:Object's xml:id onto the payload or
+//     inheriting unsigned attributes from ancestor ds:Signature elements).
+func (vr *ValidatedReference) PayloadBytes() ([]byte, error) {
+	if vr == nil {
+		return nil, errors.New("xmldsig: nil ValidatedReference")
+	}
+	cloneBytes := func(b []byte) []byte {
+		if len(b) == 0 {
+			return []byte{}
+		}
+		return bytes.Clone(b)
+	}
+	if vr.Reference != nil && hasBase64Transform(vr.Reference) {
+		return cloneBytes(vr.DigestInput), nil
+	}
+	if vr.Element != nil && vr.Element.NamespaceURI() == NamespaceDS && vr.Element.Tag() == elemObject {
+		objDoc, err := Parse(vr.DigestInput)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: enveloping ds:Object DigestInput is not well-formed XML: %w", err)
+		}
+		objRoot := etreeDoc(objDoc).Root()
+		if !nsLocal(objRoot, NamespaceDS, elemObject) {
+			return nil, errors.New("xmldsig: enveloping ds:Object DigestInput root is not ds:Object")
+		}
+		if mt := strings.TrimSpace(unprefixedAttr(objRoot, attrMimeType)); mt != "" && !isXMLMediaType(mt) {
+			return nil, fmt.Errorf("xmldsig: ds:Object MimeType %q is not XML; inspect DigestInput directly", mt)
+		}
+		if enc := strings.TrimSpace(unprefixedAttr(objRoot, attrEncoding)); enc != "" {
+			return nil, fmt.Errorf("xmldsig: ds:Object carries Encoding %q; inspect DigestInput directly", enc)
+		}
+		var payloadEl *etree.Element
+		elCount := 0
+		for _, tok := range objRoot.Child {
+			switch t := tok.(type) {
+			case *etree.Element:
+				payloadEl = t
+				elCount++
+			case *etree.CharData:
+				if strings.Trim(t.Data, " \t\n\r") != "" {
+					return nil, errors.New("xmldsig: enveloping ds:Object contains non-whitespace character data; inspect DigestInput directly")
+				}
+			case *etree.Comment:
+			default:
+				return nil, errors.New("xmldsig: enveloping ds:Object contains unexpected child token; inspect DigestInput directly")
+			}
+		}
+		if elCount != 1 {
+			return nil, fmt.Errorf("xmldsig: enveloping ds:Object has %d child elements, want exactly 1; inspect DigestInput directly", elCount)
+		}
+		return c14n.Canonicalize(c14n.Options{Version: c14n.V11}, payloadEl)
+	}
+	return cloneBytes(vr.DigestInput), nil
 }
 
 // policy returns the effective Policy: the caller's Policy with any UNSET field defaulted from
@@ -219,7 +397,14 @@ func (v *Verifier) idAttrs() []IDAttr {
 	if len(v.IDAttributes) == 0 {
 		return defaultIDAttrs
 	}
-	return append(append([]IDAttr{}, defaultIDAttrs...), v.IDAttributes...)
+	out := make([]IDAttr, 0, len(defaultIDAttrs)+len(v.IDAttributes))
+	out = append(out, defaultIDAttrs...)
+	for _, a := range v.IDAttributes {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // FindSignatures returns every ds:Signature element in root's subtree (root included), in
@@ -233,16 +418,18 @@ func findSignatures(root *etree.Element) []*etree.Element {
 		return nil
 	}
 	var out []*etree.Element
-	stack := []*etree.Element{root}
+	var stackBuf [64]*etree.Element
+	stack := append(stackBuf[:0], root)
 	for len(stack) > 0 {
 		el := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if nsLocal(el, NamespaceDS, elemSignature) {
 			out = append(out, el)
 		}
-		children := el.ChildElements()
-		for i := len(children) - 1; i >= 0; i-- {
-			stack = append(stack, children[i])
+		for i := len(el.Child) - 1; i >= 0; i-- {
+			if c, ok := el.Child[i].(*etree.Element); ok {
+				stack = append(stack, c)
+			}
 		}
 	}
 	return out
@@ -264,7 +451,11 @@ func (v *Verifier) VerifyDocument(doc *Document) (*Result, error) {
 	sigs := findSignatures(edoc.Root())
 	switch len(sigs) {
 	case 1:
-		return v.Verify(doc, wrapEl(sigs[0]))
+		res, err := v.verifyChecked(edoc, sigs[0], nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	case 0:
 		return nil, errors.New("xmldsig: no signature found")
 	default:
@@ -292,10 +483,18 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 	if err := checkVerificationDocument(doc); err != nil {
 		return nil, err
 	}
+	return v.verifyChecked(doc, sigEl, nil, extraIntermediates)
+}
+
+func (v *Verifier) verifyChecked(doc *etree.Document, sigEl *etree.Element, parsedSig *Signature, extraCerts []*x509.Certificate) (*Result, error) {
 	policy := v.policy()
-	sig, err := parseSignature(sigEl)
-	if err != nil {
-		return nil, err
+	sig := parsedSig
+	if sig == nil {
+		var err error
+		sig, err = parseSignature(sigEl)
+		if err != nil {
+			return nil, err
+		}
 	}
 	si := sig.SignedInfo
 
@@ -308,27 +507,30 @@ func (v *Verifier) verify(doc *etree.Document, sigEl *etree.Element, extraInterm
 		return nil, err
 	}
 
-	key, leaf, err := v.extractSigningKey(sig, si.SignatureMethod, policy)
+	c14nBytes, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.el}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
 	if err != nil {
 		return nil, err
 	}
 
-	c14n, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: si.el}, si.CanonicalizationMethod, si.C14NInclusivePrefixes)
+	key, leaf, sigAlreadyVerified, err := v.extractSigningKey(sig, sigEl, extraCerts, si.SignatureMethod, c14nBytes, policy)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyValue(si.SignatureMethod, key, c14n, sig.SignatureValue); err != nil {
-		return nil, err
+
+	if !sigAlreadyVerified {
+		if err := verifyValue(si.SignatureMethod, key, c14nBytes, sig.SignatureValue); err != nil {
+			return nil, err
+		}
 	}
 
 	// References and the signature value are now validated. Chain validation runs only after the
 	// cryptographic checks succeed (§5.3.4 step 5(f)). On a CHAIN-only failure the result is returned
-	// alongside the error (Chains empty): the signed octets are authentic, so VerifyXAdES can still
-	// evaluate the XAdES element invariants — a §5.5/§5.6 recovery from the chain status must not reach
-	// PASSED while skipping them. The public Verify maps any error to (nil, err).
+	// alongside the error (Chains nil): the signed octets are authentic, so VerifyXAdES / Validate can
+	// still evaluate the XAdES element invariants and surface the verified payload + SigningCert on
+	// Indeterminate reports. The public Verify maps any error to (nil, err).
 	res := &Result{Signature: sig, References: validated, SigningCert: leaf}
 	if leaf != nil {
-		chains, err := v.validateChain(leaf, sig.KeyInfo, extraIntermediates, v.now())
+		chains, err := v.validateChain(leaf, sig.KeyInfo, extraCerts, v.now())
 		if err != nil {
 			return res, err
 		}
@@ -354,10 +556,11 @@ type policedAlgorithm struct {
 // gate — the drift that would otherwise let a forbidden c14n/transform recover to PASSED without
 // cryptographic verification (see checkCryptoConstraintsAt).
 func signedInfoAlgorithms(si *SignedInfo, policy Policy) []policedAlgorithm {
-	out := []policedAlgorithm{
-		{si.CanonicalizationMethod, policy.Canonicalization, "canonicalization"},
-		{si.SignatureMethod, policy.Signature, "signature method"},
-	}
+	out := make([]policedAlgorithm, 0, 2+len(si.References)*3)
+	out = append(out,
+		policedAlgorithm{si.CanonicalizationMethod, policy.Canonicalization, "canonicalization"},
+		policedAlgorithm{si.SignatureMethod, policy.Signature, "signature method"},
+	)
 	for _, ref := range si.References {
 		out = append(out, policedAlgorithm{ref.DigestMethod, policy.Digest, "digest"})
 		for _, t := range ref.Transforms {
@@ -393,14 +596,14 @@ func isSameDocumentURI(uri string) bool {
 }
 
 // validateReferences recomputes each reference digest and compares it (in constant time) to
-// the stored DigestValue, recording the validated element identity.
+// the stored DigestValue, recording the validated element identity and exact post-transform octets.
 func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*ValidatedReference, error) {
 	idAttrs := v.idAttrs()
-	var out []*ValidatedReference
+	out := make([]*ValidatedReference, 0, len(si.References))
 	for _, ref := range si.References {
-		input, err := referenceDigestInput(ref, doc, idAttrs)
+		input, resolved, err := referenceDigestInputWithTarget(ref, doc, idAttrs)
 		if err != nil {
-			// referenceDigestInput already classifies the failure (ErrSignedDataNotFound for a
+			// referenceDigestInputWithTarget already classifies the failure (ErrSignedDataNotFound for a
 			// dereference failure, ErrReferenceProcessing for a transform/canonicalization failure); add
 			// the reference identity without flattening that distinction.
 			return nil, fmt.Errorf("reference %q: %w", ref.URI, err)
@@ -412,7 +615,22 @@ func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*V
 		if subtle.ConstantTimeCompare(sum, ref.DigestValue) != 1 {
 			return nil, fmt.Errorf("%w: reference %q", ErrDigestMismatch, ref.URI)
 		}
-		out = append(out, &ValidatedReference{Reference: ref, Element: wrapEl(v.resolvedElement(doc, ref))})
+		// referenceDigestInputWithTarget returns a freshly allocated non-nil []byte owned solely by
+		// this call (and PayloadBytes clones on read), so no second copy of the payload is needed.
+		digestInput := input
+		if digestInput == nil {
+			digestInput = []byte{}
+		}
+		var wrappedEl *Element
+		if !hasBase64Transform(ref) && len(digestInput) > 0 {
+			wrappedEl = wrapEl(resolved)
+		}
+		out = append(out, &ValidatedReference{
+			Reference:   ref,
+			Element:     wrappedEl,
+			DigestInput: digestInput,
+			resolvedEl:  resolved,
+		})
 	}
 	return out, nil
 }
@@ -420,10 +638,14 @@ func (v *Verifier) validateReferences(doc *etree.Document, si *SignedInfo) ([]*V
 // resolvedElement returns the element a same-document reference resolved to (the identity the
 // caller must act on), or nil for the whole-document reference / external references.
 func (v *Verifier) resolvedElement(doc *etree.Document, ref *Reference) *etree.Element {
+	return v.resolvedElementWithAttrs(doc, ref, v.idAttrs())
+}
+
+func (v *Verifier) resolvedElementWithAttrs(doc *etree.Document, ref *Reference, idAttrs []IDAttr) *etree.Element {
 	if !ref.HasURI || ref.URI == "" || ref.URI[0] != '#' {
 		return nil
 	}
-	el, err := resolveID(doc.Root(), ref.URI[1:], v.idAttrs())
+	el, err := resolveID(doc.Root(), ref.URI[1:], idAttrs)
 	if err != nil {
 		return nil
 	}
@@ -431,65 +653,204 @@ func (v *Verifier) resolvedElement(doc *etree.Document, ref *Reference) *etree.E
 }
 
 // extractSigningKey establishes the verification key WITHOUT validating a certificate chain. With
-// KeyFunc set, it is used directly; otherwise the leaf certificate / pinned KeyValue from
-// KeyInfo/X509Data supplies the key (INV-KEYINFO-UNTRUSTED). The returned leaf is non-nil exactly
-// when a chain must subsequently be validated (i.e. KeyInfo carried a certificate); it is nil for
-// KeyFunc and pinned-KeyValue trust, which have no chain.
+// KeyFunc set, it is used directly (and still checked against Policy.MinRSABits); otherwise the
+// signing certificate or pinned KeyValue from KeyInfo/CertificateValues supplies the key
+// (INV-KEYINFO-UNTRUSTED). The returned leaf is non-nil exactly when a chain must subsequently be
+// validated.
 //
 // Separating key extraction from chain validation lets the cryptographic signature check run
 // BEFORE the X.509 status is reported, per EN 319 102-1 §5.3.4 step 5(f) / NOTE 2 — a cryptographic
 // failure (TOTAL-FAILED) must dominate an INDETERMINATE chain sub-indication.
-func (v *Verifier) extractSigningKey(sig *Signature, method AlgorithmID, policy Policy) (crypto.PublicKey, *x509.Certificate, error) {
+func (v *Verifier) extractSigningKey(sig *Signature, sigEl *etree.Element, extraCerts []*x509.Certificate, method AlgorithmID, c14nSignedInfo []byte, policy Policy) (crypto.PublicKey, *x509.Certificate, bool, error) {
 	if policy.RequireKeyInfo && sig.KeyInfo == nil {
-		return nil, nil, errors.New("xmldsig: policy requires KeyInfo but none present")
+		return nil, nil, false, errors.New("xmldsig: policy requires KeyInfo but none present")
 	}
 	if v.KeyFunc != nil {
 		key, err := v.KeyFunc(sig.KeyInfo, method)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
-		return key, nil, nil
+		if err := checkKeyStrength(key, policy); err != nil {
+			return nil, nil, false, err
+		}
+		return key, nil, false, nil
 	}
-	if sig.KeyInfo == nil {
-		return nil, nil, fmt.Errorf("%w: no KeyInfo and no KeyFunc to supply a trusted key", ErrNoSigningCertificate)
-	}
-	certs := keyInfoCertificates(sig.KeyInfo)
-	if len(certs) == 0 {
+	leaf, verified := selectSigningCertificate(sig, sigEl, extraCerts, method, c14nSignedInfo, policy)
+	if leaf == nil {
+		if sig.KeyInfo == nil {
+			return nil, nil, false, fmt.Errorf("%w: no KeyInfo and no KeyFunc to supply a trusted key", ErrNoSigningCertificate)
+		}
 		// No certificate to chain-validate: a bare ds:KeyValue is trusted only by pinning
 		// against TrustedKeys (there is no chain to validate) — INV-KEYINFO-UNTRUSTED.
 		if pub := matchTrustedKey(sig.KeyInfo.KeyValue, v.TrustedKeys); pub != nil {
 			if err := checkKeyStrength(pub, policy); err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
-			return pub, nil, nil
+			return pub, nil, false, nil
 		}
-		return nil, nil, fmt.Errorf("%w: KeyInfo has no certificate, and KeyValue not pinned in TrustedKeys", ErrNoSigningCertificate)
+		return nil, nil, false, fmt.Errorf("%w: KeyInfo has no certificate, and KeyValue not pinned in TrustedKeys", ErrNoSigningCertificate)
 	}
-	leaf := certs[0]
 	if err := checkKeyStrength(leaf.PublicKey, policy); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return leaf.PublicKey, leaf, nil
+	return leaf.PublicKey, leaf, verified, nil
 }
 
-// validateChain validates the leaf certificate's chain to the configured trust roots, using the
-// KeyInfo certificates after the leaf plus extraIntermediates (e.g. embedded CertificateValues —
-// the EN 319 102-1 §5.2.6 "Other Certificates") as intermediate candidates.
+// selectSigningCertificate chooses the signing leaf certificate from unordered candidate pools
+// (ds:KeyInfo X509Data followed by extraCerts such as XAdES CertificateValues). PKCS#12, Java, and
+// Windows signers frequently emit [RootCA, IntermediateCA, Leaf] in ds:X509Data, and legacy V1
+// xades:SigningCertificate lists certificates in arbitrary order (TS 101 903 §7.2.2), whereas V2
+// xades:SigningCertificateV2 places the signing certificate at Cert[0] (EN 319 132-1 §5.2.2).
+//
+// Candidates are ranked lexicographically by:
+//  1. Cryptographically verifying c14nSignedInfo (when c14nSignedInfo is supplied);
+//  2. Matching SigningCertificateV2 Cert[0] (or any Cert in V1 SigningCertificate);
+//  3. Non-CA BasicConstraints (!IsCA);
+//  4. Signing-compatible KeyUsage;
+//  5. Public-key algorithm compatibility with SignatureMethod.
+func selectSigningCertificate(sig *Signature, sigEl *etree.Element, extraCerts []*x509.Certificate, method AlgorithmID, c14nSignedInfo []byte, policy Policy) (*x509.Certificate, bool) {
+	var candidates []*x509.Certificate
+	addUnique := func(cs []*x509.Certificate) {
+		for _, c := range cs {
+			if c == nil {
+				continue
+			}
+			dup := false
+			for _, ex := range candidates {
+				if bytes.Equal(c.Raw, ex.Raw) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				candidates = append(candidates, c)
+			}
+		}
+	}
+	if sig != nil && sig.KeyInfo != nil {
+		addUnique(keyInfoCertificates(sig.KeyInfo))
+	}
+	addUnique(extraCerts)
+
+	if len(candidates) == 0 {
+		return nil, false
+	}
+	if len(candidates) == 1 {
+		return candidates[0], false
+	}
+
+	matchXAdES := signingCertDigestMatcher(sigEl, policy)
+
+	var best *x509.Certificate
+	bestScore := -1
+	bestVerified := false
+	for _, c := range candidates {
+		score := 0
+		verified := false
+		if c14nSignedInfo != nil && sig != nil && verifyValue(method, c.PublicKey, c14nSignedInfo, sig.SignatureValue) == nil {
+			verified = true
+			score |= 1 << 4
+		}
+		if matchXAdES != nil && matchXAdES(c) {
+			score |= 1 << 3
+		}
+		if !c.IsCA {
+			score |= 1 << 2
+		}
+		if c.KeyUsage == 0 || c.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) != 0 {
+			score |= 1 << 1
+		}
+		if publicKeyMatchesMethod(c.PublicKey, method) {
+			score |= 1 << 0
+		}
+		if score > bestScore {
+			best, bestScore, bestVerified = c, score, verified
+		}
+	}
+	return best, bestVerified
+}
+
+func publicKeyMatchesMethod(pub crypto.PublicKey, method AlgorithmID) bool {
+	if _, ok := dsaVerifyHashes[method]; ok {
+		_, isDSA := pub.(*dsa.PublicKey)
+		return isDSA
+	}
+	sc, ok := sigSchemes[method]
+	if !ok {
+		return false
+	}
+	switch sc.algo {
+	case algRSAPKCS1, algRSAPSS:
+		_, ok := pub.(*rsa.PublicKey)
+		return ok
+	case algECDSA:
+		_, ok := pub.(*ecdsa.PublicKey)
+		return ok
+	case algEd25519:
+		_, ok := pub.(ed25519.PublicKey)
+		return ok
+	default:
+		return false
+	}
+}
+
+func signingCertDigestMatcher(sigEl *etree.Element, policy Policy) func(*x509.Certificate) bool {
+	if sigEl == nil {
+		return nil
+	}
+	allowLegacy := policy.AllowLegacyXAdES
+	ssp := xadesChildOpts(xadesChildOpts(findQualifyingPropertiesOpts(sigEl, allowLegacy), "SignedProperties", allowLegacy), "SignedSignatureProperties", allowLegacy)
+	if ssp == nil {
+		return nil
+	}
+	if scV2 := xadesChildOpts(ssp, "SigningCertificateV2", allowLegacy); scV2 != nil {
+		first := xadesChildOpts(scV2, "Cert", allowLegacy)
+		if first == nil {
+			return nil
+		}
+		return func(c *x509.Certificate) bool {
+			return verifyXAdESCertEl(first, c, policy, true) == nil
+		}
+	}
+	if scV1 := xadesChildOpts(ssp, "SigningCertificate", allowLegacy); scV1 != nil {
+		certs := xadesChildrenOpts(scV1, "Cert", allowLegacy)
+		if len(certs) == 0 {
+			return nil
+		}
+		return func(c *x509.Certificate) bool {
+			for _, certEl := range certs {
+				if verifyXAdESCertEl(certEl, c, policy, false) == nil {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return nil
+}
+
+// validateChain validates the leaf certificate's chain to the configured trust roots, using all
+// other KeyInfo certificates plus extraIntermediates (e.g. embedded CertificateValues — the EN 319
+// 102-1 §5.2.6 "Other Certificates") as intermediate candidates.
 func (v *Verifier) validateChain(leaf *x509.Certificate, keyInfo *KeyInfo, extraIntermediates []*x509.Certificate, validationTime time.Time) ([][]*x509.Certificate, error) {
 	if v.Roots == nil {
-		return nil, errors.New("xmldsig: no trust roots configured; KeyInfo certificate cannot be trusted")
+		return nil, ErrNoTrustRoots
 	}
 	inter := x509.NewCertPool()
 	if v.Intermediates != nil {
 		inter = v.Intermediates.Clone()
 	}
-	if certs := keyInfoCertificates(keyInfo); len(certs) > 1 {
-		for _, c := range certs[1:] {
-			inter.AddCert(c)
+	if keyInfo != nil {
+		for _, c := range keyInfoCertificates(keyInfo) {
+			if !c.Equal(leaf) {
+				inter.AddCert(c)
+			}
 		}
 	}
 	for _, c := range extraIntermediates {
-		inter.AddCert(c)
+		if c != nil && !c.Equal(leaf) {
+			inter.AddCert(c)
+		}
 	}
 	chains, err := leaf.Verify(x509.VerifyOptions{
 		Roots:         v.Roots,
@@ -503,7 +864,7 @@ func (v *Verifier) validateChain(leaf *x509.Certificate, keyInfo *KeyInfo, extra
 	}
 	// Basic key-usage check (Go's x509.Verify does not enforce it): a signing certificate that
 	// declares a KeyUsage extension must permit signing (digitalSignature or contentCommitment)
-	// — docs/spec/security.md §4.
+	// — docs/specs/security.md §4.
 	if leaf.KeyUsage != 0 && leaf.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) == 0 {
 		return nil, errors.New("xmldsig: leaf certificate key usage does not permit signing")
 	}

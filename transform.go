@@ -1,7 +1,6 @@
 package xmldsig
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,9 +13,10 @@ import (
 )
 
 // ErrUnsupportedTransform is returned for a transform this library does not run: general XPath
-// filtering (only the bounded not(ancestor-or-self::ds:Signature) idiom is supported, see
-// transformXPath), general XPath Filter 2.0 (only the bounded subtract /descendant::ds:Signature
-// idiom, see transformXPathFilter2), and XSLT (refused — arbitrary computation in a signed document,
+// filtering (only the bounded not(ancestor-or-self::ds:Signature) and namespace-agnostic
+// local-name()/namespace-uri() Signature exclusion idioms are supported, see transformXPath),
+// general XPath Filter 2.0 (only the bounded subtract /descendant::ds:Signature idiom, see
+// transformXPathFilter2), and XSLT (refused — arbitrary computation in a signed document,
 // xmldsig-core1 §6.6.5).
 var ErrUnsupportedTransform = errors.New("xmldsig: unsupported transform")
 
@@ -72,9 +72,16 @@ func (ns *nodeSet) stringValue() string {
 		}
 	}
 	if ns.apex != nil {
+		for p := ns.apex; p != nil; p = p.Parent() {
+			if ns.excluded[p] {
+				return ""
+			}
+		}
 		walk(ns.apex)
-	} else if root := ns.doc.Root(); root != nil {
-		walk(root)
+	} else if ns.doc != nil {
+		if root := ns.doc.Root(); root != nil {
+			walk(root)
+		}
 	}
 	return sb.String()
 }
@@ -112,19 +119,22 @@ func transformEnveloped(in *dataObject, transformEl *etree.Element) (*dataObject
 	return nodeData(in.nodes.withExcluded(sig)), nil
 }
 
-// xpathSignatureExclusion matches the one XPath expression this library runs: the enveloped-
-// equivalent "exclude every ds:Signature subtree" idiom emitted by the Spanish @firma / AutoFirma
-// stack (and the only XPath form seen in that ecosystem). The capture is the namespace prefix, which
-// MUST resolve — in the ds:XPath element's namespace context — to the XML-DSig namespace; a prefix
-// bound elsewhere denotes a different element and fails closed.
-var xpathSignatureExclusion = regexp.MustCompile(`^not\(\s*ancestor-or-self::\s*([A-Za-z_][\w.\-]*):Signature\s*\)$`)
+// xpathSignatureExclusion matches the prefixed "exclude every ds:Signature subtree" XPath idiom
+// emitted by the Spanish @firma / AutoFirma stack. The capture is the namespace prefix, which MUST
+// resolve — in the ds:XPath element's namespace context — to the XML-DSig namespace; a prefix bound
+// elsewhere denotes a different element and fails closed.
+var xpathSignatureExclusion = regexp.MustCompile(`^not\s*\(\s*ancestor-or-self::\s*([A-Za-z_][\w.\-]*):Signature\s*\)$`)
+
+// xpathAgnosticOuter matches the outer shell of the namespace-agnostic Signature exclusion idiom:
+// not(ancestor-or-self::*[PREDICATE]).
+var xpathAgnosticOuter = regexp.MustCompile(`^not\s*\(\s*ancestor-or-self::\s*\*\s*\[\s*(.+?)\s*\]\s*\)$`)
 
 // transformXPath runs an XPath-filter transform (xmldsig-core1 §6.6.3). This library has no general
-// XPath engine, so it runs ONLY the bounded not(ancestor-or-self::ds:Signature) idiom — the
-// enveloped-equivalent node-set membership predicate "drop every node within a ds:Signature subtree",
-// which the Spanish e-government signing stack (AutoFirma) emits on the document reference. Any other
-// XPath expression is refused (fail closed). The transform is opt-in: AlgXPath is absent from
-// DefaultPolicy.Transform, so reaching here means the caller's policy explicitly allowed it.
+// XPath engine, so it runs ONLY the bounded enveloped-equivalent node-set membership predicate
+// "drop every node within a ds:Signature subtree" — either not(ancestor-or-self::ds:Signature) (the
+// Spanish @firma / AutoFirma form) or its namespace-agnostic local-name()/namespace-uri() equivalent.
+// Any other XPath expression is refused (fail closed). The transform is opt-in: AlgXPath is absent
+// from DefaultPolicy.Transform, so reaching here means the caller's policy explicitly allowed it.
 //
 // The transform accepts octet input (re-parsing it per xmldsig-core1 §4.4.3.2): the AutoFirma
 // document reference is the chain [enveloped-signature, c14n, xpath], where the c14n transform yields
@@ -158,9 +168,9 @@ func transformXPathFilter2(in *dataObject, t Transform) (*dataObject, error) {
 // idioms denote — "drop every ds:Signature subtree" — to a node-set, or to octets by re-parsing them
 // first. The re-parse implements xmldsig-core1 §4.4.3.2 (a node-set transform fed octets, e.g. by a
 // preceding canonicalization, MUST parse them via well-formed XML processing); xmltree.Parse rejects
-// DTDs and bounds traversal, so it adds no entity/DoS surface. The parsed node-set retains comments
-// (§6.6.3 yields a node-set "suitable for Canonical XML with Comments"); the keep/drop decision is
-// deferred to the subsequent canonicalization, which for the common chains is comment-free anyway.
+// DTDs, duplicate attributes, and over-deep trees, so it adds no entity/DoS surface. The parsed
+// node-set retains comments (§6.6.3 yields a node-set "suitable for Canonical XML with Comments");
+// the keep/drop decision is deferred to the subsequent canonicalization.
 func excludeAllSignatures(in *dataObject) (*dataObject, error) {
 	ns := in.nodes
 	if in.isOctets {
@@ -170,9 +180,11 @@ func excludeAllSignatures(in *dataObject) (*dataObject, error) {
 		}
 		ns = &nodeSet{doc: doc, withComments: true}
 	}
-	root := ns.apex
-	if root == nil {
+	var root *etree.Element
+	if ns.doc != nil && ns.doc.Root() != nil {
 		root = ns.doc.Root()
+	} else {
+		root = ns.apex
 	}
 	out := ns
 	for _, sig := range findSignatures(root) {
@@ -186,30 +198,42 @@ func excludeAllSignatures(in *dataObject) (*dataObject, error) {
 // namespace, exactly as for the plain-XPath idiom.
 var filter2SignatureSubtract = regexp.MustCompile(`^(?:/descendant::|//)\s*([A-Za-z_][\w.\-]*):Signature$`)
 
+func singleChildElement(parent *etree.Element) (*etree.Element, bool) {
+	if parent == nil {
+		return nil, false
+	}
+	var only *etree.Element
+	for _, tok := range parent.Child {
+		if c, ok := tok.(*etree.Element); ok {
+			if only != nil {
+				return nil, false
+			}
+			only = c
+		}
+	}
+	return only, only != nil
+}
+
 // isSignatureSubtractFilter2 reports whether transformEl is an XPath Filter 2.0 transform carrying
 // exactly the DSS enveloped idiom: a single <XPath Filter="subtract"> (in the filter2 namespace)
 // selecting every ds:Signature subtree, with the expression's prefix bound to the XML-DSig namespace.
 func isSignatureSubtractFilter2(transformEl *etree.Element) bool {
-	if transformEl == nil {
+	xp, ok := singleChildElement(transformEl)
+	if !ok { // the bounded idiom is a single subtract filter; a sequence fails closed
 		return false
 	}
-	children := transformEl.ChildElements()
-	if len(children) != 1 { // the bounded idiom is a single subtract filter; a sequence fails closed
-		return false
-	}
-	xp := children[0]
 	if xp.Tag != "XPath" || xp.NamespaceURI() != string(AlgXPathFilter2) {
 		return false
 	}
-	if len(xp.ChildElements()) != 0 {
-		return false // the XPath expression is character data; a child element is not the idiom
+	rawText, err := simpleElementText(xp)
+	if err != nil {
+		return false // unexpected child element / PI / directive inside <XPath> fails closed
 	}
-	// §3.2: Filter is an UNPREFIXED attribute. Match it explicitly (not SelectAttrValue, which treats
-	// the empty space as a wildcard and would read a namespaced bad:Filter instead).
+	// §3.2: Filter is an UNPREFIXED attribute.
 	if unprefixedAttr(xp, "Filter") != "subtract" {
 		return false
 	}
-	m := filter2SignatureSubtract.FindStringSubmatch(strings.TrimSpace(xp.Text()))
+	m := filter2SignatureSubtract.FindStringSubmatch(strings.TrimSpace(rawText))
 	if m == nil {
 		return false
 	}
@@ -217,34 +241,94 @@ func isSignatureSubtractFilter2(transformEl *etree.Element) bool {
 	return ok && ns == NamespaceDS
 }
 
-// isSignatureExclusionXPath reports whether transformEl is an XPath transform carrying exactly the
-// not(ancestor-or-self::PREFIX:Signature) idiom with PREFIX bound to the XML-DSig namespace.
+// isSignatureExclusionXPath reports whether transformEl is an XPath transform carrying a single
+// <ds:XPath> child (containing character data with optional XML comments) whose expression is either
+// not(ancestor-or-self::PREFIX:Signature) with PREFIX bound to NamespaceDS, or the namespace-agnostic
+// not(ancestor-or-self::*[local-name()='Signature' and namespace-uri()='http://www.w3.org/2000/09/xmldsig#']).
 func isSignatureExclusionXPath(transformEl *etree.Element) bool {
-	if transformEl == nil {
+	xp, ok := singleChildElement(transformEl)
+	if !ok || !nsLocal(xp, NamespaceDS, "XPath") {
 		return false
 	}
-	xp := childElem(transformEl, NamespaceDS, "XPath")
-	if xp == nil {
+	rawText, err := simpleElementText(xp)
+	if err != nil {
 		return false
 	}
-	m := xpathSignatureExclusion.FindStringSubmatch(strings.TrimSpace(xp.Text()))
+	expr := strings.TrimSpace(rawText)
+	if m := xpathSignatureExclusion.FindStringSubmatch(expr); m != nil {
+		ns, ok := resolveNamespacePrefix(xp, m[1])
+		return ok && ns == NamespaceDS
+	}
+	return isNamespaceAgnosticSignatureExclusion(expr)
+}
+
+var xpathFuncEqPattern = regexp.MustCompile(`^(local-name|namespace-uri)\s*\(\s*\.?\s*\)\s*=\s*(.+)$`)
+
+func parseXPathStringLiteral(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 {
+		return "", false
+	}
+	q := s[0]
+	if (q != '\'' && q != '"') || s[len(s)-1] != q {
+		return "", false
+	}
+	inner := s[1 : len(s)-1]
+	if strings.IndexByte(inner, q) >= 0 {
+		return "", false
+	}
+	return inner, true
+}
+
+func parseXPathNameOrNSCheck(clause string) (fn, val string, ok bool) {
+	m := xpathFuncEqPattern.FindStringSubmatch(strings.TrimSpace(clause))
+	if m == nil {
+		return "", "", false
+	}
+	lit, ok := parseXPathStringLiteral(m[2])
+	if !ok {
+		return "", "", false
+	}
+	return m[1], lit, true
+}
+
+// isNamespaceAgnosticSignatureExclusion matches
+// not(ancestor-or-self::*[local-name()='Signature' and namespace-uri()='http://www.w3.org/2000/09/xmldsig#'])
+// (allowing single or double XPath string quotes, optional '.' argument, optional whitespace, and
+// either conjunct order).
+func isNamespaceAgnosticSignatureExclusion(expr string) bool {
+	m := xpathAgnosticOuter.FindStringSubmatch(expr)
 	if m == nil {
 		return false
 	}
-	ns, ok := resolveNamespacePrefix(xp, m[1])
-	return ok && ns == NamespaceDS
-}
-
-// unprefixedAttr returns the value of el's attribute named key in no namespace (an unprefixed
-// attribute), or "" if absent. Unlike etree's SelectAttrValue with an empty space, it does not match
-// a namespaced attribute of the same local name.
-func unprefixedAttr(el *etree.Element, key string) string {
-	for _, a := range el.Attr {
-		if a.Space == "" && a.Key == key {
-			return a.Value
+	pred := m[1]
+	// Split on the XPath boolean operator `and` surrounded by whitespace. Because neither
+	// 'Signature' nor NamespaceDS contains " and ", a valid two-conjunct predicate has exactly one.
+	idx := -1
+	for i := 0; i+5 <= len(pred); i++ {
+		if isASCIIWhitespace(pred[i]) && pred[i+1:i+4] == "and" && isASCIIWhitespace(pred[i+4]) {
+			if idx >= 0 {
+				return false
+			}
+			idx = i
 		}
 	}
-	return ""
+	if idx < 0 {
+		return false
+	}
+	fn1, v1, ok1 := parseXPathNameOrNSCheck(pred[:idx])
+	fn2, v2, ok2 := parseXPathNameOrNSCheck(pred[idx+5:])
+	if !ok1 || !ok2 || fn1 == fn2 {
+		return false
+	}
+	if fn1 == "namespace-uri" {
+		fn1, v1, fn2, v2 = fn2, v2, fn1, v1
+	}
+	return fn1 == "local-name" && v1 == elemSignature && fn2 == "namespace-uri" && v2 == NamespaceDS
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 // resolveNamespacePrefix resolves an XML namespace prefix to its URI within el's in-scope
@@ -286,7 +370,7 @@ func transformBase64(in *dataObject) (*dataObject, error) {
 	} else {
 		s = in.nodes.stringValue()
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(s), ""))
+	decoded, err := decodeBase64(s)
 	if err != nil {
 		return nil, fmt.Errorf("xmldsig: base64 transform: %w", err)
 	}
@@ -307,4 +391,19 @@ func ancestorSignature(el *etree.Element) *etree.Element {
 func isCanonicalizationAlgorithm(id AlgorithmID) bool {
 	_, ok := canonicalizationOptions(id, nil)
 	return ok
+}
+
+// hasOnlyCanonicalizationTransforms reports whether ref carries zero non-canonicalization
+// transforms (i.e. either implicit C14N with zero transforms, or solely canonicalization
+// transforms — rejecting AlgEnvelopedSignature, AlgXPath, AlgXPathFilter2, AlgBase64, etc.).
+func hasOnlyCanonicalizationTransforms(ref *Reference) bool {
+	if ref == nil {
+		return false
+	}
+	for _, t := range ref.Transforms {
+		if !isCanonicalizationAlgorithm(t.Algorithm) {
+			return false
+		}
+	}
+	return true
 }

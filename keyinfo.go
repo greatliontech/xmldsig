@@ -50,7 +50,7 @@ type X509Digest struct {
 }
 
 // RetrievalMethod is a ds:RetrievalMethod (a pointer to key information held elsewhere). It is
-// parsed but never dereferenced by default (docs/spec/security.md §5).
+// parsed but never dereferenced by default (docs/specs/security.md §5).
 type RetrievalMethod struct {
 	el   *etree.Element
 	URI  string
@@ -59,10 +59,14 @@ type RetrievalMethod struct {
 
 // parseKeyInfo parses a ds:KeyInfo element into a KeyInfo.
 func parseKeyInfo(el *etree.Element) (*KeyInfo, error) {
-	ki := &KeyInfo{el: el, Id: el.SelectAttrValue(attrID, "")}
+	ki := &KeyInfo{el: el, Id: unprefixedAttr(el, attrID)}
 
 	for _, kn := range childElems(el, NamespaceDS, "KeyName") {
-		ki.KeyNames = append(ki.KeyNames, strings.TrimSpace(kn.Text()))
+		knText, err := simpleElementText(kn)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: KeyName: %w", err)
+		}
+		ki.KeyNames = append(ki.KeyNames, strings.TrimSpace(knText))
 	}
 
 	if kvs := childElems(el, NamespaceDS, "KeyValue"); len(kvs) > 0 {
@@ -84,8 +88,8 @@ func parseKeyInfo(el *etree.Element) (*KeyInfo, error) {
 	for _, rm := range childElems(el, NamespaceDS, "RetrievalMethod") {
 		ki.RetrievalMethods = append(ki.RetrievalMethods, &RetrievalMethod{
 			el:   rm,
-			URI:  rm.SelectAttrValue(attrURI, ""),
-			Type: rm.SelectAttrValue(attrType, ""),
+			URI:  unprefixedAttr(rm, attrURI),
+			Type: unprefixedAttr(rm, attrType),
 		})
 	}
 	return ki, nil
@@ -111,7 +115,7 @@ func parseKeyValue(el *etree.Element) (crypto.PublicKey, error) {
 func parseX509Data(el *etree.Element) (*X509Data, error) {
 	d := &X509Data{el: el}
 	for _, c := range childElems(el, NamespaceDS, "X509Certificate") {
-		der, err := decodeBase64(c.Text())
+		der, err := decodeBase64Element(c)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: X509Certificate: %w", err)
 		}
@@ -122,7 +126,11 @@ func parseX509Data(el *etree.Element) (*X509Data, error) {
 		d.Certificates = append(d.Certificates, cert)
 	}
 	for _, c := range childElems(el, NamespaceDS, "X509SubjectName") {
-		d.SubjectNames = append(d.SubjectNames, strings.TrimSpace(c.Text()))
+		subText, err := simpleElementText(c)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: X509SubjectName: %w", err)
+		}
+		d.SubjectNames = append(d.SubjectNames, strings.TrimSpace(subText))
 	}
 	for _, c := range childElems(el, NamespaceDS, "X509IssuerSerial") {
 		name := childElem(c, NamespaceDS, "X509IssuerName")
@@ -130,42 +138,50 @@ func parseX509Data(el *etree.Element) (*X509Data, error) {
 		if name == nil || serial == nil {
 			return nil, fmt.Errorf("xmldsig: X509IssuerSerial missing IssuerName or SerialNumber")
 		}
-		n, ok := new(big.Int).SetString(strings.TrimSpace(serial.Text()), 10)
-		if !ok {
-			return nil, fmt.Errorf("xmldsig: X509SerialNumber %q is not an integer", serial.Text())
+		nameText, err := simpleElementText(name)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: X509IssuerName: %w", err)
+		}
+		serialText, err := simpleElementText(serial)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: X509SerialNumber: %w", err)
+		}
+		n, err := parseXSDDecimalInteger(serialText)
+		if err != nil {
+			return nil, fmt.Errorf("xmldsig: X509SerialNumber %q is not an integer", serialText)
 		}
 		d.IssuerSerials = append(d.IssuerSerials, IssuerSerial{
-			IssuerName: strings.TrimSpace(name.Text()), SerialNumber: n,
+			IssuerName: strings.TrimSpace(nameText), SerialNumber: n,
 		})
 	}
 	for _, c := range childElems(el, NamespaceDS, "X509SKI") {
-		ski, err := decodeBase64(c.Text())
+		ski, err := decodeBase64Element(c)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: X509SKI: %w", err)
 		}
 		d.SKIs = append(d.SKIs, ski)
 	}
 	for _, c := range childElems(el, NamespaceDS, "X509CRL") {
-		crl, err := decodeBase64(c.Text())
+		crl, err := decodeBase64Element(c)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: X509CRL: %w", err)
 		}
 		d.CRLs = append(d.CRLs, crl)
 	}
 	for _, c := range childElems(el, NamespaceDSig11, "X509Digest") {
-		val, err := decodeBase64(c.Text())
+		val, err := decodeBase64Element(c)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: X509Digest: %w", err)
 		}
 		d.Digests = append(d.Digests, X509Digest{
-			Algorithm: AlgorithmID(c.SelectAttrValue(attrAlgorithm, "")), Value: val,
+			Algorithm: AlgorithmID(unprefixedAttr(c, attrAlgorithm)), Value: val,
 		})
 	}
 	return d, nil
 }
 
-// keyInfoCertificates returns every certificate across the KeyInfo's X509Data elements, leaf
-// first (the order they appear).
+// keyInfoCertificates returns every certificate across the KeyInfo's X509Data elements, in
+// document order (ds:X509Data order is unconstrained — signers may emit leaf-first or root-first).
 func keyInfoCertificates(ki *KeyInfo) []*x509.Certificate {
 	var certs []*x509.Certificate
 	for _, d := range ki.X509Data {

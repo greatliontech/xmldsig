@@ -46,19 +46,20 @@ func TestSignCovAddInclusiveNamespaces(t *testing.T) {
 			if !tc.wantEmit {
 				if in != nil {
 					t.Fatalf("expected no InclusiveNamespaces element, got one with PrefixList=%q",
-						in.SelectAttrValue(attrPrefixList, ""))
+						unprefixedAttr(in, attrPrefixList))
 				}
 				return
 			}
 			if in == nil {
 				t.Fatal("expected an ec:InclusiveNamespaces element, found none")
 			}
-			if got := in.SelectAttrValue(attrPrefixList, ""); got != tc.wantPL {
+			if got := unprefixedAttr(in, attrPrefixList); got != tc.wantPL {
 				t.Errorf("PrefixList = %q, want %q", got, tc.wantPL)
 			}
 			// The element must carry the exclusive-c14n namespace binding so it round-trips.
-			if got := in.SelectAttrValue("xmlns:ec", ""); got != namespaceExcC14N {
-				t.Errorf("xmlns:ec = %q, want %q", got, namespaceExcC14N)
+			nsURI, _ := resolveNamespacePrefix(in, "ec")
+			if nsURI != namespaceExcC14N {
+				t.Errorf("xmlns:ec = %q, want %q", nsURI, namespaceExcC14N)
 			}
 		})
 	}
@@ -101,7 +102,7 @@ func TestSignCovInclusiveNamespacesThroughSign(t *testing.T) {
 	if in == nil {
 		t.Fatal("CanonicalizationMethod missing ec:InclusiveNamespaces despite InclusivePrefixes")
 	}
-	if got := in.SelectAttrValue(attrPrefixList, ""); got != "p" {
+	if got := unprefixedAttr(in, attrPrefixList); got != "p" {
 		t.Errorf("CanonicalizationMethod PrefixList = %q, want %q", got, "p")
 	}
 	verifySig(t, doc, sigEl, kp.pub)

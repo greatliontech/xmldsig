@@ -82,22 +82,47 @@ func TestParseRejectsDirectives(t *testing.T) {
 	}
 }
 
-func TestParsePreservesDuplicateAttributes(t *testing.T) {
-	// security.md §5: duplicate attributes must stay visible (not collapse to the last value)
-	// so a duplicate-Id wrapping attempt is seen by ID resolution and canonicalization rather
-	// than silently hiding the genuine attribute.
-	doc, err := ParseString(`<a Id="real" Id="evil"/>`)
-	if err != nil {
-		t.Fatal(err)
+func TestParseRejectsDuplicateAttributes(t *testing.T) {
+	// docs/specs/security.md §5 (INV-DUP-ATTR): duplicate attributes and duplicate namespace
+	// declarations violate XML 1.0 §3.1 WFC: Unique Att Spec and XML Namespaces §6.3, and must
+	// be rejected at the parse boundary rather than creating first-wins vs last-wins parser
+	// differentials or non-well-formed canonical XML.
+	duplicates := []struct {
+		name string
+		src  string
+	}{
+		{"duplicate unprefixed Id", `<a Id="real" Id="evil"/>`},
+		{"duplicate unprefixed attr on child", `<root><a x="1" x="2"/></root>`},
+		{"duplicate default xmlns", `<a xmlns="urn:one" xmlns="urn:two"/>`},
+		{"duplicate prefixed xmlns", `<a xmlns:p="urn:one" xmlns:p="urn:two"/>`},
+		{"duplicate prefixed attr same prefix", `<a xmlns:p="urn:p" p:k="1" p:k="2"/>`},
+		{"duplicate unbound prefixed attr", `<a p:k="1" p:k="2"/>`},
+		{"duplicate expanded attr local prefixes", `<a xmlns:p1="urn:same" xmlns:p2="urn:same" p1:k="1" p2:k="2"/>`},
+		{"duplicate expanded attr inherited prefix", `<root xmlns:p1="urn:same"><a xmlns:p2="urn:same" p1:k="1" p2:k="2"/></root>`},
+		{"duplicate expanded attr inherited and local prefix", `<root xmlns:p1="urn:same"><child><a xmlns:p2="urn:same" p1:k="1" p2:k="2"/></child></root>`},
+		{"large attribute list with duplicate", `<a a1="1" a2="2" a3="3" a4="4" a5="5" a6="6" a7="7" a8="8" a9="9" a2="dup"/>`},
+		{"large attribute list with expanded duplicate", `<a xmlns:p1="urn:s" xmlns:p2="urn:s" a1="1" a2="2" a3="3" a4="4" a5="5" a6="6" a7="7" p1:k="1" p2:k="2"/>`},
 	}
-	var ids []string
-	for _, attr := range doc.Root().Attr {
-		if attr.Key == "Id" {
-			ids = append(ids, attr.Value)
+	for _, tc := range duplicates {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseString(tc.src); !errors.Is(err, ErrDuplicateAttribute) {
+				t.Fatalf("ParseString(%q): got %v, want ErrDuplicateAttribute", tc.src, err)
+			}
+		})
+	}
+
+	// Distinct attributes — including an unprefixed attribute alongside a prefixed attribute in the
+	// default namespace (XML Namespaces §6.3: unprefixed attributes are in no namespace) — are valid.
+	valid := []string{
+		`<a xmlns="urn:same" xmlns:p="urn:same" k="unprefixed" p:k="prefixed"/>`,
+		`<a xmlns:p1="urn:one" xmlns:p2="urn:two" p1:k="1" p2:k="2"><child x="ok"/></a>`,
+		`<a xmlns:p1="urn:same"><child xmlns:p1="urn:other" xmlns:p2="urn:same" p1:k="1" p2:k="2"/></a>`,
+		`<a a1="1" a2="2" a3="3" a4="4" a5="5" a6="6" a7="7" a8="8" a9="9" a10="10"><b/></a>`,
+	}
+	for _, src := range valid {
+		if _, err := ParseString(src); err != nil {
+			t.Errorf("ParseString(%q): unexpected error %v", src, err)
 		}
-	}
-	if len(ids) != 2 {
-		t.Fatalf("Id attributes preserved = %v, want both real and evil", ids)
 	}
 }
 

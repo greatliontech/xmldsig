@@ -93,7 +93,7 @@ func TestTSACovExtendTNonDefaultCanonicalization(t *testing.T) {
 	if cm == nil {
 		t.Fatal("SignatureTimeStamp has no ds:CanonicalizationMethod")
 	}
-	if got := cm.SelectAttrValue(attrAlgorithm, ""); got != string(AlgC14N11) {
+	if got := unprefixedAttr(cm, attrAlgorithm); got != string(AlgC14N11) {
 		t.Errorf("CanonicalizationMethod = %q, want the supplied %q (c14n() ignored the override)", got, AlgC14N11)
 	}
 }

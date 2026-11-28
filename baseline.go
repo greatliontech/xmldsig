@@ -38,7 +38,10 @@ func (l BaselineLevel) String() string {
 // scoped to a single signature (direct children of the relevant containers — a CounterSignature's
 // nested signature properties are not counted).
 type baselineCounts struct {
-	x509Data, reference int
+	qualifyingProps                              int
+	signedProps, signedSigProps, signedDataProps int
+	unsignedProps, unsignedSigProps              int
+	x509Data, reference, signedPropsRef          int
 	// SignedSignatureProperties.
 	signingTime, signingCertV2, signingCertV1   int
 	signerRoleV1, signerRoleV2                  int
@@ -59,18 +62,33 @@ type baselineCounts struct {
 // countBaselineElements tallies the structurally-checked Table 2 elements of sigEl's XAdES
 // signature. Returns ok=false when sigEl is not a XAdES signature (no QualifyingProperties).
 func countBaselineElements(sigEl *etree.Element) (*baselineCounts, bool) {
-	qp := findQualifyingProperties(sigEl)
-	if qp == nil {
+	qps := findAllQualifyingPropertiesOpts(sigEl, false)
+	if len(qps) == 0 {
 		return nil, false
 	}
-	c := &baselineCounts{}
+	qp := qps[0]
+	c := &baselineCounts{qualifyingProps: len(qps)}
 	if ki := childElem(sigEl, NamespaceDS, elemKeyInfo); ki != nil {
 		c.x509Data = len(childElems(ki, NamespaceDS, "X509Data"))
 	}
 	if si := childElem(sigEl, NamespaceDS, elemSignedInfo); si != nil {
-		c.reference = len(childElems(si, NamespaceDS, elemReference))
+		refs := childElems(si, NamespaceDS, elemReference)
+		c.reference = len(refs)
+		for _, r := range refs {
+			if unprefixedAttr(r, attrType) == XAdESSignedPropertiesType {
+				c.signedPropsRef++
+			}
+		}
 	}
-	ssp := xadesChild(xadesChild(qp, "SignedProperties"), "SignedSignatureProperties")
+	sps := xadesChildren(qp, "SignedProperties")
+	c.signedProps = len(sps)
+	var sp *etree.Element
+	if len(sps) > 0 {
+		sp = sps[0]
+		c.signedSigProps = len(xadesChildren(sp, "SignedSignatureProperties"))
+		c.signedDataProps = len(xadesChildren(sp, "SignedDataObjectProperties"))
+	}
+	ssp := xadesChild(sp, "SignedSignatureProperties")
 	c.signingTime = len(xadesChildren(ssp, "SigningTime"))
 	c.signingCertV2 = len(xadesChildren(ssp, "SigningCertificateV2"))
 	c.signingCertV1 = len(xadesChildren(ssp, "SigningCertificate"))
@@ -80,7 +98,14 @@ func countBaselineElements(sigEl *etree.Element) (*baselineCounts, bool) {
 	c.sigProdPlaceV2 = len(xadesChildren(ssp, "SignatureProductionPlaceV2"))
 	c.sigPolicyID = len(xadesChildren(ssp, "SignaturePolicyIdentifier"))
 
-	usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties")
+	ups := xadesChildren(qp, "UnsignedProperties")
+	c.unsignedProps = len(ups)
+	var up *etree.Element
+	if len(ups) > 0 {
+		up = ups[0]
+		c.unsignedSigProps = len(xadesChildren(up, "UnsignedSignatureProperties"))
+	}
+	usp := xadesChild(up, "UnsignedSignatureProperties")
 	c.signatureTimeStamp = len(xadesChildren(usp, "SignatureTimeStamp"))
 	c.certValues = len(xadesChildren(usp, "CertificateValues"))
 	c.revValues = len(xadesChildren(usp, "RevocationValues"))
@@ -133,8 +158,15 @@ type baselineRule struct {
 // and verified by the SVA §5.6, not here). "shall be present" maps to a lower bound; "shall not be
 // present" to an upper bound of zero.
 var baselineRules = []baselineRule{
+	{"QualifyingProperties", func(c *baselineCounts) int { return c.qualifyingProps }, [4]cardBound{req1, req1, req1, req1}},
+	{"SignedProperties", func(c *baselineCounts) int { return c.signedProps }, [4]cardBound{req1, req1, req1, req1}},
+	{"SignedSignatureProperties", func(c *baselineCounts) int { return c.signedSigProps }, [4]cardBound{req1, req1, req1, req1}},
+	{"SignedDataObjectProperties", func(c *baselineCounts) int { return c.signedDataProps }, [4]cardBound{opt01, opt01, opt01, opt01}},
+	{"UnsignedProperties", func(c *baselineCounts) int { return c.unsignedProps }, [4]cardBound{opt01, req1, req1, req1}},
+	{"UnsignedSignatureProperties", func(c *baselineCounts) int { return c.unsignedSigProps }, [4]cardBound{opt01, req1, req1, req1}},
 	{"ds:KeyInfo/X509Data", func(c *baselineCounts) int { return c.x509Data }, [4]cardBound{req1, req1, req1, req1}},
 	{"ds:Reference", func(c *baselineCounts) int { return c.reference }, [4]cardBound{req2up, req2up, req2up, req2up}},
+	{"SignedProperties ds:Reference", func(c *baselineCounts) int { return c.signedPropsRef }, [4]cardBound{req1, req1, req1, req1}},
 	{"SigningTime", func(c *baselineCounts) int { return c.signingTime }, [4]cardBound{req1, req1, req1, req1}},
 	{"SigningCertificateV2", func(c *baselineCounts) int { return c.signingCertV2 }, [4]cardBound{req1, req1, req1, req1}},
 	{"SigningCertificate", func(c *baselineCounts) int { return c.signingCertV1 }, [4]cardBound{forbid, forbid, forbid, forbid}},

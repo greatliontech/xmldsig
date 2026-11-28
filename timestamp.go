@@ -24,6 +24,10 @@ import (
 // not equal the digest of the octets the XAdES clause prescribes (INV-TS-IMPRINT).
 var ErrTimestampImprintMismatch = errors.New("xmldsig: timestamp message imprint mismatch")
 
+// errNoTSATrustRoots indicates that a timestamp token's CMS signature and message imprint matched,
+// but TSA chain validation could not run because Verifier.TSARoots is nil.
+var errNoTSATrustRoots = errors.New("xmldsig: no TSA trust roots configured")
+
 // TSAClient obtains an RFC 3161 timestamp token over the given input octets. Implementations
 // compute the message imprint (digest of input under hash) and return the DER-encoded
 // TimeStampToken (a CMS SignedData). A nil TSAClient disables timestamping.
@@ -82,10 +86,14 @@ func signatureTimeStampInput(doc *etree.Document, sig *Signature, c14n Algorithm
 // octets — so the timestamp's ds:CanonicalizationMethod (which §4 applies only to node-set
 // results) is informational for data-object timestamps and does not alter the imprint.
 func dataObjectsTimeStampInput(doc *etree.Document, sig *Signature, idAttrs []IDAttr, includeIDs map[string]bool) ([]byte, error) {
+	return dataObjectsTimeStampInputOpts(doc, sig, idAttrs, includeIDs, false)
+}
+
+func dataObjectsTimeStampInputOpts(doc *etree.Document, sig *Signature, idAttrs []IDAttr, includeIDs map[string]bool, allowLegacy bool) ([]byte, error) {
 	var buf []byte
 	covered := 0
 	for _, ref := range sig.SignedInfo.References {
-		if ref.Type == XAdESSignedPropertiesType {
+		if isSignedPropertiesType(ref.Type, allowLegacy) {
 			continue
 		}
 		if includeIDs != nil && !includeIDs[ref.Id] {
@@ -137,14 +145,14 @@ func buildXAdESTimeStampV141(name string, c14n AlgorithmID, tokenDER []byte) *et
 // timestampC14N reads a XAdESTimeStamp's ds:CanonicalizationMethod, defaulting to Canonical XML
 // 1.0 when absent (the XMLDSIG default, EN 319 132-1 §5.1.4). The resolved algorithm — read from
 // the unsigned timestamp container — is held to the same policy allow-list as SignedInfo/Reference
-// c14n (INV-ALG-ALLOWLIST, docs/spec/security.md §2): a timestamp must not select a canonicalization
+// c14n (INV-ALG-ALLOWLIST, docs/specs/security.md §2): a timestamp must not select a canonicalization
 // the verifier's policy forbids. A non-allow-listed (or unrecognized) algorithm fails closed.
 func timestampC14N(tsEl *etree.Element, policy Policy) (AlgorithmID, []string, error) {
 	cm := childElem(tsEl, NamespaceDS, elemCanonicalizationMethod)
 	alg := AlgC14N10
 	var prefixes []string
 	if cm != nil {
-		alg = AlgorithmID(cm.SelectAttrValue(attrAlgorithm, ""))
+		alg = AlgorithmID(unprefixedAttr(cm, attrAlgorithm))
 		prefixes = parseInclusiveNamespaces(cm)
 	}
 	if !policy.Canonicalization[alg] {
@@ -163,7 +171,7 @@ func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Poli
 		return nil, err
 	}
 	if tsaRoots == nil {
-		return nil, errors.New("xmldsig: no TSA trust roots configured")
+		return nil, errNoTSATrustRoots
 	}
 	// The Basic timestamp validation (EN 319 102-1 §5.4 → §5.3) validates the TSA certificate at the
 	// token's generation time — the established behaviour used by VerifyXAdES and the §5.5
@@ -186,11 +194,11 @@ func verifyTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Poli
 // to a trust anchor — that is validateTSAChain, separated so the §5.6 process can re-validate at a
 // proven-existence time (§5.6.3 step 5c).
 func parseTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Policy) (*TimeStampInfo, *pkcs7.PKCS7, error) {
-	enc := xadesChild(tsEl, "EncapsulatedTimeStamp")
+	enc := xadesChildOpts(tsEl, "EncapsulatedTimeStamp", policy.AllowLegacyXAdES)
 	if enc == nil {
 		return nil, nil, errors.New("xmldsig: timestamp has no EncapsulatedTimeStamp")
 	}
-	tokenDER, err := decodeBase64(enc.Text())
+	tokenDER, err := decodeBase64Element(enc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("xmldsig: EncapsulatedTimeStamp not valid base64: %w", err)
 	}
@@ -213,7 +221,30 @@ func parseTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Polic
 	if err != nil {
 		return nil, nil, fmt.Errorf("xmldsig: timestamp token CMS: %w", err)
 	}
+	// RFC 3161 §2.3: the TSA signer certificate MUST carry critical id-kp-timeStamping EKU even
+	// when tsaRoots is nil, so a non-TSA certificate never passes structural timestamp checks.
+	if err := checkTimeStampingEKU(p7.GetOnlySigner()); err != nil {
+		return nil, nil, err
+	}
 	return &TimeStampInfo{Time: ts.Time, HashAlgorithm: ts.HashAlgorithm, TSACertificates: ts.Certificates, Element: wrapEl(tsEl)}, p7, nil
+}
+
+// tsaChainTrustError wraps X.509 TSA certificate chain validation failures (unknown authority,
+// expired TSA cert) without exposing the underlying x509 error to signing-chain classifyValidation,
+// so Validate maps untrusted TSA chains to Indeterminate/SigConstraintsFailure while keeping the
+// verified XAdESResult intact.
+type tsaChainTrustError struct{ err error }
+
+func (e tsaChainTrustError) Error() string {
+	return fmt.Sprintf("xmldsig: TSA certificate not trusted: %v", e.err)
+}
+
+func isTSATrustIndeterminate(err error) bool {
+	if errors.Is(err, errNoTSATrustRoots) {
+		return true
+	}
+	var te tsaChainTrustError
+	return errors.As(err, &te)
 }
 
 // validateTSAChain validates the TSA certificate chain of the parsed token to tsaRoots at
@@ -223,8 +254,11 @@ func parseTimeStampToken(tsEl *etree.Element, expectedInput []byte, policy Polic
 func validateTSAChain(p7 *pkcs7.PKCS7, tsaRoots *x509.CertPool, validationTime time.Time, material timestampValidationMaterial) error {
 	intermediates := x509.NewCertPool()
 	signer := p7.GetOnlySigner()
+	if err := checkTimeStampingEKU(signer); err != nil {
+		return err
+	}
 	for _, c := range p7.Certificates {
-		if signer == nil || !c.Equal(signer) {
+		if !c.Equal(signer) {
 			intermediates.AddCert(c)
 		}
 	}
@@ -242,14 +276,11 @@ func validateTSAChain(p7 *pkcs7.PKCS7, tsaRoots *x509.CertPool, validationTime t
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
 	}
 	if err := p7.VerifyWithOpts(opts); err != nil {
-		return fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
-	}
-	if err := checkTimeStampingEKU(signer); err != nil {
-		return err
+		return tsaChainTrustError{err: err}
 	}
 	chains, err := signer.Verify(opts)
 	if err != nil {
-		return fmt.Errorf("xmldsig: TSA certificate not trusted: %w", err)
+		return tsaChainTrustError{err: err}
 	}
 	if err := checkTSARevocation(chains[0], material.CRLs, material.OCSPs, validationTime); err != nil {
 		return err

@@ -60,7 +60,7 @@ func extendLTA(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig)
 
 	// beforeElem nil: the ArchiveTimeStamp is not yet incorporated, so cover every current unsigned
 	// property (§5.5.2.3 NOTE 2).
-	input, err := archiveTimeStampInput(doc, sig, qp, usp, nil, c14n, nil, defaultIDAttrs)
+	input, err := archiveTimeStampInputOpts(doc, sig, qp, usp, nil, c14n, nil, defaultIDAttrs, false)
 	if err != nil {
 		return err
 	}
@@ -86,6 +86,10 @@ func extendLTA(doc *etree.Document, sigEl, qp *etree.Element, opts extendConfig)
 // being validated; using "children before it" makes a chain of archive timestamps monotone — each
 // covers every property (and earlier archive timestamp) that precedes it.
 func archiveTimeStampInput(doc *etree.Document, sig *Signature, qp, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes []string, idAttrs []IDAttr) ([]byte, error) {
+	return archiveTimeStampInputOpts(doc, sig, qp, usp, beforeElem, c14n, prefixes, idAttrs, false)
+}
+
+func archiveTimeStampInputOpts(doc *etree.Document, sig *Signature, qp, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes []string, idAttrs []IDAttr, allowLegacy bool) ([]byte, error) {
 	var buf []byte
 
 	// (3) all references, including SignedProperties (unlike a data-object timestamp).
@@ -119,9 +123,9 @@ func archiveTimeStampInput(doc *etree.Document, sig *Signature, qp, usp, beforeE
 	//     appears before the ArchiveTimeStamp, in document order. Generation always builds this form
 	//     (beforeElem nil ⇒ all current children); baseline signatures use direct incorporation and
 	//     are therefore never distributed (EN 319 132-1 §6.3 NOTE 1).
-	if includes := xadesChildren(beforeElem, "Include"); len(includes) > 0 {
+	if includes := xadesChildrenOpts(beforeElem, "Include", allowLegacy); len(includes) > 0 {
 		for _, inc := range includes {
-			id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+			id, err := objectReferenceTarget(unprefixedAttr(inc, attrURI))
 			if err != nil {
 				return nil, fmt.Errorf("xmldsig: ArchiveTimeStamp Include: %w", err)
 			}
@@ -141,8 +145,12 @@ func archiveTimeStampInput(doc *etree.Document, sig *Signature, qp, usp, beforeE
 			}
 			buf = append(buf, c...)
 		}
-	} else {
-		for _, child := range usp.ChildElements() {
+	} else if usp != nil {
+		for _, tok := range usp.Child {
+			child, ok := tok.(*etree.Element)
+			if !ok {
+				continue
+			}
 			if beforeElem != nil && child == beforeElem {
 				break
 			}
@@ -212,13 +220,17 @@ func buildTimeStampValidationData(vd *ValidationData) (*etree.Element, error) {
 // parseTimeStampValidationData parses every xadesv141:TimeStampValidationData under the
 // UnsignedSignatureProperties, enforcing INV-XADES-VALUE-WELLFORMED on the embedded values.
 func parseTimeStampValidationData(usp *etree.Element) ([]*TimeStampValidationDataInfo, error) {
+	return parseTimeStampValidationDataOpts(usp, false)
+}
+
+func parseTimeStampValidationDataOpts(usp *etree.Element, allowLegacy bool) ([]*TimeStampValidationDataInfo, error) {
 	var out []*TimeStampValidationDataInfo
-	for _, tsvd := range xadesChildren(usp, "TimeStampValidationData") {
-		certs, err := parseCertificateValues(tsvd)
+	for _, tsvd := range xadesChildrenOpts(usp, "TimeStampValidationData", allowLegacy) {
+		certs, err := parseCertificateValuesOpts(tsvd, allowLegacy)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: TimeStampValidationData: %w", err)
 		}
-		crls, ocsps, err := parseRevocationValues(tsvd)
+		crls, ocsps, err := parseRevocationValuesOpts(tsvd, allowLegacy)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: TimeStampValidationData: %w", err)
 		}

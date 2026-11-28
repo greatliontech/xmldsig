@@ -82,27 +82,46 @@ type ltaContext struct {
 // LTA material to work with or no TSA trust anchors are configured.
 func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*ltaContext, bool) {
 	if v.TSARoots == nil {
-		return nil, false // without TSA trust anchors no timestamp is a trusted POE (§5.4)
+		return nil, false
 	}
-	sig, err := parseSignature(sigEl)
+	allowLegacy := v.policy().AllowLegacyXAdES
+	union, err := certificateValueUnionOpts(sigEl, allowLegacy)
 	if err != nil {
 		return nil, false
 	}
-	leaf := signingLeaf(sig)
-	if leaf == nil {
+	res, chainErr := v.verifyChecked(doc, sigEl, nil, union)
+	if res == nil || res.SigningCert == nil {
+		_ = chainErr
 		return nil, false
 	}
-	qp := findQualifyingProperties(sigEl)
-	if qp == nil {
+	return v.buildLTAContextParsed(doc, sigEl, res.Signature, res.SigningCert)
+}
+
+func (v *Verifier) buildLTAContextParsed(doc *etree.Document, sigEl *etree.Element, parsedSig *Signature, signingCert *x509.Certificate) (*ltaContext, bool) {
+	if v.TSARoots == nil || signingCert == nil {
+		return nil, false // without TSA trust anchors or a verified signing certificate, no LTA recovery can proceed
+	}
+	sig := parsedSig
+	if sig == nil {
+		var err error
+		sig, err = parseSignature(sigEl)
+		if err != nil {
+			return nil, false
+		}
+	}
+	policy := v.policy()
+	allowLegacy := policy.AllowLegacyXAdES
+	leaf := signingCert
+	qp, err := validateXAdESCardinality(sigEl, allowLegacy)
+	if err != nil {
 		return nil, false
 	}
-	usp := xadesChild(xadesChild(qp, "UnsignedProperties"), "UnsignedSignatureProperties")
+	usp := xadesChildOpts(xadesChildOpts(qp, "UnsignedProperties", allowLegacy), "UnsignedSignatureProperties", allowLegacy)
 	if usp == nil {
 		return nil, false
 	}
 
 	now := v.now()
-	policy := v.policy()
 	poe := newPOESet()
 	poe.addSig(now) // §5.6.3 step 2: a POE for the signature value at the current time.
 
@@ -110,16 +129,25 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	// TimeStampValidationData), regardless of document order, so each timestamp's TSA chain can be built
 	// from the full validation-data set — a newer archive timestamp's TimeStampValidationData may carry
 	// an older archive timestamp's TSA-chain certificates (§5.6 multi-archive POE chain).
-	allCerts := append([]*x509.Certificate(nil), keyInfoCertificates(sig.KeyInfo)...)
-	for _, child := range usp.ChildElements() {
+	var kiCerts []*x509.Certificate
+	if sig.KeyInfo != nil {
+		kiCerts = keyInfoCertificates(sig.KeyInfo)
+	}
+	allCerts := append([]*x509.Certificate(nil), kiCerts...)
+	for _, tok := range usp.Child {
+		child, ok := tok.(*etree.Element)
+		if !ok {
+			continue
+		}
+		ns := child.NamespaceURI()
 		switch {
-		case child.NamespaceURI() == NamespaceXAdES && child.Tag == "CertificateValues":
-			if cs, err := parseEncapsulatedCerts(child); err == nil {
+		case isXAdESNamespace(ns, allowLegacy) && child.Tag == "CertificateValues":
+			if cs, err := parseEncapsulatedCertsOpts(child, allowLegacy); err == nil {
 				allCerts = append(allCerts, cs...)
 			}
-		case child.NamespaceURI() == NamespaceXAdES141 && child.Tag == "TimeStampValidationData":
-			if cv := xadesChild(child, "CertificateValues"); cv != nil {
-				if cs, err := parseEncapsulatedCerts(cv); err == nil {
+		case isXAdESNamespace(ns, allowLegacy) && child.Tag == "TimeStampValidationData":
+			if cv := xadesChildOpts(child, "CertificateValues", allowLegacy); cv != nil {
+				if cs, err := parseEncapsulatedCertsOpts(cv, allowLegacy); err == nil {
 					allCerts = append(allCerts, cs...)
 				}
 			}
@@ -131,7 +159,7 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	var crls []*x509.RevocationList
 	var ocsps []*ocsp.Response
 	var seen [][]byte // DER of every object covered by an archive timestamp at this point, in order
-	for _, c := range keyInfoCertificates(sig.KeyInfo) {
+	for _, c := range kiCerts {
 		union = append(union, c)
 		seen = append(seen, c.Raw)
 		poe.add(c.Raw, now)
@@ -157,37 +185,44 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 	}
 
 	var stamps []tsRecord // time-stamp tokens, collected in document order for §5.6.3 step-5 processing
-	for _, child := range usp.ChildElements() {
+	for _, tok := range usp.Child {
+		child, ok := tok.(*etree.Element)
+		if !ok {
+			continue
+		}
 		ns, tag := child.NamespaceURI(), child.Tag
-		switch {
-		case ns == NamespaceXAdES && tag == "CertificateValues":
-			cs, err := parseEncapsulatedCerts(child)
+		if !isXAdESNamespace(ns, allowLegacy) {
+			continue
+		}
+		switch tag {
+		case "CertificateValues":
+			cs, err := parseEncapsulatedCertsOpts(child, allowLegacy)
 			if err != nil {
 				return nil, false
 			}
 			addCerts(cs)
-		case ns == NamespaceXAdES && tag == "RevocationValues":
-			rs, os, err := parseEncapsulatedRevocation(child)
+		case "RevocationValues":
+			rs, os, err := parseEncapsulatedRevocationOpts(child, allowLegacy)
 			if err != nil {
 				return nil, false
 			}
 			addRev(rs, os)
-		case ns == NamespaceXAdES141 && tag == "TimeStampValidationData":
-			if cv := xadesChild(child, "CertificateValues"); cv != nil {
-				cs, err := parseEncapsulatedCerts(cv)
+		case "TimeStampValidationData":
+			if cv := xadesChildOpts(child, "CertificateValues", allowLegacy); cv != nil {
+				cs, err := parseEncapsulatedCertsOpts(cv, allowLegacy)
 				if err != nil {
 					return nil, false
 				}
 				addCerts(cs)
 			}
-			if rv := xadesChild(child, "RevocationValues"); rv != nil {
-				rs, os, err := parseEncapsulatedRevocation(rv)
+			if rv := xadesChildOpts(child, "RevocationValues", allowLegacy); rv != nil {
+				rs, os, err := parseEncapsulatedRevocationOpts(rv, allowLegacy)
 				if err != nil {
 					return nil, false
 				}
 				addRev(rs, os)
 			}
-		case ns == NamespaceXAdES && tag == "SignatureTimeStamp":
+		case "SignatureTimeStamp":
 			c14n, prefixes, err := timestampC14N(child, policy)
 			if err != nil {
 				continue
@@ -200,15 +235,13 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if err != nil {
 				continue // unparsable / imprint mismatch — a hard failure, never recoverable
 			}
-			// A SignatureTimeStamp covers only the signature value (addSig), not objects or preceding
-			// timestamps (covers=false).
 			stamps = append(stamps, tsRecord{genTime: info.Time, p7: p7})
-		case tag == "ArchiveTimeStamp" && (ns == NamespaceXAdES || ns == NamespaceXAdES141):
+		case "ArchiveTimeStamp":
 			c14n, prefixes, err := timestampC14N(child, policy)
 			if err != nil {
 				continue
 			}
-			input, err := archiveTimeStampInput(doc, sig, qp, usp, child, c14n, prefixes, v.idAttrs())
+			input, err := archiveTimeStampInputOpts(doc, sig, qp, usp, child, c14n, prefixes, v.idAttrs(), allowLegacy)
 			if err != nil {
 				continue
 			}
@@ -216,25 +249,12 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 			if err != nil {
 				continue
 			}
-			// §5.6.2.3: an archive timestamp gives a POE only for the objects it PROTECTS, at its
-			// generation time. The signature value is always covered (archiveTimeStampInput step 4,
-			// regardless of distribution), so addSig is always sound. A NOT-distributed archive timestamp
-			// (§5.5.2.3) also covers every unsigned property preceding it in document order — exactly
-			// `seen`, plus the preceding timestamps (used by the step-5c recovery below). A DISTRIBUTED one
-			// (§5.5.2.4, carrying xades:Include) covers only the Include subset, which `seen` does not
-			// track; granting object POEs from `seen` would back-date an object it never covered, and it
-			// is not treated as a step-5c POE source for preceding timestamps (covers=false). Its
-			// Include-scoped object POEs are extracted from the referenced elements instead — see the
-			// else branch below (includedObjectDER) and TestBuildLTAContextDistributedArchive*.
 			rec := tsRecord{genTime: info.Time, p7: p7}
-			if len(xadesChildren(child, "Include")) == 0 {
+			if len(xadesChildrenOpts(child, "Include", allowLegacy)) == 0 {
 				rec.covers = true
 				rec.objs = append([][]byte(nil), seen...)
 			} else {
-				// DISTRIBUTED (§5.5.2.4): grant POEs only to the cert/CRL/OCSP objects within the elements
-				// the Include list references (the objects it actually covers). It is not a step-5c recovery
-				// source for arbitrary preceding timestamps (covers stays false — conservative).
-				rec.objs = includedObjectDER(doc, child, v.idAttrs())
+				rec.objs = includedObjectDEROpts(doc, child, v.idAttrs(), allowLegacy)
 			}
 			stamps = append(stamps, rec)
 		}
@@ -309,9 +329,13 @@ func (v *Verifier) buildLTAContext(doc *etree.Document, sigEl *etree.Element) (*
 // a distributed ArchiveTimeStamp's xades:Include list references (§5.5.2.4) — the objects it covers, for
 // POE extraction. A dangling or non-values Include contributes nothing.
 func includedObjectDER(doc *etree.Document, ats *etree.Element, idAttrs []IDAttr) [][]byte {
+	return includedObjectDEROpts(doc, ats, idAttrs, false)
+}
+
+func includedObjectDEROpts(doc *etree.Document, ats *etree.Element, idAttrs []IDAttr, allowLegacy bool) [][]byte {
 	var out [][]byte
-	for _, inc := range xadesChildren(ats, "Include") {
-		id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+	for _, inc := range xadesChildrenOpts(ats, "Include", allowLegacy) {
+		id, err := objectReferenceTarget(unprefixedAttr(inc, attrURI))
 		if err != nil {
 			continue
 		}
@@ -319,7 +343,7 @@ func includedObjectDER(doc *etree.Document, ats *etree.Element, idAttrs []IDAttr
 		if err != nil || target == nil {
 			continue
 		}
-		out = append(out, encapsulatedObjectDER(target)...)
+		out = append(out, encapsulatedObjectDEROpts(target, allowLegacy)...)
 	}
 	return out
 }
@@ -328,6 +352,10 @@ func includedObjectDER(doc *etree.Document, ats *etree.Element, idAttrs []IDAttr
 // CertificateValues, RevocationValues or TimeStampValidationData element (keyed identically to the POE
 // set's `seen` entries, so a POE granted here matches the object).
 func encapsulatedObjectDER(el *etree.Element) [][]byte {
+	return encapsulatedObjectDEROpts(el, false)
+}
+
+func encapsulatedObjectDEROpts(el *etree.Element, allowLegacy bool) [][]byte {
 	var out [][]byte
 	addRev := func(rs []*x509.RevocationList, os []*ocsp.Response) {
 		for _, r := range rs {
@@ -341,25 +369,25 @@ func encapsulatedObjectDER(el *etree.Element) [][]byte {
 	}
 	switch el.Tag {
 	case "CertificateValues":
-		if cs, err := parseEncapsulatedCerts(el); err == nil {
+		if cs, err := parseEncapsulatedCertsOpts(el, allowLegacy); err == nil {
 			for _, c := range cs {
 				out = append(out, c.Raw)
 			}
 		}
 	case "RevocationValues":
-		if rs, os, err := parseEncapsulatedRevocation(el); err == nil {
+		if rs, os, err := parseEncapsulatedRevocationOpts(el, allowLegacy); err == nil {
 			addRev(rs, os)
 		}
 	case "TimeStampValidationData":
-		if cv := xadesChild(el, "CertificateValues"); cv != nil {
-			if cs, err := parseEncapsulatedCerts(cv); err == nil {
+		if cv := xadesChildOpts(el, "CertificateValues", allowLegacy); cv != nil {
+			if cs, err := parseEncapsulatedCertsOpts(cv, allowLegacy); err == nil {
 				for _, c := range cs {
 					out = append(out, c.Raw)
 				}
 			}
 		}
-		if rv := xadesChild(el, "RevocationValues"); rv != nil {
-			if rs, os, err := parseEncapsulatedRevocation(rv); err == nil {
+		if rv := xadesChildOpts(el, "RevocationValues", allowLegacy); rv != nil {
+			if rs, os, err := parseEncapsulatedRevocationOpts(rv, allowLegacy); err == nil {
 				addRev(rs, os)
 			}
 		}
@@ -792,11 +820,16 @@ func poeWithinValidity(poe *poeSet, cert *x509.Certificate) bool {
 // NOT_YET_VALID when it predates the certificate's issuance, or downgrades to OUT_OF_BOUNDS_NOT_REVOKED
 // after expiry (step 3c). A non-fresh TRY_LATER (the step-5 freshness case) is returned unchanged.
 func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaContext) (Indication, SubIndication) {
+	ind, sub, _ := v.pastSignatureValidationWithChain(currentSub, ctx)
+	return ind, sub
+}
+
+func (v *Verifier) pastSignatureValidationWithChain(currentSub SubIndication, ctx *ltaContext) (Indication, SubIndication, []*x509.Certificate) {
 	// §5.6.2.4 step 2: past certificate validation. On failure, return the current-time status (step 2
 	// returns "the current time status and sub-indication with an explanation of the failure").
 	chain, validationTime, ok := v.pastCertificateValidation(ctx)
 	if !ok {
-		return Indeterminate, currentSub
+		return Indeterminate, currentSub, nil
 	}
 	// §5.6.2.4 step 1: sig_cert_revocation_poe-status. There must be a POE for the signing certificate's
 	// issuer within the issuer's validity, so the issuer could legitimately issue the revocation data.
@@ -815,7 +848,7 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 	// §5.6.2.4 step 3: a proof of existence of the signature value at or before the validation time is
 	// required for the proof to bear on this signature.
 	if !ctx.poe.hasSig || ctx.poe.sig.After(validationTime) {
-		return Indeterminate, currentSub
+		return Indeterminate, currentSub, nil
 	}
 	switch currentSub {
 	case OutOfBoundsNoPOE, OutOfBoundsNotRevoked, RevocationOutOfBoundsNoPOE, RevokedNoPOE:
@@ -828,21 +861,21 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 		// recovered here).
 		switch {
 		case ctx.bestSig.Before(ctx.leaf.NotBefore):
-			return Failed, NotYetValid // §5.6.2.4 step 3a — pre-empts step 7
+			return Failed, NotYetValid, nil // §5.6.2.4 step 3a — pre-empts step 7
 		case ctx.bestSig.After(ctx.leaf.NotAfter):
 			// On the after-expiry path the two branches differ: the REVOKED / REVOCATION_OUT_OF_BOUNDS
 			// branch downgrades to OUT_OF_BOUNDS_NOT_REVOKED (step 3c) — "known not revoked, but out of
 			// bounds" — whereas the OUT_OF_BOUNDS branch has no step 3c and keeps its current status.
 			if currentSub == RevocationOutOfBoundsNoPOE || currentSub == RevokedNoPOE {
-				return Indeterminate, OutOfBoundsNotRevoked
+				return Indeterminate, OutOfBoundsNotRevoked, nil
 			}
-			return Indeterminate, currentSub
+			return Indeterminate, currentSub, nil
 		}
 		// §5.6.2.4 step 3b → step 7: return the held sig_cert_revocation_poe-status.
 		if sigCertStatus != NoSubIndication {
-			return Indeterminate, sigCertStatus
+			return Indeterminate, sigCertStatus, nil
 		}
-		return Passed, NoSubIndication
+		return Passed, NoSubIndication, chain
 	case TryLater:
 		// §5.6.2.4 distinguishes the two TRY_LATER causes by re-reading the leaf's status at current time:
 		switch certRevocationStatus(ctx.leaf, issuer, ctx.crls, ctx.ocsps, v.now()) {
@@ -851,9 +884,9 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 			// to the suspension time and the step-3 POE guard requires the signature to predate it.
 			switch {
 			case ctx.bestSig.Before(ctx.leaf.NotBefore):
-				return Failed, NotYetValid
+				return Failed, NotYetValid, nil
 			case ctx.bestSig.After(ctx.leaf.NotAfter):
-				return Indeterminate, OutOfBoundsNotRevoked
+				return Indeterminate, OutOfBoundsNotRevoked, nil
 			}
 		case revStale:
 			// NON-FRESH (good but stale at current time) → §5.6.2.4 step 5: re-run the §5.2.5 freshness
@@ -862,16 +895,16 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 			// above already proved the signature value existed at/before the slid control-time, so a later
 			// revocation absent from the stale data cannot apply.
 			if certRevocationStatus(ctx.leaf, issuer, ctx.crls, ctx.ocsps, ctx.bestSig) != revGood {
-				return Indeterminate, currentSub
+				return Indeterminate, currentSub, nil
 			}
 		default:
-			return Indeterminate, currentSub
+			return Indeterminate, currentSub, nil
 		}
 		// §5.6.2.4 step 7.
 		if sigCertStatus != NoSubIndication {
-			return Indeterminate, sigCertStatus
+			return Indeterminate, sigCertStatus, nil
 		}
-		return Passed, NoSubIndication
+		return Passed, NoSubIndication, chain
 	case RevokedCANoPOE:
 		// §5.6.2.4 step 3 REVOKED_CA branch. The step-3a requirement — a POE for the signer's revocation
 		// data at or before the CA's revocation time — is satisfied by past certificate validation, with
@@ -890,14 +923,14 @@ func (v *Verifier) pastSignatureValidation(currentSub SubIndication, ctx *ltaCon
 		// Within the signing certificate's validity → recover (step 3a-i → step 7); otherwise →
 		// OUT_OF_BOUNDS_NOT_REVOKED (step 3a-ii; this branch has no NOT_YET_VALID sub-case).
 		if ctx.bestSig.Before(ctx.leaf.NotBefore) || ctx.bestSig.After(ctx.leaf.NotAfter) {
-			return Indeterminate, OutOfBoundsNotRevoked
+			return Indeterminate, OutOfBoundsNotRevoked, nil
 		}
 		if sigCertStatus != NoSubIndication {
-			return Indeterminate, sigCertStatus
+			return Indeterminate, sigCertStatus, nil
 		}
-		return Passed, NoSubIndication
+		return Passed, NoSubIndication, chain
 	default:
-		return Indeterminate, currentSub
+		return Indeterminate, currentSub, nil
 	}
 }
 
@@ -928,30 +961,46 @@ func ltaRecoverable(sub SubIndication) bool {
 // non-recoverable INDETERMINATE, into TOTAL-PASSED. It is the building block behind
 // Validate(…, ProcessArchival).
 func (v *Verifier) validateArchival(doc *etree.Document, sigEl *etree.Element) *ValidationReport {
-	rep := v.validateWithTime(doc, sigEl) // §5.6.3 step 3 = the §5.5 process
+	sig, failRep := v.parseAndCheckBasicInput(doc, sigEl)
+	if failRep != nil {
+		return failRep
+	}
+	rep, sig := v.validateWithTimeChecked(doc, sigEl, sig) // §5.6.3 step 3 = the §5.5 process
 	if rep.Indication == Passed {
 		return rep // §5.6.3 step 3: PASSED with no constraint mandating LTA-attribute validation
 	}
 	if rep.Indication != Indeterminate || !ltaRecoverable(rep.SubIndication) {
 		return rep
 	}
-	ctx, ok := v.buildLTAContext(doc, sigEl)
+	ctx, ok := v.buildLTAContextParsed(doc, sigEl, sig, rep.SigningCert)
 	if !ok {
-		return rep // no LTA material / no TSA trust — only the §5.5 result is available
+		return rep // no LTA material / no TSA trust / no verified signing cert — only the §5.5 result is available
 	}
 	rep.BestSignatureTime, rep.HasBestSignatureTime = ctx.bestSig, true
 	// §5.6.2.4 step 4: CRYPTO_CONSTRAINTS_FAILURE_NO_POE recovers when a POE places the signature value
 	// before the algorithm's sunset (the POE may be earlier than best-signature-time — e.g. an archive
 	// timestamp's — so §5.6 can recover where §5.5 could not).
 	if rep.SubIndication == CryptoConstraintsFailureNoPOE {
-		if sig, err := parseSignature(sigEl); err == nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, ctx.poe.sig) == nil {
+		if sig != nil && ctx.poe.hasSig && v.checkCryptoConstraintsAt(sigEl, sig.SignedInfo, ctx.poe.sig) == nil {
 			rep.Indication, rep.SubIndication = Passed, NoSubIndication
+			if rep.Chain == nil {
+				if chain, _, ok := v.pastCertificateValidation(ctx); ok {
+					rep.Chain = chain
+				}
+			}
 		}
 		v.applyPostRecoverySAV(rep, sigEl, ctx.bestSig)
 		return rep
 	}
 	// §5.6.3 steps 6, 7: past signature validation with the accumulated POEs and best-signature-time.
-	rep.Indication, rep.SubIndication = v.pastSignatureValidation(rep.SubIndication, ctx)
+	var recoveredChain []*x509.Certificate
+	rep.Indication, rep.SubIndication, recoveredChain = v.pastSignatureValidationWithChain(rep.SubIndication, ctx)
+	if rep.Indication == Passed {
+		rep.Chain = recoveredChain
+	}
+	if rep.Indication == Failed {
+		rep.XAdES, rep.SigningCert, rep.Chain = nil, nil, nil
+	}
 	// §5.6.3 steps 8-10 (SAV): time-stamp delay + baseline must hold for a recovery to reach PASSED.
 	v.applyPostRecoverySAV(rep, sigEl, ctx.bestSig)
 	return rep

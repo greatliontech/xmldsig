@@ -14,6 +14,11 @@ var ErrDirectiveNotAllowed = xmltree.ErrDirectiveNotAllowed
 // depth or node-count limit (a pathological deeply-nested or huge document). See WithLimits.
 var ErrTraversalLimit = xmltree.ErrTraversalLimit
 
+// ErrDuplicateAttribute is returned by Parse and verification entry points when an element
+// carries duplicate namespace declarations or duplicate attributes under XML 1.0 §3.1 WFC:
+// Unique Att Spec and XML Namespaces 1.0 §6.3 (INV-DUP-ATTR).
+var ErrDuplicateAttribute = xmltree.ErrDuplicateAttribute
+
 // parseConfig accumulates the ParseOption settings before they are translated into the
 // internal xmltree parser options. It keeps the public ParseOption type free of any
 // internal/xmltree type (it is not an alias for xmltree.Option).
@@ -69,15 +74,15 @@ func WithLimits(maxDepth, maxNodes int) ParseOption {
 	}
 }
 
-// Parse reads XML into a Document with the corrections the W3C canonicalization input
-// model requires but encoding/xml (and thus a plain etree parse) omits:
+// Parse reads XML into a Document with the corrections and well-formedness gates the W3C
+// canonicalization input model requires:
 //
 //   - XML 1.0 §2.11 end-of-line normalization over the WHOLE document — including comments and
 //     processing instructions, where encoding/xml does not normalize #xD/CRLF.
 //   - XML 1.0 §3.3.3 attribute-value normalization (literal whitespace → a single space, while
 //     character/entity references survive).
-//   - duplicate-attribute preservation, so duplicate-Id wrapping attempts stay visible to ID
-//     resolution and digesting.
+//   - XML 1.0 §3.1 WFC: Unique Att Spec and XML Namespaces 1.0 §6.3 enforcement
+//     (ErrDuplicateAttribute; INV-DUP-ATTR).
 //   - DTD rejection (see AllowDTD).
 //
 // Documents that will be signed or verified MUST be parsed with this function. A tree parsed

@@ -52,7 +52,7 @@ func (s *Signer) CounterSign(doc *Document, parentSigEl *Element) (*Element, err
 	if err != nil {
 		return nil, fmt.Errorf("xmldsig: countersigned signature: %w", err)
 	}
-	id := sv.SelectAttrValue(attrID, "")
+	id := unprefixedAttr(sv, attrID)
 	if id == "" {
 		id = genID("countersigned")
 		sv.CreateAttr(attrID, id)
@@ -108,7 +108,8 @@ func (v *Verifier) VerifyCounterSignature(doc *Document, parentSigEl, counterSig
 		return nil, err
 	}
 	for _, vr := range res.References {
-		if etreeEl(vr.Element) == sv && vr.Reference.Type == XAdESCounterSignatureType {
+		if etreeEl(vr.Element) == sv && vr.Reference.Type == XAdESCounterSignatureType &&
+			len(vr.DigestInput) > 0 && hasOnlyCanonicalizationTransforms(vr.Reference) {
 			return res, nil
 		}
 	}

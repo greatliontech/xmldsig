@@ -12,10 +12,10 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
-// TestTlcovAlgorithmIDForHashUnmapped covers the no-match fallthrough of algorithmIDForHash:
+// TestAlgorithmIDForHashUnmapped covers the no-match fallthrough of algorithmIDForHash:
 // a crypto.Hash that is not in digestHashes yields the empty AlgorithmID, which
 // parseTimeStampToken then feeds to the policy Digest map — an unmapped (and so disallowed) digest.
-func TestTlcovAlgorithmIDForHashUnmapped(t *testing.T) {
+func TestAlgorithmIDForHashUnmapped(t *testing.T) {
 	// crypto.MD4 is never a XAdES digest URI, so it has no reverse mapping.
 	if got := algorithmIDForHash(crypto.MD4); got != "" {
 		t.Errorf("algorithmIDForHash(MD4) = %q, want \"\" (no reverse mapping)", got)
@@ -31,10 +31,10 @@ func TestTlcovAlgorithmIDForHashUnmapped(t *testing.T) {
 	}
 }
 
-// TestTlcovTimestampC14NDefaultsWhenAbsent covers timestampC14N's absent-CanonicalizationMethod
+// TestTimestampC14NDefaultsWhenAbsent covers timestampC14N's absent-CanonicalizationMethod
 // branch: with no ds:CanonicalizationMethod child it defaults to Canonical XML
 // 1.0 (the XMLDSIG default), with no inclusive-namespace prefixes.
-func TestTlcovTimestampC14NDefaultsWhenAbsent(t *testing.T) {
+func TestTimestampC14NDefaultsWhenAbsent(t *testing.T) {
 	// A XAdESTimeStamp element with no CanonicalizationMethod child.
 	bare := etree.NewElement("xades:SignatureTimeStamp")
 	bare.CreateAttr("xmlns:xades", NamespaceXAdES)
@@ -97,12 +97,12 @@ func TestTimestampC14NAllowList(t *testing.T) {
 	}
 }
 
-// TestTlcovCheckTimeStampingEKUGuards covers the two uncovered rejection branches of
+// TestCheckTimeStampingEKUGuards covers the two uncovered rejection branches of
 // checkTimeStampingEKU: the nil-signer guard and the missing-extKeyUsage-extension
 // guard. Both are fail-closed: a TSA token with no signer certificate, or whose
 // signer claims the timeStamping EKU but carries no extKeyUsage EXTENSION (so its criticality cannot
 // be enforced per RFC 3161 §2.3), must be rejected.
-func TestTlcovCheckTimeStampingEKUGuards(t *testing.T) {
+func TestCheckTimeStampingEKUGuards(t *testing.T) {
 	// nil signer certificate.
 	if err := checkTimeStampingEKU(nil); err == nil {
 		t.Error("checkTimeStampingEKU(nil) must error (no signer certificate)")
@@ -122,11 +122,11 @@ func TestTlcovCheckTimeStampingEKUGuards(t *testing.T) {
 	}
 }
 
-// TestTlcovIncludedObjectDERSkips covers includedObjectDER's two skip branches:
+// TestIncludedObjectDERSkips covers includedObjectDER's two skip branches:
 // an Include whose URI is not a same-document #id reference, and an Include whose #id does not
 // resolve to any element. Both must contribute NO object DER — a distributed ArchiveTimeStamp must
 // never grant a POE for an object it does not actually cover.
-func TestTlcovIncludedObjectDERSkips(t *testing.T) {
+func TestIncludedObjectDERSkips(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, _ := testLeaf(t, ca, caKey)
 
@@ -171,12 +171,12 @@ func TestTlcovIncludedObjectDERSkips(t *testing.T) {
 	}
 }
 
-// TestTlcovSelectRevocationForSlidingOCSPGuards covers the uncovered OCSP skip/accept branches of
+// TestSelectRevocationForSlidingOCSPGuards covers the uncovered OCSP skip/accept branches of
 // selectRevocationForSliding from a unique angle to the existing
 // TestSelectRevocationForSliding* tests: every guard rejects revocation data that is unauthenticated,
 // signed by an unauthorised delegated responder, for the wrong serial, or not yet proven to exist —
 // and the Revoked-status branch reports the certificate revoked.
-func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
+func TestSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, _ := testLeaf(t, ca, caKey)
 	other, otherKey := testCA(t)
@@ -263,11 +263,11 @@ func TestTlcovSelectRevocationForSlidingOCSPGuards(t *testing.T) {
 	}
 }
 
-// TestTlcovBuildLTAContextGuards covers buildLTAContext's early fail-closed guards:
+// TestBuildLTAContextGuards covers buildLTAContext's early fail-closed guards:
 // without TSA roots, without a parseable signature, without a signing leaf, and without the
 // QualifyingProperties / UnsignedSignatureProperties scaffold, no LTA context is built (the §5.6
 // process cannot establish any trusted POE, so it must return ok=false rather than proceed).
-func TestTlcovBuildLTAContextGuards(t *testing.T) {
+func TestBuildLTAContextGuards(t *testing.T) {
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
 	tsa := newTestTSA(t)

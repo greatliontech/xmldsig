@@ -63,8 +63,8 @@ func buildCertificateValues(certs []*x509.Certificate) *etree.Element {
 }
 
 // buildRevocationValues builds xades:RevocationValues (CRLValues and/or OCSPValues). Each input is
-// parsed first so malformed DER is rejected at build time rather than embedded (INV-XADES-VALUE-
-// WELLFORMED).
+// parsed first so malformed DER is rejected at build time rather than embedded
+// (INV-XADES-VALUE-WELLFORMED).
 func buildRevocationValues(crls, ocsps [][]byte) (*etree.Element, error) {
 	rv := etree.NewElement("xades:RevocationValues")
 	if len(crls) > 0 {
@@ -92,19 +92,30 @@ func buildRevocationValues(crls, ocsps [][]byte) (*etree.Element, error) {
 // EncapsulatedX509Certificate must decode to a DER X.509 certificate (INV-XADES-VALUE-WELLFORMED);
 // OtherCertificate (a future-format placeholder) is ignored.
 func parseCertificateValues(usp *etree.Element) ([]*x509.Certificate, error) {
-	cv := xadesChild(usp, "CertificateValues")
-	if cv == nil {
+	return parseCertificateValuesOpts(usp, false)
+}
+
+func parseCertificateValuesOpts(usp *etree.Element, allowLegacy bool) ([]*x509.Certificate, error) {
+	cvs := xadesChildrenOpts(usp, "CertificateValues", allowLegacy)
+	if len(cvs) == 0 {
 		return nil, nil
 	}
-	return parseEncapsulatedCerts(cv)
+	if len(cvs) > 1 {
+		return nil, fmt.Errorf("xmldsig: %d CertificateValues elements, want at most 1", len(cvs))
+	}
+	return parseEncapsulatedCertsOpts(cvs[0], allowLegacy)
 }
 
 // parseEncapsulatedCerts parses the EncapsulatedX509Certificate children of a CertificateValues
 // element (cv). Each must decode to a well-formed DER certificate (INV-XADES-VALUE-WELLFORMED).
 func parseEncapsulatedCerts(cv *etree.Element) ([]*x509.Certificate, error) {
+	return parseEncapsulatedCertsOpts(cv, false)
+}
+
+func parseEncapsulatedCertsOpts(cv *etree.Element, allowLegacy bool) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
-	for _, e := range xadesChildren(cv, "EncapsulatedX509Certificate") {
-		der, err := decodeBase64(e.Text())
+	for _, e := range xadesChildrenOpts(cv, "EncapsulatedX509Certificate", allowLegacy) {
+		der, err := decodeBase64Element(e)
 		if err != nil {
 			return nil, fmt.Errorf("xmldsig: EncapsulatedX509Certificate: %w", err)
 		}
@@ -121,50 +132,97 @@ func parseEncapsulatedCerts(cv *etree.Element) ([]*x509.Certificate, error) {
 // (XAdES B-LT) — the EN 319 102-1 §5.2.6 "Other Certificates" offered as intermediate candidates
 // when validating the signing certificate's chain. Returns nil for a non-XAdES signature.
 func certificateValueUnion(sigEl *etree.Element) ([]*x509.Certificate, error) {
-	usp := xadesChild(xadesChild(findQualifyingProperties(sigEl), "UnsignedProperties"), "UnsignedSignatureProperties")
-	if usp == nil {
+	return certificateValueUnionOpts(sigEl, false)
+}
+
+func certificateValueUnionOpts(sigEl *etree.Element, allowLegacy bool) ([]*x509.Certificate, error) {
+	qps := findAllQualifyingPropertiesOpts(sigEl, allowLegacy)
+	if len(qps) == 0 {
 		return nil, nil
 	}
-	return parseCertificateValues(usp)
+	if len(qps) > 1 {
+		return nil, fmt.Errorf("xmldsig: %d QualifyingProperties elements, want at most 1", len(qps))
+	}
+	ups := xadesChildrenOpts(qps[0], "UnsignedProperties", allowLegacy)
+	if len(ups) > 1 {
+		return nil, fmt.Errorf("xmldsig: %d UnsignedProperties elements, want at most 1", len(ups))
+	}
+	if len(ups) == 0 {
+		return nil, nil
+	}
+	usps := xadesChildrenOpts(ups[0], "UnsignedSignatureProperties", allowLegacy)
+	if len(usps) > 1 {
+		return nil, fmt.Errorf("xmldsig: %d UnsignedSignatureProperties elements, want at most 1", len(usps))
+	}
+	if len(usps) == 0 {
+		return nil, nil
+	}
+	return parseCertificateValuesOpts(usps[0], allowLegacy)
 }
 
 // parseRevocationValues parses xades:RevocationValues into the embedded CRLs and OCSP responses.
 // Each value must decode to a DER object of its declared type (INV-XADES-VALUE-WELLFORMED);
 // OtherValues (a future-format placeholder) is ignored.
 func parseRevocationValues(usp *etree.Element) ([]*x509.RevocationList, []*ocsp.Response, error) {
-	rv := xadesChild(usp, "RevocationValues")
-	if rv == nil {
+	return parseRevocationValuesOpts(usp, false)
+}
+
+func parseRevocationValuesOpts(usp *etree.Element, allowLegacy bool) ([]*x509.RevocationList, []*ocsp.Response, error) {
+	rvs := xadesChildrenOpts(usp, "RevocationValues", allowLegacy)
+	if len(rvs) == 0 {
 		return nil, nil, nil
 	}
-	return parseEncapsulatedRevocation(rv)
+	if len(rvs) > 1 {
+		return nil, nil, fmt.Errorf("xmldsig: %d RevocationValues elements, want at most 1", len(rvs))
+	}
+	return parseEncapsulatedRevocationOpts(rvs[0], allowLegacy)
 }
 
 // parseEncapsulatedRevocation parses the CRLValues / OCSPValues of a RevocationValues element (rv)
 // into CRLs and OCSP responses (INV-XADES-VALUE-WELLFORMED). OtherValues is ignored.
 func parseEncapsulatedRevocation(rv *etree.Element) ([]*x509.RevocationList, []*ocsp.Response, error) {
+	return parseEncapsulatedRevocationOpts(rv, false)
+}
+
+func parseEncapsulatedRevocationOpts(rv *etree.Element, allowLegacy bool) ([]*x509.RevocationList, []*ocsp.Response, error) {
+	if others := xadesChildrenOpts(rv, "OtherValues", allowLegacy); len(others) > 1 {
+		return nil, nil, fmt.Errorf("xmldsig: %d OtherValues elements, want at most 1", len(others))
+	}
+	crlContainers := xadesChildrenOpts(rv, "CRLValues", allowLegacy)
+	if len(crlContainers) > 1 {
+		return nil, nil, fmt.Errorf("xmldsig: %d CRLValues elements, want at most 1", len(crlContainers))
+	}
 	var crls []*x509.RevocationList
-	for _, e := range xadesChildren(xadesChild(rv, "CRLValues"), "EncapsulatedCRLValue") {
-		der, err := decodeBase64(e.Text())
-		if err != nil {
-			return nil, nil, fmt.Errorf("xmldsig: EncapsulatedCRLValue: %w", err)
+	if len(crlContainers) == 1 {
+		for _, e := range xadesChildrenOpts(crlContainers[0], "EncapsulatedCRLValue", allowLegacy) {
+			der, err := decodeBase64Element(e)
+			if err != nil {
+				return nil, nil, fmt.Errorf("xmldsig: EncapsulatedCRLValue: %w", err)
+			}
+			crl, err := x509.ParseRevocationList(der)
+			if err != nil {
+				return nil, nil, fmt.Errorf("xmldsig: EncapsulatedCRLValue: %w", err)
+			}
+			crls = append(crls, crl)
 		}
-		crl, err := x509.ParseRevocationList(der)
-		if err != nil {
-			return nil, nil, fmt.Errorf("xmldsig: EncapsulatedCRLValue: %w", err)
-		}
-		crls = append(crls, crl)
+	}
+	ocspContainers := xadesChildrenOpts(rv, "OCSPValues", allowLegacy)
+	if len(ocspContainers) > 1 {
+		return nil, nil, fmt.Errorf("xmldsig: %d OCSPValues elements, want at most 1", len(ocspContainers))
 	}
 	var ocsps []*ocsp.Response
-	for _, e := range xadesChildren(xadesChild(rv, "OCSPValues"), "EncapsulatedOCSPValue") {
-		der, err := decodeBase64(e.Text())
-		if err != nil {
-			return nil, nil, fmt.Errorf("xmldsig: EncapsulatedOCSPValue: %w", err)
+	if len(ocspContainers) == 1 {
+		for _, e := range xadesChildrenOpts(ocspContainers[0], "EncapsulatedOCSPValue", allowLegacy) {
+			der, err := decodeBase64Element(e)
+			if err != nil {
+				return nil, nil, fmt.Errorf("xmldsig: EncapsulatedOCSPValue: %w", err)
+			}
+			resp, err := ocsp.ParseResponse(der, nil)
+			if err != nil {
+				return nil, nil, fmt.Errorf("xmldsig: EncapsulatedOCSPValue: %w", err)
+			}
+			ocsps = append(ocsps, resp)
 		}
-		resp, err := ocsp.ParseResponse(der, nil)
-		if err != nil {
-			return nil, nil, fmt.Errorf("xmldsig: EncapsulatedOCSPValue: %w", err)
-		}
-		ocsps = append(ocsps, resp)
 	}
 	return crls, ocsps, nil
 }
@@ -249,25 +307,42 @@ func assertDigest(method AlgorithmID, want, der []byte, what string) error {
 // IssuerSerialV2 (the ESS IssuerSerial DER, compared by decoded bytes) or the V1 IssuerSerial
 // (X509IssuerName + X509SerialNumber).
 func certRefMatchesCert(refEl *etree.Element, cert *x509.Certificate) (bool, error) {
-	if v2 := xadesChild(refEl, "IssuerSerialV2"); v2 != nil {
-		want, err := essIssuerSerialDER(cert)
-		if err != nil {
-			return false, err
+	if v2 := xadesChildOpts(refEl, "IssuerSerialV2", true); v2 != nil {
+		if cert == nil || cert.SerialNumber == nil || len(cert.RawIssuer) == 0 {
+			return false, fmt.Errorf("xmldsig: certificate missing issuer or serial for IssuerSerialV2")
 		}
-		got, err := decodeBase64(v2.Text())
+		got, err := decodeBase64Element(v2)
 		if err != nil {
 			return false, nil // unparsable identifier ⇒ not a confident match
 		}
-		return bytes.Equal(want, got), nil
+		if _, _, err := parseIssuerSerialV2DER(got); err != nil {
+			return false, nil
+		}
+		return issuerSerialV2MatchesCert(got, cert) == nil, nil
 	}
-	if is := xadesChild(refEl, "IssuerSerial"); is != nil {
+	if is := xadesChildOpts(refEl, "IssuerSerial", true); is != nil {
+		if cert == nil || cert.SerialNumber == nil {
+			return false, nil
+		}
 		issuer := childElem(is, NamespaceDS, "X509IssuerName")
 		serial := childElem(is, NamespaceDS, "X509SerialNumber")
 		if issuer == nil || serial == nil {
 			return false, nil
 		}
-		return strings.TrimSpace(issuer.Text()) == cert.Issuer.String() &&
-			strings.TrimSpace(serial.Text()) == cert.SerialNumber.String(), nil
+		issText, err := simpleElementText(issuer)
+		if err != nil {
+			return false, nil
+		}
+		serText, err := simpleElementText(serial)
+		if err != nil {
+			return false, nil
+		}
+		sn, err := parseXSDDecimalInteger(serText)
+		if err != nil {
+			return false, nil
+		}
+		return strings.TrimSpace(issText) == cert.Issuer.String() &&
+			sn.Cmp(cert.SerialNumber) == 0, nil
 	}
 	return false, nil
 }
@@ -275,41 +350,55 @@ func certRefMatchesCert(refEl *etree.Element, cert *x509.Certificate) (bool, err
 // crlRefMatchesCRL reports whether a xades:CRLRef identifies crl, by issuer and CRL number (both
 // required for a confident match, since an issuer can publish many CRLs).
 func crlRefMatchesCRL(refEl *etree.Element, crl *x509.RevocationList) bool {
-	id := xadesChild(refEl, "CRLIdentifier")
+	id := xadesChildOpts(refEl, "CRLIdentifier", true)
 	if id == nil {
 		return false
 	}
-	issuer := xadesChild(id, "Issuer")
-	number := xadesChild(id, "Number")
+	issuer := xadesChildOpts(id, "Issuer", true)
+	number := xadesChildOpts(id, "Number", true)
 	if issuer == nil || number == nil || crl.Number == nil {
 		return false
 	}
-	return strings.TrimSpace(issuer.Text()) == crl.Issuer.String() &&
-		strings.TrimSpace(number.Text()) == crl.Number.String()
+	issText, err := simpleElementText(issuer)
+	if err != nil {
+		return false
+	}
+	numText, err := simpleElementText(number)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(issText) == crl.Issuer.String() &&
+		strings.TrimSpace(numText) == crl.Number.String()
 }
 
 // ocspRefMatchesResponse reports whether a xades:OCSPRef identifies resp, by responder identity and
 // production time.
 func ocspRefMatchesResponse(refEl *etree.Element, resp *ocsp.Response) bool {
-	id := xadesChild(refEl, "OCSPIdentifier")
+	id := xadesChildOpts(refEl, "OCSPIdentifier", true)
 	if id == nil {
 		return false
 	}
 	// RFC 3339 second precision is applied on both build (buildOCSPRef) and here, so any sub-second
 	// component truncates identically and cannot cause a spurious mismatch.
-	producedAt := xadesChild(id, "ProducedAt")
-	if producedAt == nil || strings.TrimSpace(producedAt.Text()) != resp.ProducedAt.UTC().Format(time.RFC3339) {
+	producedAt := xadesChildOpts(id, "ProducedAt", true)
+	if producedAt == nil {
 		return false
 	}
-	rid := xadesChild(id, "ResponderID")
+	paText, err := simpleElementText(producedAt)
+	if err != nil || strings.TrimSpace(paText) != resp.ProducedAt.UTC().Format(time.RFC3339) {
+		return false
+	}
+	rid := xadesChildOpts(id, "ResponderID", true)
 	if rid == nil {
 		return false
 	}
-	if byKey := xadesChild(rid, "ByKey"); byKey != nil {
-		return strings.TrimSpace(byKey.Text()) == base64.StdEncoding.EncodeToString(resp.ResponderKeyHash)
+	if byKey := xadesChildOpts(rid, "ByKey", true); byKey != nil {
+		bkText, err := simpleElementText(byKey)
+		return err == nil && strings.TrimSpace(bkText) == base64.StdEncoding.EncodeToString(resp.ResponderKeyHash)
 	}
-	if byName := xadesChild(rid, "ByName"); byName != nil && len(resp.RawResponderName) > 0 {
-		return strings.TrimSpace(byName.Text()) == responderName(resp.RawResponderName)
+	if byName := xadesChildOpts(rid, "ByName", true); byName != nil && len(resp.RawResponderName) > 0 {
+		bnText, err := simpleElementText(byName)
+		return err == nil && strings.TrimSpace(bnText) == responderName(resp.RawResponderName)
 	}
 	return false
 }

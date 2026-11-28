@@ -19,8 +19,8 @@ import (
 
 // verifySig is a self-contained check that a freshly produced signature is internally
 // consistent and cryptographically valid: every reference digest recomputes to its stored
-// DigestValue, and the SignatureValue verifies over the canonicalized SignedInfo. It is the
-// core of what chunk 8 will do (minus trust/allowlist policy).
+// DigestValue, and the SignatureValue verifies over the canonicalized SignedInfo (independent
+// of Verifier trust/allowlist policy).
 func verifySig(t *testing.T, wdoc *Document, wsigEl *Element, pub crypto.PublicKey) {
 	t.Helper()
 	doc, sigEl := etreeDoc(wdoc), etreeEl(wsigEl)

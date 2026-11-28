@@ -153,26 +153,21 @@ func TestXTCovParseRejectsMalformedXML(t *testing.T) {
 	}
 }
 
-// TestXTCovParseRootlessDocument covers checkTraversalLimits' root==nil early return: a document
-// that parses successfully but has no element root (only a comment, a PI, or nothing) must return
-// a nil error — not panic on the nil root and not falsely trip the traversal limit. Belt-and-
-// braces: even with limits clamped to 1/1 a rootless doc passes, because there is nothing to walk.
-func TestXTCovParseRootlessDocument(t *testing.T) {
+// TestParseRejectsRootlessMultiRootAndTopLevelText verifies XML 1.0 §2.1/§2.8 document
+// well-formedness at the parse and CheckTraversalLimits boundary: rootless streams, multi-root
+// streams, and top-level non-whitespace character data all fail closed.
+func TestParseRejectsRootlessMultiRootAndTopLevelText(t *testing.T) {
 	for _, in := range []string{
 		"<!-- only a comment -->",
 		"<?pi only a processing instruction?>",
 		"",
+		"<a/><b/>",
+		"leading<a/>",
+		"<a/>trailing",
 	} {
 		doc, err := ParseString(in, WithLimits(1, 1))
-		if err != nil {
-			t.Errorf("ParseString(%q) rootless: err=%v, want nil", in, err)
-			continue
-		}
-		if doc == nil {
-			t.Fatalf("ParseString(%q) rootless: doc=nil, want a document", in)
-		}
-		if doc.Root() != nil {
-			t.Errorf("ParseString(%q): expected a rootless document, got root %v", in, doc.Root())
+		if err == nil {
+			t.Errorf("ParseString(%q): got doc=%v err=nil, want error", in, doc)
 		}
 	}
 }

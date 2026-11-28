@@ -213,7 +213,7 @@ func TestRevocationForgedOCSPIgnored(t *testing.T) {
 }
 
 func TestRevocationDelegatedResponderRequiresEKU(t *testing.T) {
-	// M-1 (INV-REVOCATION-AUTHENTIC): a delegated OCSP responder WITHOUT id-kp-OCSPSigning must be
+	// INV-REVOCATION-AUTHENTIC: a delegated OCSP responder WITHOUT id-kp-OCSPSigning must be
 	// ignored — otherwise any end-entity certificate the CA issued could forge OCSP responses.
 	doc, sigEl, ca, caKey, leaf := besWithCA(t)
 	bad, badKey := ocspResponder(t, ca, caKey, false) // no OCSPSigning EKU

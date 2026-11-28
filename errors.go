@@ -3,7 +3,7 @@ package xmldsig
 import "errors"
 
 // Sentinel errors returned by verification. Verification failures are deliberately
-// coarse-grained so as not to leak cryptographic detail (docs/spec/security.md §6).
+// coarse-grained so as not to leak cryptographic detail (docs/specs/security.md §6).
 var (
 	// ErrSignatureInvalid indicates the SignatureValue did not verify under the key.
 	ErrSignatureInvalid = errors.New("xmldsig: signature is invalid")
@@ -21,6 +21,9 @@ var (
 	// ErrNoSigningCertificate indicates the signing certificate could not be identified (no
 	// certificate in KeyInfo and none supplied). Maps to EN 319 102-1 NO_SIGNING_CERTIFICATE_FOUND.
 	ErrNoSigningCertificate = errors.New("xmldsig: signing certificate not found")
+	// ErrNoTrustRoots indicates that certificate-chain validation could not run because Verifier.Roots
+	// is nil. Maps to EN 319 102-1 NO_CERTIFICATE_CHAIN_FOUND.
+	ErrNoTrustRoots = errors.New("xmldsig: no trust roots configured; KeyInfo certificate cannot be trusted")
 	// ErrAlgorithmSunset indicates a signature/digest algorithm was used at or after its configured
 	// reliability sunset (Policy.AlgorithmExpiry), or is not on the allow-list. Maps to EN 319 102-1
 	// CRYPTO_CONSTRAINTS_FAILURE_NO_POE — time-relative, so it recovers in the §5.5/§5.6 processes when

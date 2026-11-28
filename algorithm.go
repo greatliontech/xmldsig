@@ -17,7 +17,7 @@
 //     outcome is a first-class result rather than an error. Its ValidationProcess argument
 //     selects the §5.3 / §5.5 / §5.6 process.
 //
-// The authoritative requirements contract lives in docs/spec.
+// The authoritative requirements contract lives in docs/specs.
 package xmldsig
 
 // AlgorithmID is a URI identifying a canonicalization, digest, signature, MAC, or
@@ -101,7 +101,7 @@ const (
 )
 
 // HMAC (keyed-MAC) signature method identifiers. An HMAC result authenticates the
-// message under a shared key; it never establishes signer identity (docs/spec/security.md §4).
+// message under a shared key; it never establishes signer identity (docs/specs/security.md §4).
 const (
 	AlgHMACSHA1   AlgorithmID = "http://www.w3.org/2000/09/xmldsig#hmac-sha1"
 	AlgHMACSHA224 AlgorithmID = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha224"

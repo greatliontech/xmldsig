@@ -57,11 +57,11 @@ func parseDigestElement(el *etree.Element) (AlgorithmID, []byte, error) {
 	if dm == nil || dv == nil {
 		return "", nil, fmt.Errorf("xmldsig: digest element missing DigestMethod or DigestValue")
 	}
-	val, err := decodeBase64(dv.Text())
+	val, err := decodeBase64Element(dv)
 	if err != nil {
 		return "", nil, err
 	}
-	return AlgorithmID(dm.SelectAttrValue(attrAlgorithm, "")), val, nil
+	return AlgorithmID(unprefixedAttr(dm, attrAlgorithm)), val, nil
 }
 
 // parseCompleteRefs parses the CompleteCertificateRefs and CompleteRevocationRefs of an
@@ -69,15 +69,30 @@ func parseDigestElement(el *etree.Element) (AlgorithmID, []byte, error) {
 // required; DigestAlgAndValue is optional on OCSPRef (schema `?`), so an OCSPRef without one is
 // kept with a nil digest rather than rejected.
 func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef, error) {
+	return parseCompleteRefsOpts(usp, false)
+}
+
+func parseCompleteRefsOpts(usp *etree.Element, allowLegacy bool) ([]*CertificateRef, []*RevocationRef, error) {
 	var certRefs []*CertificateRef
 	var revRefs []*RevocationRef
 
 	// Both the V1 CompleteCertificateRefs (TS 101 903) and the V2 CompleteCertificateRefsV2
 	// (EN 319 132-1 §A.1.1) carry the same xades:CertRefs/Cert/CertDigest structure.
 	for _, ccrName := range []string{"CompleteCertificateRefs", "CompleteCertificateRefsV2"} {
-		for _, certEl := range xadesChildren(xadesChild(usp, ccrName), "CertRefs") {
-			for _, c := range xadesChildren(certEl, "Cert") {
-				dm, dv, err := parseDigestElement(xadesChild(c, "CertDigest"))
+		ccrs := xadesChildrenOpts(usp, ccrName, allowLegacy)
+		if len(ccrs) > 1 {
+			return nil, nil, fmt.Errorf("xmldsig: %d %s elements, want at most 1", len(ccrs), ccrName)
+		}
+		if len(ccrs) == 0 {
+			continue
+		}
+		certRefEls := xadesChildrenOpts(ccrs[0], "CertRefs", allowLegacy)
+		if len(certRefEls) > 1 {
+			return nil, nil, fmt.Errorf("xmldsig: %d CertRefs elements in %s, want at most 1", len(certRefEls), ccrName)
+		}
+		for _, certEl := range certRefEls {
+			for _, c := range xadesChildrenOpts(certEl, "Cert", allowLegacy) {
+				dm, dv, err := parseDigestElement(xadesChildOpts(c, "CertDigest", allowLegacy))
 				if err != nil {
 					return nil, nil, fmt.Errorf("xmldsig: %s Cert: %w", ccrName, err)
 				}
@@ -86,7 +101,17 @@ func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef,
 		}
 	}
 
-	crr := xadesChild(usp, "CompleteRevocationRefs")
+	crrs := xadesChildrenOpts(usp, "CompleteRevocationRefs", allowLegacy)
+	if len(crrs) > 1 {
+		return nil, nil, fmt.Errorf("xmldsig: %d CompleteRevocationRefs elements, want at most 1", len(crrs))
+	}
+	var crr *etree.Element
+	if len(crrs) == 1 {
+		crr = crrs[0]
+		if others := xadesChildrenOpts(crr, "OtherRefs", allowLegacy); len(others) > 1 {
+			return nil, nil, fmt.Errorf("xmldsig: %d OtherRefs elements, want at most 1", len(others))
+		}
+	}
 	for _, kind := range []struct {
 		refs, ref, k string
 		digestReq    bool
@@ -94,10 +119,14 @@ func parseCompleteRefs(usp *etree.Element) ([]*CertificateRef, []*RevocationRef,
 		{"CRLRefs", "CRLRef", "CRL", true},
 		{"OCSPRefs", "OCSPRef", "OCSP", false}, // DigestAlgAndValue is optional on OCSPRef
 	} {
-		for _, container := range xadesChildren(crr, kind.refs) {
-			for _, r := range xadesChildren(container, kind.ref) {
+		containers := xadesChildrenOpts(crr, kind.refs, allowLegacy)
+		if len(containers) > 1 {
+			return nil, nil, fmt.Errorf("xmldsig: %d %s elements, want at most 1", len(containers), kind.refs)
+		}
+		for _, container := range containers {
+			for _, r := range xadesChildrenOpts(container, kind.ref, allowLegacy) {
 				ref := &RevocationRef{el: r, Kind: kind.k}
-				if dav := xadesChild(r, "DigestAlgAndValue"); dav != nil {
+				if dav := xadesChildOpts(r, "DigestAlgAndValue", allowLegacy); dav != nil {
 					dm, dv, err := parseDigestElement(dav)
 					if err != nil {
 						return nil, nil, fmt.Errorf("xmldsig: %sRef: %w", kind.k, err)

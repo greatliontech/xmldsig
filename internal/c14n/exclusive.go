@@ -1,7 +1,8 @@
 package c14n
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 
 	"github.com/beevik/etree"
 )
@@ -13,67 +14,77 @@ import (
 // element (or appears in the InclusiveNamespaces PrefixList) and is not already rendered by
 // an output ancestor with the same value. It also performs no xml:* attribute inheritance.
 
-// visiblyUtilizedPrefixes returns the prefixes an element visibly utilizes: its own prefix
-// (the empty string for the default namespace when the element is unprefixed) and the
-// prefixes of its prefixed, non-namespace attributes. Unprefixed attributes are in no
-// namespace and do not utilize the default namespace.
-func visiblyUtilizedPrefixes(el *etree.Element) map[string]bool {
-	u := map[string]bool{el.Space: true}
+func addUniquePrefix(list []string, p string) []string {
+	if slices.Contains(list, p) {
+		return list
+	}
+	return append(list, p)
+}
+
+// collectUtilizedPrefixes populates s.utilized with the prefixes el visibly utilizes — its own
+// prefix ("" for the default namespace when el is unprefixed) and the prefixes of its prefixed,
+// non-namespace attributes — plus any InclusiveNamespaces PrefixList entries. Unprefixed
+// attributes are in no namespace and do not utilize the default namespace.
+func (s *serializer) collectUtilizedPrefixes(el *etree.Element) []string {
+	u := append(s.utilized[:0], el.Space)
 	for _, a := range el.Attr {
 		if _, _, ok := isNamespaceDecl(a); ok {
 			continue
 		}
 		if a.Space != "" {
-			u[a.Space] = true
+			u = addUniquePrefix(u, a.Space)
 		}
 	}
-	return u
-}
-
-// renderNamespacesExclusive emits the namespace axis for an element under exclusive c14n and
-// returns the rendered-binding set to pass to its children.
-func (s *serializer) renderNamespacesExclusive(el *etree.Element, elScope, rendered nsMap) nsMap {
-	utilized := visiblyUtilizedPrefixes(el)
 	for _, p := range s.opts.InclusivePrefixes {
 		switch p {
 		case "":
 			// Not a valid NMTOKEN; only "#default" designates the default namespace.
 		case "#default":
-			utilized[""] = true // the default namespace is given inclusive treatment
+			u = addUniquePrefix(u, "") // the default namespace is given inclusive treatment
 		default:
-			utilized[p] = true
+			u = addUniquePrefix(u, p)
 		}
 	}
+	s.utilized = u
+	return u
+}
 
-	type decl struct{ prefix, value string }
-	var decls []decl
+// renderNamespacesExclusive emits the namespace axis for an element under exclusive c14n and
+// records any emitted bindings in s.rendered.
+func (s *serializer) renderNamespacesExclusive(el *etree.Element) {
+	utilized := s.collectUtilizedPrefixes(el)
+	decls := s.decls[:0]
 
-	// Default namespace: rendered (or undeclared as xmlns="") only when utilized and its
-	// in-scope value differs from what an output ancestor rendered. A value of "" with a
-	// non-empty rendered ancestor default is the genuine xmlns="" undeclaration.
-	if utilized[""] {
-		v := elScope[""]
-		if rendered[""] != v {
-			decls = append(decls, decl{"", v})
+	for _, p := range utilized {
+		if p == "xml" {
+			continue // xml is implicit and never declared
 		}
-	}
-
-	for p := range utilized {
-		if p == "" || p == "xml" {
-			continue // default handled above; xml is implicit and never declared
+		if p == "" {
+			// Default namespace: rendered (or undeclared as xmlns="") only when utilized and its
+			// in-scope value differs from what an output ancestor rendered. A value of "" with a
+			// non-empty rendered ancestor default is the genuine xmlns="" undeclaration.
+			v, _ := s.scopeLookup("")
+			if s.renderedValue("") != v {
+				decls = append(decls, nsDecl{"", v})
+			}
+			continue
 		}
-		v, ok := elScope[p]
+		v, ok := s.scopeLookup(p)
 		if !ok {
 			continue // utilized but unbound: no namespace node to render
 		}
-		if rendered[p] != v {
-			decls = append(decls, decl{p, v})
+		if s.renderedValue(p) != v {
+			decls = append(decls, nsDecl{p, v})
 		}
 	}
+	s.decls = decls
+	if len(decls) == 0 {
+		return
+	}
+	if len(decls) > 1 {
+		slices.SortFunc(decls, func(a, b nsDecl) int { return cmp.Compare(a.prefix, b.prefix) })
+	}
 
-	sort.Slice(decls, func(i, j int) bool { return decls[i].prefix < decls[j].prefix })
-
-	childRendered := rendered.clone()
 	for _, d := range decls {
 		if d.prefix == "" {
 			s.writeString(` xmlns="`)
@@ -84,7 +95,6 @@ func (s *serializer) renderNamespacesExclusive(el *etree.Element, elScope, rende
 		}
 		s.writeEscapedAttr(d.value)
 		s.writeByte('"')
-		childRendered[d.prefix] = d.value
+		s.pushRendered(d.prefix, d.value)
 	}
-	return childRendered
 }

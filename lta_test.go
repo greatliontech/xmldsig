@@ -126,8 +126,8 @@ func TestLTANoRecoveryWithoutTSARoots(t *testing.T) {
 	crl := revokingCRL(t, ca, caKey, time.Unix(crlThis, 0), time.Unix(crlNext, 0))
 	doc, sigEl := signBLTA(t, leaf, leafKey, tsa, gSts, crl, gAts)
 	v := &Verifier{Roots: rootsOf(ca), TSARoots: nil, Now: fixedNow(tNow)} // no TSA trust anchors
-	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Indeterminate || rep.SubIndication != SigConstraintsFailure {
-		t.Fatalf("LTA without TSA roots: got %s/%s, want INDETERMINATE/SIG_CONSTRAINTS_FAILURE", rep.Indication, rep.SubIndication)
+	if rep := v.Validate(doc, sigEl, ProcessArchival); rep.Indication != Indeterminate || rep.SubIndication != OutOfBoundsNoPOE {
+		t.Fatalf("LTA without TSA roots: got %s/%s, want INDETERMINATE/OUT_OF_BOUNDS_NO_POE", rep.Indication, rep.SubIndication)
 	}
 }
 
@@ -903,7 +903,7 @@ func TestBuildPastChainModelRejectsNameConstraints(t *testing.T) {
 }
 
 func TestBuildPastChainModelRejectsPolicyConstraints(t *testing.T) {
-	// SAFETY (review H1): a CA carrying critical policyConstraints (requireExplicitPolicy) — which the
+	// SAFETY: a CA carrying critical policyConstraints (requireExplicitPolicy) — which the
 	// shell model (x509.Verify) enforces but this validator does not — must make the chain-model builder
 	// fail safe. Go PARSES this extension, so it is NOT in UnhandledCriticalExtensions; only the OID scan
 	// rejects it. Without the fix the chain model would be strictly weaker than the shell model.

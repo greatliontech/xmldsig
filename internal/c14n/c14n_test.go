@@ -157,8 +157,8 @@ func TestCanonicalizeFragmentApexNoSpuriousDefaultUndeclaration(t *testing.T) {
 	// ancestors are all out of the node-set (the common XML-DSig #id-fragment case), there
 	// is no in-set ancestor, so a fragment apex carrying xmlns="" emits NO undeclaration —
 	// the apex is simply in no namespace. (The §3.7 topology where an in-set ancestor does
-	// hold a default, so xmlns="" *is* emitted on a deeper element, needs the node-set
-	// predicate and lands with the XPath-subset transforms in chunk 18.)
+	// hold a default, so xmlns="" *is* emitted on a deeper element, needs a general per-node
+	// membership predicate.)
 	doc := parse(t, `<a xmlns="urn:x"><b xmlns=""><c/></b></a>`)
 	b := doc.Root().ChildElements()[0]
 	got, err := Canonicalize(Options{Version: V10}, b)

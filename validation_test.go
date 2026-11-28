@@ -232,9 +232,8 @@ func TestValidateSignatureSubIndications(t *testing.T) {
 }
 
 func TestValidateSignatureTimestampSurfacesIndeterminate(t *testing.T) {
-	// Documented 17a scope: a present timestamp that fails (here a bad message imprint) surfaces as
-	// INDETERMINATE/SIG_CONSTRAINTS_FAILURE — never a false PASS — until the §5.5 POE layering (17c)
-	// gives timestamps their own outcome. Also a second, non-@Target SAV-routing case.
+	// A present timestamp that fails to validate (here a bad message imprint) surfaces as
+	// INDETERMINATE/SIG_CONSTRAINTS_FAILURE — never a false PASS. Also exercises a non-@Target SAV-routing case.
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeaf(t, ca, caKey)
 	tsa := newTestTSA(t)

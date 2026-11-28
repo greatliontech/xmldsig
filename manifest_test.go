@@ -45,7 +45,7 @@ func TestSignManifest(t *testing.T) {
 		t.Error("inner reference digest not computed")
 	}
 	// The manifest element is signed (via the Manifest reference): tampering it breaks core verify.
-	innerRefs[0].SelectAttr(attrURI).Value = "#d2"
+	innerRefs[0].CreateAttr(attrURI, "#d2")
 	if _, err := (&Verifier{Roots: rootsOf(ca)}).Verify(doc, sigEl); err == nil {
 		t.Error("tampering the signed manifest must break core verification")
 	}

@@ -160,7 +160,7 @@ func verifyValue(id AlgorithmID, pub crypto.PublicKey, data, sig []byte) error {
 		}
 		// Map the stdlib mismatch error to the package sentinel so callers can
 		// errors.Is(err, ErrSignatureInvalid) uniformly and no algorithm detail leaks
-		// (docs/spec/security.md §6).
+		// (docs/specs/security.md §6).
 		if rsa.VerifyPKCS1v15(k, sc.hash, h, sig) != nil {
 			return ErrSignatureInvalid
 		}

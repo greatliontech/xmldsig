@@ -8,7 +8,7 @@ import (
 
 // macHashes maps each recognized HMAC signature-method URI to its underlying hash.
 // An HMAC authenticates the message under a shared secret only; it never establishes
-// signer identity (docs/spec/security.md §4).
+// signer identity (docs/specs/security.md §4).
 var macHashes = map[AlgorithmID]crypto.Hash{
 	AlgHMACSHA1:   crypto.SHA1,
 	AlgHMACSHA224: crypto.SHA224,

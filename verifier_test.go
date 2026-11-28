@@ -331,7 +331,7 @@ func TestVerifyRequireKeyInfo(t *testing.T) {
 }
 
 func TestVerifyCustomIDAttrWrappingRejected(t *testing.T) {
-	// H1 regression: with a custom ID attribute registered, the digest-resolution path and the
+	// With a custom ID attribute registered, the digest-resolution path and the
 	// duplicate-ID check must use the SAME attribute set. An attacker injecting an element with
 	// the same id under a DIFFERENT recognized attribute creates a duplicate that must be
 	// rejected (not silently validated against only the default-Id element).
@@ -354,7 +354,7 @@ func TestVerifyCustomIDAttrWrappingRejected(t *testing.T) {
 }
 
 func TestVerifyRejectsCertWithoutSigningKeyUsage(t *testing.T) {
-	// M1 regression: a trusted, correctly-chained leaf whose KeyUsage forbids signing must be
+	// A trusted, correctly-chained leaf whose KeyUsage forbids signing must be
 	// rejected (Go's x509.Verify does not check basic KeyUsage).
 	ca, caKey := testCA(t)
 	leaf, leafKey := testLeafKU(t, ca, caKey, x509.KeyUsageKeyEncipherment)

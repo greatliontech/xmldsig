@@ -15,14 +15,30 @@ import (
 // NamespaceDSig11 is the XML Signature 1.1 namespace (ECKeyValue, X509Digest, DSA additions).
 const NamespaceDSig11 = "http://www.w3.org/2009/xmldsig11#"
 
-// parseCryptoBinary decodes a ds:CryptoBinary value: the base64 of an arbitrary-length
-// big-endian, unsigned integer (xmldsig-core1 §4.5).
+// parseCryptoBinary decodes a ds:CryptoBinary value: the base64 of a minimal big-endian unsigned
+// integer with no leading zero octets (xmldsig-core1 §4.5: "If the bit string contains entire
+// leading octets that are zero, these MUST be removed (so the high-order octet is always
+// non-zero)").
 func parseCryptoBinary(s string) (*big.Int, error) {
 	b, err := decodeBase64(s)
 	if err != nil {
 		return nil, err
 	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("xmldsig: empty CryptoBinary value")
+	}
+	if b[0] == 0 {
+		return nil, fmt.Errorf("xmldsig: CryptoBinary has forbidden leading zero octet (xmldsig-core1 §4.5)")
+	}
 	return new(big.Int).SetBytes(b), nil
+}
+
+func parseCryptoBinaryElement(el *etree.Element) (*big.Int, error) {
+	s, err := simpleElementText(el)
+	if err != nil {
+		return nil, err
+	}
+	return parseCryptoBinary(s)
 }
 
 // encodeCryptoBinary encodes a non-negative integer as a ds:CryptoBinary value.
@@ -51,11 +67,11 @@ func parseRSAKeyValue(el *etree.Element) (*rsa.PublicKey, error) {
 	if mod == nil || exp == nil {
 		return nil, fmt.Errorf("xmldsig: RSAKeyValue missing Modulus or Exponent")
 	}
-	n, err := parseCryptoBinary(mod.Text())
+	n, err := parseCryptoBinaryElement(mod)
 	if err != nil {
 		return nil, fmt.Errorf("xmldsig: RSAKeyValue Modulus: %w", err)
 	}
-	e, err := parseCryptoBinary(exp.Text())
+	e, err := parseCryptoBinaryElement(exp)
 	if err != nil {
 		return nil, fmt.Errorf("xmldsig: RSAKeyValue Exponent: %w", err)
 	}
@@ -75,7 +91,7 @@ func parseDSAKeyValue(el *etree.Element) (*dsa.PublicKey, error) {
 		if c == nil {
 			return nil, fmt.Errorf("xmldsig: DSAKeyValue missing %s", name)
 		}
-		return parseCryptoBinary(c.Text())
+		return parseCryptoBinaryElement(c)
 	}
 	p, err := field("P")
 	if err != nil {
@@ -103,15 +119,16 @@ func parseECKeyValue(el *etree.Element) (*ecdsa.PublicKey, error) {
 	if nc == nil {
 		return nil, fmt.Errorf("xmldsig: ECKeyValue without NamedCurve is not supported")
 	}
-	curve, ok := namedCurveOIDs[nc.SelectAttrValue("URI", "")]
+	uri := unprefixedAttr(nc, attrURI)
+	curve, ok := namedCurveOIDs[uri]
 	if !ok {
-		return nil, fmt.Errorf("xmldsig: ECKeyValue unsupported NamedCurve %q", nc.SelectAttrValue("URI", ""))
+		return nil, fmt.Errorf("xmldsig: ECKeyValue unsupported NamedCurve %q", uri)
 	}
 	pk := childElem(el, NamespaceDSig11, "PublicKey")
 	if pk == nil {
 		return nil, fmt.Errorf("xmldsig: ECKeyValue missing PublicKey")
 	}
-	point, err := decodeBase64(pk.Text())
+	point, err := decodeBase64Element(pk)
 	if err != nil {
 		return nil, fmt.Errorf("xmldsig: ECKeyValue PublicKey: %w", err)
 	}

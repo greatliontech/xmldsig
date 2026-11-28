@@ -8,14 +8,16 @@ built on [beevik/etree](https://github.com/beevik/etree).
 
 - Core W3C XML Signature 1.1, signing and verification, for enveloped, enveloping, and detached
   signatures.
-- ETSI XAdES baseline profiles B-B, B-T, B-LT, and B-LTA (EN 319 132-1).
+- ETSI XAdES baseline profiles B-B, B-T, B-LT, and B-LTA (EN 319 132-1), plus legacy BES/EPES/T/C/X/X-L/A.
 - The ETSI EN 319 102-1 validation process with PASSED, FAILED, and INDETERMINATE indications and the
   associated sub-indications.
+- Verified payload extraction (`Result.DataReferences()`, `ValidatedReference.PayloadBytes()`, and
+  `ValidatedReference.DigestInput`) without importing `beevik/etree`.
 - RFC 3161 timestamps through a pluggable TSA client, including an HTTP client.
 - Revocation checking with CRLs and OCSP, including indirect CRLs.
 - Counter-signatures and signed manifests.
-- A strict security posture by default. DTDs are rejected, unsupported transforms fail closed, and
-  parsing is bounded.
+- A strict security posture by default. DTDs and duplicate XML attributes are rejected, unsupported
+  transforms fail closed, and parsing is bounded.
 
 ## Install
 
@@ -76,10 +78,13 @@ underlying tree), convert at the interop seam: `xmldsig.FromEtree(etreeDoc)` to 
 The `Signer` defaults to exclusive canonicalization and SHA-256 digests, and it derives the signature
 method from the key type. `SignDetached` and `SignEnveloping` cover the other signature placements.
 
-## Verify
+## Verify and extract the signed payload
 
 Create a `Verifier` with the trust anchors. `VerifyDocument` finds the single signature in a document
-and verifies it. Use `Verify` to verify a specific signature element.
+and verifies it; use `Verify` or `VerifyXAdES` to verify a specific signature element.
+
+Always unmarshal application data from `res.DataReferences()` rather than re-reading the raw XML
+document (preventing XML signature-wrapping attacks):
 
 ```go
 roots := x509.NewCertPool()
@@ -88,16 +93,24 @@ roots.AddCert(caCert)
 verifier := &xmldsig.Verifier{Roots: roots}
 res, err := verifier.VerifyDocument(doc)
 if err != nil {
-	// the signature did not verify, or the chain did not validate
 	return
 }
-// res.SigningCert is the leaf certificate that signed the document
-_ = res.SigningCert
+
+// res.DataReferences() filters out SignedProperties, ds:KeyInfo (#Certificate1),
+// CounterSignature, and ds:Manifest references, leaving only signed application payloads.
+for _, ref := range res.DataReferences() {
+	payload, err := ref.PayloadBytes() // derived strictly from verified DigestInput octets
+	if err != nil {
+		return
+	}
+	// xml.Unmarshal(payload, &invoice) ...
+}
 ```
 
 Verification enforces an algorithm allow-list, validates every reference digest, binds the key to a
-trust anchor, and checks the signature over the canonicalized `SignedInfo`. All checks must pass. The
-default policy accepts modern algorithms only and requires at least a 2048-bit RSA modulus.
+trust anchor (handling unordered `[RootCA, IntermediateCA, Leaf]` `ds:X509Data` bags automatically),
+and checks the signature over the canonicalized `SignedInfo`. The default policy accepts modern
+algorithms only and requires at least a 2048-bit RSA modulus.
 
 ## XAdES
 
@@ -117,25 +130,35 @@ _, err := signer.SignEnveloped(doc, doc.Root())
 properties are covered by the signature and that the signing certificate property binds the certificate
 that actually verified.
 
-## EN 319 102-1 validation
+## EN 319 102-1 validation (and B2B ingestion)
 
-For a status-based result rather than a Go error, use the validation process. It returns a
-`ValidationReport` with an indication and a sub-indication.
+For a three-valued ETSI EN 319 102-1 status report rather than a Go error, use `Verifier.Validate`.
+It returns a `ValidationReport` with `Passed`, `Failed`, or `Indeterminate` and the corresponding
+sub-indication:
 
 ```go
-verifier := &xmldsig.Verifier{Roots: roots}
+verifier := &xmldsig.Verifier{Roots: roots, Policy: xmldsig.FacturaePolicy(true)}
 report := verifier.Validate(doc, sig, xmldsig.ProcessBasic)
 switch report.Indication {
 case xmldsig.Passed:
-	// the signature is valid and meets the policy
+	// Cryptographic, XAdES structural, and X.509/revocation trust checks all passed.
 case xmldsig.Failed:
-	// a cryptographic check failed, or the certificate was proven invalid at signing time
-default:
-	// indeterminate, see report.SubIndication and report.Detail
+	// A cryptographic check failed, or the certificate was proven invalid at signing time.
+case xmldsig.Indeterminate:
+	// Trust chain or POE is indeterminate (e.g. NoCertificateChainFound or OutOfBoundsNoPOE).
+	// Whenever cryptographic verification and XAdES structural/binding checks succeeded,
+	// report.SigningCert and report.XAdES (including report.XAdES.DataReferences()) are populated.
 }
 ```
 
-A single `Validate` entry point selects the standard process via a `ValidationProcess` argument.
+`Validate` always runs full cryptographic verification (`SignedInfo` signature, all `ds:Reference`
+digests, key strength, and algorithm policy) and XAdES structural/binding invariants even when X.509
+chain building or TSA anchoring is `Indeterminate` (`NoCertificateChainFound` when `Roots == nil` or
+an unknown CA signed the invoice, `OutOfBoundsNoPOE` on an expired historical certificate without a
+timestamp, or missing `TSARoots`). Any tampered digest, bad signature, uncovered `SignedProperties`,
+mismatched `SigningCertificate`, or mismatched timestamp imprint leaves `report.XAdES == nil`.
+
+A single `Validate` entry point selects the standard process via a `ValidationProcess` argument:
 
 - `ProcessBasic` runs the Basic Signature validation process (clause 5.3).
 - `ProcessWithTime` runs the Validation with Time process (clause 5.5), recovering an expired or
@@ -143,14 +166,8 @@ A single `Validate` entry point selects the standard process via a `ValidationPr
 - `ProcessArchival` runs the Validation with Archival Data process (clause 5.6), using the proof
   of existence chain from archive timestamps.
 
-Each process starts from the previous one's result, so a higher process can *recover* the recoverable
-indeterminate outcomes of a lower one — but it also applies the additional acceptance checks its
-clause mandates (e.g. the time-stamp delay and timestamp coherence of clause 5.5), so a higher
-process may report indeterminate where Basic passed.
-
-Set `Verifier.TSARoots` to anchor timestamp certificates; timestamp-bearing signatures fail closed
-when those roots are not configured. Set `Verifier.CRLs` and `Verifier.OCSPResponses` to supply
-revocation data, and `Verifier.RequireBaseline` to require a specific baseline level.
+Set `Verifier.TSARoots` to anchor timestamp certificates, `Verifier.CRLs` and `Verifier.OCSPResponses`
+to supply revocation data, and `Verifier.RequireBaseline` to require a specific baseline level.
 
 ## Long-term and archival levels
 
@@ -177,37 +194,47 @@ supplies the timestamps' validation material through `ExtendLTAOptions.TimeStamp
 - Canonicalization. Canonical XML 1.0 and 1.1, and Exclusive XML Canonicalization, each with and
   without comments.
 - Transforms. Enveloped signature, canonicalization, and base64. The XPath and XPath Filter 2.0
-  filters run only their enveloped-equivalent idioms — `not(ancestor-or-self::ds:Signature)` (the
-  Spanish AutoFirma form) and `subtract /descendant::ds:Signature` (the EU DSS form) — and only when
-  the policy opts in by allowing that transform; general XPath, general XPath Filter 2.0, and XSLT are
-  not run and are refused rather than skipped.
+  filters run only their enveloped-equivalent idioms — `not(ancestor-or-self::ds:Signature)` (plus
+  the namespace-agnostic `local-name()='Signature' and namespace-uri()='http://www.w3.org/2000/09/xmldsig#'`
+  form) and `subtract /descendant::ds:Signature` — and only when the policy opts in by allowing that
+  transform; general XPath, general XPath Filter 2.0, and XSLT are refused rather than skipped.
 
-## Spanish e-invoicing (Facturae)
+## Spanish e-invoicing (Facturae) and eIDAS
 
-`FacturaePolicy` returns a verification policy tuned for Spanish Facturae invoices. Modern Facturae
-(SHA-256/512, Canonical XML 1.0, V1 `SigningCertificate`, enveloped) verifies under the strict default
-policy; pass `FacturaePolicy(true)` to also accept legacy invoices signed with SHA-1.
+`FacturaePolicy(allowLegacySHA1)` returns a verification policy tuned for Spanish Facturae `.xsig`
+invoices:
 
-eIDAS-conformant XAdES produced by national stacks wraps the enveloped removal in an XPath transform:
-AutoFirma uses `not(ancestor-or-self::ds:Signature)` (allow `Policy.Transform[AlgXPath]`), and the EU
-DSS reference library uses XPath Filter 2.0 `subtract /descendant::ds:Signature`
-(allow `Policy.Transform[AlgXPathFilter2]`). `EIDASPolicy` bundles both opt-ins onto the strict
-default, so eIDAS signatures verify without hand-assembling the policy:
+- Enables the AutoFirma `AlgXPath` (`not(ancestor-or-self::ds:Signature)`) and EU DSS
+  `AlgXPathFilter2` (`subtract /descendant::ds:Signature`) signature-exclusion transforms.
+- Enables `AllowLegacyXAdES` to accept legacy `http://uri.etsi.org/01903/v1.2.2#` XAdES elements and
+  versioned `.../v1.2.2#SignedProperties` / `.../v1.3.2#SignedProperties` / `.../v1.4.1#SignedProperties`
+  `Reference/@Type` URIs emitted by Spanish Facturae signers.
+- When `allowLegacySHA1` is `true`, additionally enables `AlgSHA1`, `AlgRSASHA1`, 1024-bit RSA keys
+  (legacy FNMT/DNIe certificates), and `AllowKeyInfoReferenceBinding` (accepting TS 101 903 §4.4.1
+  BES/EPES signatures that bind the signing certificate via a signed `ds:Reference` to `ds:KeyInfo`,
+  such as `URI="#Certificate1"`).
+
+For strict modern eIDAS baseline verification without legacy XAdES or SHA-1 allowances, `EIDASPolicy()`
+adds `AlgXPath` and `AlgXPathFilter2` onto `DefaultPolicy()`:
 
 ```go
 verifier := &xmldsig.Verifier{Roots: roots, Policy: xmldsig.EIDASPolicy()}
 ```
 
-Pair it with `Verifier.RequireBaseline` for structural baseline conformance and `Verifier.TSARoots` /
-`Verifier.CRLs` / `Verifier.OCSPResponses` for B-T/B-LT/B-LTA material.
-
 ## Security
 
-- A DOCTYPE or DTD is rejected by default, which removes the XML external entity surface.
+- A DOCTYPE or DTD is rejected by default (`ErrDirectiveNotAllowed`), removing the XML external entity
+  and entity-expansion surface.
+- Duplicate XML attributes and duplicate namespace declarations (`xmlns` / `xmlns:prefix` or colliding
+  expanded `{namespaceURI, localName}`) are rejected (`ErrDuplicateAttribute`), eliminating parser
+  differentials between signature verification and downstream XML unmarshaling.
+- Structural XML-DSig and XAdES attributes match only unprefixed attributes unless a standard
+  namespace (`xml:id`) applies; foreign-prefixed attributes are never honored as wildcards.
 - An unsupported transform causes verification to fail rather than silently skip the transform.
-- Parsing is bounded by depth and node count.
-- A reference reports the exact element it digested, so an application acts on the node that was
-  signed rather than re-resolving by name.
+- Parsing and verification enforce element depth and node-count bounds (`ErrTraversalLimit`).
+- Verified references expose exact post-transform bytes (`PayloadBytes()` and `DigestInput` via
+  `Result.DataReferences()`, with `Element == nil` on octet-producing or empty-output references),
+  preventing signature-wrapping and live-DOM differential attacks.
 - Revocation data is honored only when its signature verifies against the chain-validated issuer.
 
 ## Standards
@@ -215,7 +242,7 @@ Pair it with `Verifier.RequireBaseline` for structural baseline conformance and 
 This library targets the current editions of the relevant specifications.
 
 - W3C XML Signature Syntax and Processing Version 1.1.
-- ETSI EN 319 132-1 for XAdES.
+- ETSI EN 319 132-1 for XAdES (with ETSI TS 101 903 building-block compatibility).
 - ETSI EN 319 102-1 for the signature validation process.
 - RFC 3161 for timestamps, RFC 5280 for certificate paths and CRLs, and RFC 6960 for OCSP.
 

@@ -145,7 +145,7 @@ func TestXAdESDataObjectProperties(t *testing.T) {
 	if sdop == nil {
 		t.Fatal("SignedDataObjectProperties not present")
 	}
-	if dof := xadesChild(sdop, "DataObjectFormat"); dof == nil || dof.SelectAttrValue("ObjectReference", "") != "#ref1" {
+	if dof := xadesChild(sdop, "DataObjectFormat"); dof == nil || unprefixedAttr(dof, "ObjectReference") != "#ref1" {
 		t.Error("DataObjectFormat not built correctly")
 	}
 	if cti := xadesChild(sdop, "CommitmentTypeIndication"); cti == nil {

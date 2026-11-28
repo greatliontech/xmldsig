@@ -15,7 +15,7 @@ import (
 // attribute axis ordering, superfluous-namespace elimination, xmlns="" undeclaration,
 // character-reference handling, CDATA replacement, text/attribute escaping, and attribute-
 // value normalization. (The §3.3/§3.4 examples themselves rely on DTD ATTLIST defaults/types
-// that encoding/xml does not process — see docs/issues/dtd-default-attributes.md.)
+// that encoding/xml does not process — see AllowDTD and docs/specs/security.md §5.)
 func TestC14NDifferentialVsXmllint(t *testing.T) {
 	xmllint, err := exec.LookPath("xmllint")
 	if err != nil {

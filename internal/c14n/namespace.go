@@ -8,8 +8,8 @@ package c14n
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
+	"strings"
 
 	"github.com/beevik/etree"
 )
@@ -21,7 +21,10 @@ var ErrRelativeNamespaceURI = errors.New("c14n: relative namespace URI")
 
 // xmlNamespaceURI is the URI bound implicitly to the reserved xml prefix; it is never
 // re-declared as an ordinary namespace node in canonical output.
-const xmlNamespaceURI = "http://www.w3.org/XML/1998/namespace"
+const (
+	xmlNamespaceURI   = "http://www.w3.org/XML/1998/namespace"
+	xmlnsNamespaceURI = "http://www.w3.org/2000/xmlns/"
+)
 
 // Version selects the canonicalization algorithm family.
 type Version int
@@ -47,16 +50,6 @@ type Options struct {
 	Excluded map[*etree.Element]bool
 }
 
-// nsMap maps a namespace prefix to its bound URI. The empty-string key is the default
-// namespace; an empty value for it denotes an explicitly undeclared default (xmlns="").
-type nsMap map[string]string
-
-func (m nsMap) clone() nsMap {
-	c := make(nsMap, len(m)+2)
-	maps.Copy(c, m)
-	return c
-}
-
 // isNamespaceDecl reports whether an attribute is a namespace declaration, and if so its
 // prefix ("" for the default namespace) and bound value.
 func isNamespaceDecl(a etree.Attr) (prefix string, value string, ok bool) {
@@ -70,54 +63,125 @@ func isNamespaceDecl(a etree.Attr) (prefix string, value string, ok bool) {
 	}
 }
 
-// localDeclarations returns the namespace declarations written directly on el.
-func localDeclarations(el *etree.Element) nsMap {
-	m := nsMap{}
-	for _, a := range el.Attr {
-		if p, v, ok := isNamespaceDecl(a); ok {
-			m[p] = v
-		}
-	}
-	return m
+func isASCIIAlphaNum(c byte) bool {
+	return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9')
 }
 
-func validateAbsoluteNamespaceURIs(scope nsMap) error {
-	for p, v := range scope {
-		if v == "" || p == "xml" {
-			continue
+func isFastHostByte(c byte) bool {
+	return isASCIIAlphaNum(c) || c == '.' || c == '-'
+}
+
+func isFastTailByte(c byte) bool {
+	if isASCIIAlphaNum(c) {
+		return true
+	}
+	switch c {
+	case '/', '-', '.', '_', '~', ':', '#', '+', '=', ',', ';', '!', '$', '&', '\'', '(', ')', '*':
+		return true
+	default:
+		return false
+	}
+}
+
+// isFastValidAbsURI reports true only for standard ASCII http://, https://, and urn: namespace URIs
+// that net/url.Parse is guaranteed to accept with IsAbs() == true without heap allocation. Any URI
+// outside this strict subset returns false and falls back to net/url.Parse.
+func isFastValidAbsURI(v string) bool {
+	var rest string
+	switch {
+	case strings.HasPrefix(v, "http://"):
+		rest = v[len("http://"):]
+	case strings.HasPrefix(v, "https://"):
+		rest = v[len("https://"):]
+	case strings.HasPrefix(v, "urn:"):
+		rest = v[len("urn:"):]
+		if len(rest) == 0 || !isASCIIAlphaNum(rest[0]) {
+			return false
 		}
-		u, err := url.Parse(v)
-		if err != nil || !u.IsAbs() {
-			return fmt.Errorf("%w %q for prefix %q", ErrRelativeNamespaceURI, v, p)
+		for i := 1; i < len(rest); i++ {
+			if !isFastTailByte(rest[i]) {
+				return false
+			}
 		}
+		return true
+	default:
+		return false
+	}
+	hostEnd := len(rest)
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '/' || rest[i] == '#' {
+			hostEnd = i
+			break
+		}
+		if !isFastHostByte(rest[i]) {
+			return false
+		}
+	}
+	if hostEnd == 0 {
+		return false
+	}
+	for i := hostEnd; i < len(rest); i++ {
+		if !isFastTailByte(rest[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateAbsoluteNamespaceURI(prefix, value string) error {
+	if prefix == "xmlns" || value == xmlnsNamespaceURI {
+		return fmt.Errorf("c14n: reserved xmlns namespace declaration for prefix %q", prefix)
+	}
+	if prefix == "xml" {
+		if value != xmlNamespaceURI {
+			return fmt.Errorf("c14n: reserved xml prefix bound to %q", value)
+		}
+		return nil
+	}
+	if value == xmlNamespaceURI {
+		return fmt.Errorf("c14n: reserved XML namespace bound to non-xml prefix %q", prefix)
+	}
+	if value == "" {
+		if prefix != "" {
+			return fmt.Errorf("c14n: empty namespace undeclaration xmlns:%s=\"\"", prefix)
+		}
+		return nil
+	}
+	if isFastValidAbsURI(value) {
+		return nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || !u.IsAbs() {
+		return fmt.Errorf("%w %q for prefix %q", ErrRelativeNamespaceURI, value, prefix)
 	}
 	return nil
 }
 
-// inheritedScope returns the namespace bindings in scope for el from its (out-of-set)
-// ancestors only — i.e. excluding el's own declarations. Nearer ancestors win. This is
-// the namespace context an apex element of a subset must reckon with: inclusive c14n
-// renders these on the apex, exclusive c14n does not. The implicit xml binding is not
-// included (it is handled specially during serialization).
-func inheritedScope(el *etree.Element) nsMap {
-	m := nsMap{}
-	for e := el.Parent(); e != nil; e = e.Parent() {
-		for _, a := range e.Attr {
+// validateSubtreeNamespaceURIs validates every xmlns declaration across root and its descendants
+// using a stack-backed slice. Called when an excluded subtree (or excluded apex) is skipped so
+// relative or reserved namespace URIs anywhere in the input subtree still trigger the mandatory
+// C14N §2.1 operation failure.
+func validateSubtreeNamespaceURIs(root *etree.Element) error {
+	if root == nil {
+		return nil
+	}
+	var stackBuf [64]*etree.Element
+	stack := append(stackBuf[:0], root)
+	for len(stack) > 0 {
+		el := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, a := range el.Attr {
 			if p, v, ok := isNamespaceDecl(a); ok {
-				if _, seen := m[p]; !seen {
-					m[p] = v
+				if err := validateAbsoluteNamespaceURI(p, v); err != nil {
+					return err
 				}
 			}
 		}
+		for i := len(el.Child) - 1; i >= 0; i-- {
+			if c, ok := el.Child[i].(*etree.Element); ok {
+				stack = append(stack, c)
+			}
+		}
 	}
-	return m
-}
-
-// resolvePrefix returns the namespace URI bound to a prefix within scope. The reserved
-// xml prefix always resolves to the XML namespace; an unbound prefix resolves to "".
-func resolvePrefix(scope nsMap, prefix string) string {
-	if prefix == "xml" {
-		return xmlNamespaceURI
-	}
-	return scope[prefix]
+	return nil
 }

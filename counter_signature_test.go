@@ -15,9 +15,13 @@ func addCounterSignatureTyped(t *testing.T, doc *Document, parentSigEl *Element,
 	t.Helper()
 	parentEt := etreeEl(parentSigEl)
 	sv := childElem(parentEt, NamespaceDS, elemSignatureValue)
-	id := sv.SelectAttrValue(attrID, "")
+	id := unprefixedAttr(sv, attrID)
 	if id == "" {
-		id = "sigval-" + parentEt.SelectAttrValue(attrID, "p")
+		pid := unprefixedAttr(parentEt, attrID)
+		if pid == "" {
+			pid = "p"
+		}
+		id = "sigval-" + pid
 		sv.CreateAttr(attrID, id)
 	}
 	usp := ensureUnsignedSignatureProperties(findQualifyingProperties(parentEt))

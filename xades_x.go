@@ -38,10 +38,14 @@ var (
 //     children whose local name is in covered, in document order, stopping before beforeElem (nil ⇒
 //     all). Generation always builds this form.
 func collectTimestampedProps(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr) ([]byte, error) {
+	return collectTimestampedPropsOpts(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs, false)
+}
+
+func collectTimestampedPropsOpts(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr, allowLegacy bool) ([]byte, error) {
 	var buf []byte
-	if includes := xadesChildren(beforeElem, "Include"); len(includes) > 0 {
+	if includes := xadesChildrenOpts(beforeElem, "Include", allowLegacy); len(includes) > 0 {
 		for _, inc := range includes {
-			id, err := objectReferenceTarget(inc.SelectAttrValue(attrURI, ""))
+			id, err := objectReferenceTarget(unprefixedAttr(inc, attrURI))
 			if err != nil {
 				return nil, fmt.Errorf("xmldsig: X-timestamp Include: %w", err)
 			}
@@ -64,17 +68,22 @@ func collectTimestampedProps(doc *etree.Document, usp, beforeElem *etree.Element
 	for _, c := range covered {
 		coveredSet[c] = true
 	}
-	for _, child := range usp.ChildElements() {
-		if beforeElem != nil && child == beforeElem {
-			break
-		}
-		ns := child.NamespaceURI()
-		if (ns == NamespaceXAdES || ns == NamespaceXAdES141) && coveredSet[child.Tag] {
-			c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: child}, c14n, prefixes)
-			if err != nil {
-				return nil, err
+	if usp != nil {
+		for _, tok := range usp.Child {
+			child, ok := tok.(*etree.Element)
+			if !ok {
+				continue
 			}
-			buf = append(buf, c...)
+			if beforeElem != nil && child == beforeElem {
+				break
+			}
+			if isXAdESNamespace(child.NamespaceURI(), allowLegacy) && coveredSet[child.Tag] {
+				c, err := canonicalizeNodeSet(&nodeSet{doc: doc, apex: child}, c14n, prefixes)
+				if err != nil {
+					return nil, err
+				}
+				buf = append(buf, c...)
+			}
 		}
 	}
 	return buf, nil
@@ -84,11 +93,15 @@ func collectTimestampedProps(doc *etree.Document, usp, beforeElem *etree.Element
 // implicit mechanism): canonicalized ds:SignatureValue followed by the covered SignatureTimeStamp /
 // *Refs properties (covered selects the V1 or V2 reference set).
 func sigAndRefsTimeStampInput(doc *etree.Document, sig *Signature, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr) ([]byte, error) {
+	return sigAndRefsTimeStampInputOpts(doc, sig, usp, beforeElem, c14n, prefixes, covered, idAttrs, false)
+}
+
+func sigAndRefsTimeStampInputOpts(doc *etree.Document, sig *Signature, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr, allowLegacy bool) ([]byte, error) {
 	sv, err := signatureTimeStampInput(doc, sig, c14n, prefixes)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := collectTimestampedProps(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs)
+	rest, err := collectTimestampedPropsOpts(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs, allowLegacy)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +110,11 @@ func sigAndRefsTimeStampInput(doc *etree.Document, sig *Signature, usp, beforeEl
 
 // refsOnlyTimeStampInput builds the RefsOnlyTimeStamp(V2) imprint input: the covered *Refs properties.
 func refsOnlyTimeStampInput(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr) ([]byte, error) {
-	return collectTimestampedProps(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs)
+	return refsOnlyTimeStampInputOpts(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs, false)
+}
+
+func refsOnlyTimeStampInputOpts(doc *etree.Document, usp, beforeElem *etree.Element, c14n AlgorithmID, prefixes, covered []string, idAttrs []IDAttr, allowLegacy bool) ([]byte, error) {
+	return collectTimestampedPropsOpts(doc, usp, beforeElem, c14n, prefixes, covered, idAttrs, allowLegacy)
 }
 
 // uspHasReferences reports whether the UnsignedSignatureProperties carries any of the reference

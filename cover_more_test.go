@@ -8,8 +8,8 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
-// TestSigningCertDigestMethodAbsent covers signingCertDigestMethod's no-CertDigest path: a signature
-// without a SigningCertificate property (here a plain non-XAdES signature) reports (",", false), so
+// TestSigningCertDigestMethodAbsent covers signingCertDigestMethods's no-CertDigest path: a signature
+// without a SigningCertificate property (here a plain non-XAdES signature) reports nil, so
 // the §5.5/§5.6 crypto-constraints re-check has no CertDigest method to police.
 func TestSigningCertDigestMethodAbsent(t *testing.T) {
 	doc := parseDoc(t, `<doc><content>x</content></doc>`)
@@ -18,8 +18,8 @@ func TestSigningCertDigestMethodAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, ok := signingCertDigestMethod(etreeEl(sigEl)); ok || m != "" {
-		t.Errorf("no SigningCertificate: got (%q, %v), want (\"\", false)", m, ok)
+	if methods := signingCertDigestMethods(etreeEl(sigEl), false); len(methods) != 0 {
+		t.Errorf("no SigningCertificate: got %v, want empty", methods)
 	}
 }
 

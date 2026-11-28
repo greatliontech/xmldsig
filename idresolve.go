@@ -9,7 +9,7 @@ import (
 // IDAttr names an attribute recognized as an XML ID for same-document "#id" reference
 // resolution. Space is the etree prefix ("xml" for xml:id, "" for an unprefixed attribute).
 // ID resolution never matches arbitrary attributes (xmldsig-core1 §4.5,
-// security.md §1).
+// docs/specs/security.md §1).
 type IDAttr struct {
 	Space string
 	Key   string
@@ -22,25 +22,48 @@ var defaultIDAttrs = []IDAttr{
 	{"xml", "id"}, // xml:id
 }
 
-// elementHasID reports whether el carries one of the recognized ID attributes equal to id.
-func elementHasID(el *etree.Element, id string, attrs []IDAttr) bool {
-	for _, a := range el.Attr {
-		if a.Value != id {
-			continue
-		}
-		for _, idA := range attrs {
-			if a.Space == idA.Space && a.Key == idA.Key {
-				return true
-			}
+func isRecognizedIDAttr(a etree.Attr, attrs []IDAttr) bool {
+	if a.Space == "xmlns" || (a.Space == "" && a.Key == "xmlns") {
+		return false
+	}
+	for _, idA := range attrs {
+		if a.Space == idA.Space && a.Key == idA.Key {
+			return true
 		}
 	}
 	return false
 }
 
+// elementIDMatch checks whether el carries a recognized ID attribute equal to id, and reports
+// multiID=true when a matching element carries more than one recognized ID attribute (e.g.
+// <a Id="x" xml:id="x"/> or <a Id="x" xml:id="y"/>), which creates a parser/resolver differential
+// across XML consumers (INV-DUP-ID-REJECTED).
+func elementIDMatch(el *etree.Element, id string, attrs []IDAttr) (matched bool, multiID bool) {
+	idCount := 0
+	for _, a := range el.Attr {
+		if isRecognizedIDAttr(a, attrs) {
+			idCount++
+			if a.Value == id {
+				matched = true
+			}
+		}
+	}
+	return matched, matched && idCount > 1
+}
+
+// elementHasID reports whether el carries a single unambiguous recognized ID attribute equal to id.
+func elementHasID(el *etree.Element, id string, attrs []IDAttr) bool {
+	if attrs == nil {
+		attrs = defaultIDAttrs
+	}
+	matched, multiID := elementIDMatch(el, id, attrs)
+	return matched && !multiID
+}
+
 // resolveID finds the unique element in root's subtree (root included) whose recognized ID
-// attribute equals id. A match count other than one is reported precisely: more than one is a
-// hard error (a signature-wrapping vector — INV-DUP-ID-REJECTED), and zero returns
-// (nil, nil) so the caller can decide whether a missing target is fatal.
+// attribute equals id. A match count other than one, or a matched element carrying multiple
+// recognized ID attributes, is a hard error (a signature-wrapping vector — INV-DUP-ID-REJECTED);
+// zero matches returns (nil, nil) so the caller can decide whether a missing target is fatal.
 func resolveID(root *etree.Element, id string, attrs []IDAttr) (*etree.Element, error) {
 	if root == nil {
 		return nil, nil
@@ -50,19 +73,25 @@ func resolveID(root *etree.Element, id string, attrs []IDAttr) (*etree.Element, 
 	}
 	var found *etree.Element
 	var dup bool
-	stack := []*etree.Element{root}
+	var stackBuf [64]*etree.Element
+	stack := append(stackBuf[:0], root)
 	for len(stack) > 0 {
 		el := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if elementHasID(el, id, attrs) {
+		matched, multiID := elementIDMatch(el, id, attrs)
+		if multiID {
+			return nil, fmt.Errorf("xmldsig: element <%s> carries multiple ID attributes matching %q (signature-wrapping risk)", el.Tag, id)
+		}
+		if matched {
 			if found != nil {
 				dup = true
 			}
 			found = el
 		}
-		children := el.ChildElements()
-		for i := len(children) - 1; i >= 0; i-- {
-			stack = append(stack, children[i])
+		for i := len(el.Child) - 1; i >= 0; i-- {
+			if c, ok := el.Child[i].(*etree.Element); ok {
+				stack = append(stack, c)
+			}
 		}
 	}
 	if dup {

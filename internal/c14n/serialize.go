@@ -1,136 +1,309 @@
 package c14n
 
 import (
-	"maps"
-	"sort"
+	"cmp"
+	"slices"
 
 	"github.com/beevik/etree"
 )
 
-// serializer accumulates canonical output for one canonicalization run.
+type nsDecl struct {
+	prefix string
+	value  string
+}
+
+type nsUndo struct {
+	idx     int // >= 0: overwrote slice[idx], restore prevVal; -1: appended, pop last entry
+	prevVal string
+}
+
+// serializer accumulates canonical output for one canonicalization run, keeping deduplicated
+// namespace scope and rendered-prefix tables in inline-backed slices with LIFO undo logs so
+// nested elements never heap-allocate namespace maps.
 type serializer struct {
-	opts Options
-	buf  []byte
-	err  error
+	opts         Options
+	buf          []byte
+	err          error
+	decls        []nsDecl
+	attrs        []c14nAttr
+	utilized     []string
+	scope        []nsDecl
+	scopeUndo    []nsUndo
+	rendered     []nsDecl
+	renderedUndo []nsUndo
+
+	declsBuf        [8]nsDecl
+	attrsBuf        [16]c14nAttr
+	utilizedBuf     [8]string
+	scopeBuf        [16]nsDecl
+	scopeUndoBuf    [32]nsUndo
+	renderedBuf     [16]nsDecl
+	renderedUndoBuf [32]nsUndo
+}
+
+func (s *serializer) init(opts Options, capHint int) {
+	s.opts = opts
+	if capHint > 0 {
+		s.buf = make([]byte, 0, capHint)
+	}
+	s.decls = s.declsBuf[:0]
+	s.attrs = s.attrsBuf[:0]
+	s.utilized = s.utilizedBuf[:0]
+	s.scope = s.scopeBuf[:0]
+	s.scopeUndo = s.scopeUndoBuf[:0]
+	s.rendered = s.renderedBuf[:0]
+	s.renderedUndo = s.renderedUndoBuf[:0]
+}
+
+func (s *serializer) resetNamespaceState() {
+	s.scope = s.scope[:0]
+	s.scopeUndo = s.scopeUndo[:0]
+	s.rendered = s.rendered[:0]
+	s.renderedUndo = s.renderedUndo[:0]
+}
+
+// loadInheritedScope initializes s.scope with the namespace bindings in scope for el from its
+// out-of-set ancestors (nearest ancestor wins; reverse attribute scan matches pushScope's
+// last-attribute-wins order on programmatic trees) while validating every ancestor xmlns
+// declaration, including shadowed ones (Canonical XML 1.0/1.1 §2.1).
+func (s *serializer) loadInheritedScope(el *etree.Element) {
+	s.resetNamespaceState()
+	for e := el.Parent(); e != nil; e = e.Parent() {
+		for i := len(e.Attr) - 1; i >= 0; i-- {
+			if p, v, ok := isNamespaceDecl(e.Attr[i]); ok {
+				if err := validateAbsoluteNamespaceURI(p, v); err != nil {
+					s.err = err
+					return
+				}
+				if _, seen := s.scopeLookup(p); !seen {
+					s.scope = append(s.scope, nsDecl{prefix: p, value: v})
+				}
+			}
+		}
+	}
+}
+
+func (s *serializer) scopeLookup(prefix string) (string, bool) {
+	for i := range s.scope {
+		if s.scope[i].prefix == prefix {
+			return s.scope[i].value, true
+		}
+	}
+	return "", false
+}
+
+func (s *serializer) resolvePrefix(prefix string) string {
+	if prefix == "xml" {
+		return xmlNamespaceURI
+	}
+	v, _ := s.scopeLookup(prefix)
+	return v
+}
+
+func (s *serializer) pushScope(prefix, value string) {
+	for i := range s.scope {
+		if s.scope[i].prefix == prefix {
+			s.scopeUndo = append(s.scopeUndo, nsUndo{idx: i, prevVal: s.scope[i].value})
+			s.scope[i].value = value
+			return
+		}
+	}
+	s.scopeUndo = append(s.scopeUndo, nsUndo{idx: -1})
+	s.scope = append(s.scope, nsDecl{prefix: prefix, value: value})
+}
+
+func (s *serializer) popScope(mark int) {
+	for i := len(s.scopeUndo) - 1; i >= mark; i-- {
+		u := s.scopeUndo[i]
+		if u.idx >= 0 {
+			s.scope[u.idx].value = u.prevVal
+		} else {
+			s.scope = s.scope[:len(s.scope)-1]
+		}
+	}
+	s.scopeUndo = s.scopeUndo[:mark]
+}
+
+func (s *serializer) renderedValue(prefix string) string {
+	for i := range s.rendered {
+		if s.rendered[i].prefix == prefix {
+			return s.rendered[i].value
+		}
+	}
+	return ""
+}
+
+func (s *serializer) pushRendered(prefix, value string) {
+	for i := range s.rendered {
+		if s.rendered[i].prefix == prefix {
+			s.renderedUndo = append(s.renderedUndo, nsUndo{idx: i, prevVal: s.rendered[i].value})
+			s.rendered[i].value = value
+			return
+		}
+	}
+	s.renderedUndo = append(s.renderedUndo, nsUndo{idx: -1})
+	s.rendered = append(s.rendered, nsDecl{prefix: prefix, value: value})
+}
+
+func (s *serializer) popRendered(mark int) {
+	for i := len(s.renderedUndo) - 1; i >= mark; i-- {
+		u := s.renderedUndo[i]
+		if u.idx >= 0 {
+			s.rendered[u.idx].value = u.prevVal
+		} else {
+			s.rendered = s.rendered[:len(s.rendered)-1]
+		}
+	}
+	s.renderedUndo = s.renderedUndo[:mark]
 }
 
 func (s *serializer) writeString(str string) { s.buf = append(s.buf, str...) }
 func (s *serializer) writeByte(b byte)       { s.buf = append(s.buf, b) }
 
+func (s *serializer) writeQName(space, local string) {
+	if space != "" {
+		s.writeString(space)
+		s.writeByte(':')
+	}
+	s.writeString(local)
+}
+
 // writeEscapedText writes text-node content with the C14N text escaping (only & < > and
 // carriage return are escaped; Canonical XML 1.0 §3.4).
 func (s *serializer) writeEscapedText(text string) {
+	start := 0
 	for i := 0; i < len(text); i++ {
+		var esc string
 		switch text[i] {
 		case '&':
-			s.writeString("&amp;")
+			esc = "&amp;"
 		case '<':
-			s.writeString("&lt;")
+			esc = "&lt;"
 		case '>':
-			s.writeString("&gt;")
+			esc = "&gt;"
 		case '\r':
-			s.writeString("&#xD;")
+			esc = "&#xD;"
 		default:
-			s.writeByte(text[i])
+			continue
 		}
+		s.writeString(text[start:i])
+		s.writeString(esc)
+		start = i + 1
 	}
+	s.writeString(text[start:])
 }
 
 // writeEscapedAttr writes an attribute value with the C14N attribute escaping (& < " and
 // tab/newline/carriage-return are escaped; Canonical XML 1.0 §3.4).
 func (s *serializer) writeEscapedAttr(val string) {
+	start := 0
 	for i := 0; i < len(val); i++ {
+		var esc string
 		switch val[i] {
 		case '&':
-			s.writeString("&amp;")
+			esc = "&amp;"
 		case '<':
-			s.writeString("&lt;")
+			esc = "&lt;"
 		case '"':
-			s.writeString("&quot;")
+			esc = "&quot;"
 		case '\t':
-			s.writeString("&#x9;")
+			esc = "&#x9;"
 		case '\n':
-			s.writeString("&#xA;")
+			esc = "&#xA;"
 		case '\r':
-			s.writeString("&#xD;")
+			esc = "&#xD;"
 		default:
-			s.writeByte(val[i])
+			continue
 		}
+		s.writeString(val[start:i])
+		s.writeString(esc)
+		start = i + 1
 	}
-}
-
-// qname renders a qualified name from an etree prefix (Space) and local name.
-func qname(prefix, local string) string {
-	if prefix == "" {
-		return local
-	}
-	return prefix + ":" + local
+	s.writeString(val[start:])
 }
 
 // c14nAttr is an attribute prepared for canonical ordering: sorted by namespace URI then
 // local name, emitted with its original qualified name.
 type c14nAttr struct {
 	uri   string
+	space string
 	local string
-	qname string
 	value string
 }
 
 func sortC14NAttrs(attrs []c14nAttr) {
-	// Stable sort so that duplicate attributes (same namespace URI and local name — malformed
-	// but preserved by the parser, see docs/spec/security.md §5) keep their source order and
-	// canonical output stays deterministic (INV-C14N-DETERMINISM).
-	sort.SliceStable(attrs, func(i, j int) bool {
-		if attrs[i].uri != attrs[j].uri {
-			return attrs[i].uri < attrs[j].uri
+	if len(attrs) <= 1 {
+		return
+	}
+	slices.SortFunc(attrs, func(a, b c14nAttr) int {
+		if c := cmp.Compare(a.uri, b.uri); c != 0 {
+			return c
 		}
-		return attrs[i].local < attrs[j].local
+		if c := cmp.Compare(a.local, b.local); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.space, b.space); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.value, b.value)
 	})
 }
 
-// element serializes el and its subtree. parentScope is the namespace context inherited
-// from output ancestors (for the apex, this is its out-of-set ancestors' in-scope
-// bindings); rendered is the set of namespace bindings already emitted by output
-// ancestors. isApex marks the top element(s) of the node-set, where inclusive c14n
-// renders inherited namespace context and (for V10) inherited xml:* attributes.
-func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isApex bool) {
+// element serializes el and its subtree using s.scope and s.rendered, restoring both stacks to
+// their exact caller state before returning. isApex marks the top element(s) of the node-set,
+// where inclusive c14n renders inherited namespace context and (for V10/V11) inherited xml:*
+// attributes.
+func (s *serializer) element(el *etree.Element, isApex bool) {
 	if s.err != nil {
 		return
 	}
-	elScope := parentScope.clone()
-	maps.Copy(elScope, localDeclarations(el))
-	// A relative namespace URI in scope is an operation failure for ALL THREE algorithms.
-	// Canonical XML 1.0/1.1 mandate it, and Exclusive C14N 1.0 §2 inherits that processing
-	// (only namespace rendering and xml:* inheritance are excepted) — libxml2 rejects relative
-	// namespace URIs under exclusive too, whether the prefix is utilized, unutilized, locally
-	// declared, or inherited from an out-of-set ancestor. A relative URI is base-URI-dependent,
-	// so admitting one lets a signed subtree's canonical form change with its document context
-	// (a relocation/substitution surface canonicalization exists to close).
-	if err := validateAbsoluteNamespaceURIs(elScope); err != nil {
-		s.err = err
-		return
+	scopeMark := len(s.scopeUndo)
+	renderedMark := len(s.renderedUndo)
+
+	// Relative namespace URIs are an operation failure for all three C14N algorithms (§2.1):
+	// ancestor declarations were already validated (by loadInheritedScope at the apex, or parent
+	// element calls on descendants), and every local xmlns declaration is validated here before
+	// pushScope so neither apex shadowing nor duplicate programmatic attributes can mask one.
+	for _, a := range el.Attr {
+		if p, v, ok := isNamespaceDecl(a); ok {
+			if err := validateAbsoluteNamespaceURI(p, v); err != nil {
+				s.err = err
+				s.popScope(scopeMark)
+				return
+			}
+			s.pushScope(p, v)
+		}
 	}
 
-	name := qname(el.Space, el.Tag)
 	s.writeByte('<')
-	s.writeString(name)
+	s.writeQName(el.Space, el.Tag)
 
-	var childRendered nsMap
 	if s.opts.Version == Exclusive {
-		childRendered = s.renderNamespacesExclusive(el, elScope, rendered)
+		s.renderNamespacesExclusive(el)
 	} else {
-		childRendered = s.renderNamespaces(elScope, rendered)
+		s.renderNamespaces()
 	}
-	s.writeAttributes(el, elScope, isApex)
+	s.writeAttributes(el, isApex)
 
 	s.writeByte('>')
 	for _, child := range el.Child {
 		switch c := child.(type) {
 		case *etree.Element:
 			if s.opts.Excluded[c] {
+				if err := validateSubtreeNamespaceURIs(c); err != nil {
+					s.err = err
+					s.popRendered(renderedMark)
+					s.popScope(scopeMark)
+					return
+				}
 				continue // excluded subtree (e.g. the enveloped ds:Signature)
 			}
-			s.element(c, elScope, childRendered, false)
+			s.element(c, false)
+			if s.err != nil {
+				s.popRendered(renderedMark)
+				s.popScope(scopeMark)
+				return
+			}
 		case *etree.CharData:
 			s.writeEscapedText(c.Data)
 		case *etree.Comment:
@@ -144,41 +317,48 @@ func (s *serializer) element(el *etree.Element, parentScope, rendered nsMap, isA
 		}
 	}
 	s.writeString("</")
-	s.writeString(name)
+	s.writeQName(el.Space, el.Tag)
 	s.writeByte('>')
+
+	s.popRendered(renderedMark)
+	s.popScope(scopeMark)
 }
 
 // renderNamespaces emits the namespace axis for an element under inclusive c14n (V10/V11)
-// and returns the rendered-binding set to pass to its children. A binding is emitted iff
-// it is not already in scope from an output ancestor with the same value (the
-// superfluous-namespace rule, Canonical XML 1.0 §2.4).
-func (s *serializer) renderNamespaces(elScope, rendered nsMap) nsMap {
-	type decl struct{ prefix, value string }
-	var decls []decl
-	for p, v := range elScope {
+// and records any emitted bindings in s.rendered. A binding is emitted iff it is not already
+// in scope from an output ancestor with the same value (Canonical XML 1.0 §2.4).
+func (s *serializer) renderNamespaces() {
+	decls := s.decls[:0]
+	for i := range s.scope {
+		p, v := s.scope[i].prefix, s.scope[i].value
 		if p == "xml" {
 			continue // implicit binding, never re-declared
 		}
 		if p == "" {
 			// Default namespace: emit a real declaration when it changes, or an
 			// xmlns="" undeclaration when an ancestor's default must be cancelled.
-			cur := rendered[""]
+			cur := s.renderedValue("")
 			if v == "" {
 				if cur != "" {
-					decls = append(decls, decl{"", ""})
+					decls = append(decls, nsDecl{"", ""})
 				}
 			} else if cur != v {
-				decls = append(decls, decl{"", v})
+				decls = append(decls, nsDecl{"", v})
 			}
 			continue
 		}
-		if rendered[p] != v {
-			decls = append(decls, decl{p, v})
+		if s.renderedValue(p) != v {
+			decls = append(decls, nsDecl{p, v})
 		}
 	}
-	sort.Slice(decls, func(i, j int) bool { return decls[i].prefix < decls[j].prefix })
+	s.decls = decls
+	if len(decls) == 0 {
+		return
+	}
+	if len(decls) > 1 {
+		slices.SortFunc(decls, func(a, b nsDecl) int { return cmp.Compare(a.prefix, b.prefix) })
+	}
 
-	childRendered := rendered.clone()
 	for _, d := range decls {
 		if d.prefix == "" {
 			s.writeString(` xmlns="`)
@@ -189,15 +369,14 @@ func (s *serializer) renderNamespaces(elScope, rendered nsMap) nsMap {
 		}
 		s.writeEscapedAttr(d.value)
 		s.writeByte('"')
-		childRendered[d.prefix] = d.value
+		s.pushRendered(d.prefix, d.value)
 	}
-	return childRendered
 }
 
 // writeAttributes emits the (non-namespace) attribute axis in canonical order. At the apex
 // of a subset, xml:* attributes inherited from out-of-set ancestors are folded in per the
 // version's rules (V10 simple-inherits all; V11 categorizes — see apexXMLFixup).
-func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bool) {
+func (s *serializer) writeAttributes(el *etree.Element, isApex bool) {
 	var add []etree.Attr
 	var suppress map[string]bool
 	if isApex && s.opts.Version != Exclusive {
@@ -205,7 +384,11 @@ func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bo
 		add, suppress = s.apexXMLFixup(el)
 	}
 
-	var attrs []c14nAttr
+	if len(el.Attr) == 0 && len(add) == 0 {
+		return
+	}
+
+	attrs := s.attrs[:0]
 	for _, a := range el.Attr {
 		if _, _, ok := isNamespaceDecl(a); ok {
 			continue
@@ -215,18 +398,19 @@ func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bo
 		}
 		uri := ""
 		if a.Space != "" {
-			uri = resolvePrefix(elScope, a.Space)
+			uri = s.resolvePrefix(a.Space)
 		}
-		attrs = append(attrs, c14nAttr{uri: uri, local: a.Key, qname: qname(a.Space, a.Key), value: a.Value})
+		attrs = append(attrs, c14nAttr{uri: uri, space: a.Space, local: a.Key, value: a.Value})
 	}
 	for _, a := range add {
-		attrs = append(attrs, c14nAttr{uri: xmlNamespaceURI, local: a.Key, qname: qname("xml", a.Key), value: a.Value})
+		attrs = append(attrs, c14nAttr{uri: xmlNamespaceURI, space: "xml", local: a.Key, value: a.Value})
 	}
+	s.attrs = attrs
 
 	sortC14NAttrs(attrs)
 	for _, a := range attrs {
 		s.writeByte(' ')
-		s.writeString(a.qname)
+		s.writeQName(a.space, a.local)
 		s.writeString(`="`)
 		s.writeEscapedAttr(a.value)
 		s.writeByte('"')
@@ -244,9 +428,8 @@ func (s *serializer) writeAttributes(el *etree.Element, elScope nsMap, isApex bo
 // joined from omitted-ancestor values and the apex's own via joinXMLBase (replacing the
 // apex's own); any other xml:* attribute is treated as ordinary (not inherited).
 func (s *serializer) apexXMLFixup(el *etree.Element) (add []etree.Attr, suppress map[string]bool) {
-	suppress = map[string]bool{}
 	if s.opts.Version != V11 {
-		return s.inheritedXMLAttrsV10(el), suppress
+		return s.inheritedXMLAttrsV10(el), nil
 	}
 	for _, name := range []string{"lang", "space"} {
 		if hasXMLAttr(el, name) {
@@ -261,7 +444,7 @@ func (s *serializer) apexXMLFixup(el *etree.Element) (add []etree.Attr, suppress
 		if own, ok := ownXMLAttr(el, "base"); ok {
 			bases = append(bases, own)
 		}
-		suppress["base"] = true // the apex's own xml:base is replaced (or dropped)
+		suppress = map[string]bool{"base": true} // the apex's own xml:base is replaced (or dropped)
 		if joined := joinXMLBase(bases); joined != "" {
 			add = append(add, etree.Attr{Space: "xml", Key: "base", Value: joined})
 		}
@@ -272,9 +455,15 @@ func (s *serializer) apexXMLFixup(el *etree.Element) (add []etree.Attr, suppress
 // inheritedXMLAttrsV10 returns every xml:* attribute (nearest wins) in scope from out-of-set
 // ancestors that is not already on el — the Canonical XML 1.0 simple-inheritable behavior.
 func (s *serializer) inheritedXMLAttrsV10(el *etree.Element) []etree.Attr {
-	present := map[string]bool{}
+	if el.Parent() == nil {
+		return nil
+	}
+	var present map[string]bool
 	for _, a := range el.Attr {
 		if a.Space == "xml" {
+			if present == nil {
+				present = map[string]bool{}
+			}
 			present[a.Key] = true
 		}
 	}
@@ -282,6 +471,9 @@ func (s *serializer) inheritedXMLAttrsV10(el *etree.Element) []etree.Attr {
 	for e := el.Parent(); e != nil; e = e.Parent() {
 		for _, a := range e.Attr {
 			if a.Space == "xml" && !present[a.Key] {
+				if present == nil {
+					present = map[string]bool{}
+				}
 				present[a.Key] = true
 				out = append(out, a)
 			}

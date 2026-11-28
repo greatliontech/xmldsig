@@ -30,6 +30,10 @@ const crlReasonCertificateHold = 6
 // issued one wins (§5.2.6 NOTE 4) so a fresh pre-revocation instance cannot override a newer
 // revocation.
 func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, validationTime time.Time) revStatus {
+	return revocationStatus(cert, issuer, crls, ocsps, validationTime, true)
+}
+
+func revocationStatus(cert, issuer *x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, validationTime time.Time, allowDelegated bool) revStatus {
 	var latest time.Time
 	status := revNoData
 	use := func(thisUpdate time.Time, st revStatus) {
@@ -73,10 +77,13 @@ func certRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.Revocatio
 		if err != nil {
 			continue // unauthenticated / not issued under this issuer
 		}
-		// A delegated responder (an embedded certificate other than the issuer itself) must be authorized,
-		// valid, and not itself revoked/suspended (RFC 6960 §4.2.2.2/§4.2.2.2.1). Otherwise a stale or
-		// compromised responder key could forge a fresher "good" status.
-		if !authorizedOCSPResponder(v, issuer, crls, ocsps, validationTime) {
+		if allowDelegated {
+			// A delegated responder (an embedded certificate other than the issuer itself) must be
+			// authorized, valid, and not itself revoked/suspended (RFC 6960 §4.2.2.2/§4.2.2.2.1).
+			if !authorizedOCSPResponder(v, issuer, crls, ocsps, validationTime) {
+				continue
+			}
+		} else if v.Certificate != nil && !v.Certificate.Equal(issuer) {
 			continue
 		}
 		if v.SerialNumber == nil || v.SerialNumber.Cmp(cert.SerialNumber) != 0 {
@@ -129,73 +136,12 @@ func authorizedOCSPResponder(resp *ocsp.Response, issuer *x509.Certificate, crls
 	if validationTime.Before(cert.NotBefore) || validationTime.After(cert.NotAfter) {
 		return false
 	}
-	switch delegatedResponderRevocationStatus(cert, issuer, crls, ocsps, validationTime) {
+	switch revocationStatus(cert, issuer, crls, ocsps, validationTime, false) {
 	case revRevoked, revOnHold:
 		return false
 	default:
 		return true
 	}
-}
-
-func delegatedResponderRevocationStatus(cert, issuer *x509.Certificate, crls []*x509.RevocationList, ocsps []*ocsp.Response, validationTime time.Time) revStatus {
-	var latest time.Time
-	status := revNoData
-	use := func(thisUpdate time.Time, st revStatus) {
-		if status == revNoData || thisUpdate.After(latest) || (thisUpdate.Equal(latest) && revStatusRank(st) > revStatusRank(status)) {
-			latest, status = thisUpdate, st
-		}
-	}
-	for _, crl := range crls {
-		if !bytes.Equal(crl.RawIssuer, cert.RawIssuer) || crl.CheckSignatureFrom(issuer) != nil {
-			continue
-		}
-		st := revGood
-		for _, e := range crl.RevokedCertificateEntries {
-			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 && !e.RevocationTime.After(validationTime) {
-				st = revRevoked
-				if e.ReasonCode == crlReasonCertificateHold {
-					st = revOnHold
-				}
-				break
-			}
-		}
-		if st == revGood && !isFresh(crl.ThisUpdate, crl.NextUpdate, validationTime) {
-			st = revStale
-		}
-		use(crl.ThisUpdate, st)
-	}
-	for _, resp := range ocsps {
-		if len(resp.Raw) == 0 {
-			continue
-		}
-		r, err := ocsp.ParseResponse(resp.Raw, issuer)
-		if err != nil {
-			continue
-		}
-		if r.Certificate != nil && !r.Certificate.Equal(issuer) {
-			continue
-		}
-		if r.SerialNumber == nil || r.SerialNumber.Cmp(cert.SerialNumber) != 0 {
-			continue
-		}
-		var st revStatus
-		switch {
-		case r.Status == ocsp.Revoked && !r.RevokedAt.After(validationTime):
-			st = revRevoked
-			if r.RevocationReason == ocsp.CertificateHold {
-				st = revOnHold
-			}
-		case r.Status == ocsp.Revoked || r.Status == ocsp.Good:
-			st = revGood
-			if !isFresh(r.ThisUpdate, r.NextUpdate, validationTime) {
-				st = revStale
-			}
-		default:
-			continue
-		}
-		use(r.ThisUpdate, st)
-	}
-	return status
 }
 
 // hasOCSPSigningEKU reports whether cert is authorized to sign OCSP responses (RFC 6960 §4.2.2.2).

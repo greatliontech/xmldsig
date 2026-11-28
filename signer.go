@@ -285,7 +285,7 @@ func (s *Signer) SignEnveloped(doc *Document, target *Element) (*Element, error)
 	edoc, etarget := etreeDoc(doc), etreeEl(target)
 	uri := ""
 	if etarget != edoc.Root() {
-		id := etarget.SelectAttrValue(attrID, "")
+		id := unprefixedAttr(etarget, attrID)
 		if id == "" {
 			return nil, errors.New("xmldsig: enveloped target needs an Id, or sign the document root with URI=\"\"")
 		}

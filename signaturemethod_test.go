@@ -100,7 +100,7 @@ func TestSignValueRejectsWrongKeyType(t *testing.T) {
 }
 
 func TestSignValueRejectsUnknownMethod(t *testing.T) {
-	// Recognized-but-unserviced methods (DSA: deferred to chunk 8; Ed448: no stdlib
+	// Verify-only / unserviced methods (DSA is verify-only; Ed448 has no stdlib
 	// support) and a wholly unknown URI must all error cleanly rather than misbehave.
 	for _, id := range []AlgorithmID{AlgDSASHA1, AlgDSASHA256, AlgEd448, "urn:made-up"} {
 		if _, err := signValue(id, rsaKey(t).priv, []byte("x")); err == nil {

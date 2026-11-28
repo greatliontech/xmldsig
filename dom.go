@@ -1,9 +1,11 @@
 package xmldsig
 
 import (
+	"errors"
 	"io"
 
 	"github.com/beevik/etree"
+	"github.com/greatliontech/xmldsig/internal/c14n"
 )
 
 // Document is an opaque handle to a parsed XML document. Obtain one from Parse (or FromEtree), pass
@@ -16,7 +18,8 @@ type Document struct {
 
 // Element is an opaque handle to an element within a Document — in particular the exact node a
 // verified reference digested (ValidatedReference.Element), which the application must act on rather
-// than re-resolving it by name (INV-REF-IS-WHAT-APP-READS, docs/spec/security.md §1). Reach the
+// than re-resolving it by name (INV-REF-IS-WHAT-APP-READS, docs/specs/security.md §1). Inspect or
+// extract verified subtrees via Tag, NamespaceURI, Text, Children, and CanonicalBytes, or reach the
 // underlying tree node via Etree.
 type Element struct {
 	el *etree.Element
@@ -41,33 +44,79 @@ func (e *Element) Etree() *etree.Element { return etreeEl(e) }
 
 // Root returns the document's root element, or nil if there is none.
 func (d *Document) Root() *Element {
-	if d == nil {
+	if d == nil || d.doc == nil {
 		return nil
 	}
 	return wrapEl(d.doc.Root())
 }
 
 // Bytes serializes the document to XML.
-func (d *Document) Bytes() ([]byte, error) { return d.doc.WriteToBytes() }
+func (d *Document) Bytes() ([]byte, error) {
+	if d == nil || d.doc == nil {
+		return nil, errors.New("xmldsig: nil Document")
+	}
+	return d.doc.WriteToBytes()
+}
 
 // WriteTo serializes the document to w.
-func (d *Document) WriteTo(w io.Writer) (int64, error) { return d.doc.WriteTo(w) }
+func (d *Document) WriteTo(w io.Writer) (int64, error) {
+	if d == nil || d.doc == nil {
+		return 0, errors.New("xmldsig: nil Document")
+	}
+	return d.doc.WriteTo(w)
+}
 
-// Tag returns the element's local (unprefixed) name. For anything beyond identifying the element and
-// reading its text, use Etree.
+// Tag returns the element's local (unprefixed) name, or "" for a nil Element.
 func (e *Element) Tag() string {
-	if e == nil {
+	if e == nil || e.el == nil {
 		return ""
 	}
 	return e.el.Tag
 }
 
-// Text returns the element's character-data content.
+// NamespaceURI returns the XML namespace URI associated with the element, or "" if the element is
+// in no namespace (or e is nil).
+func (e *Element) NamespaceURI() string {
+	if e == nil || e.el == nil {
+		return ""
+	}
+	return e.el.NamespaceURI()
+}
+
+// Text returns the element's character-data content, or "" for a nil Element.
 func (e *Element) Text() string {
-	if e == nil {
+	if e == nil || e.el == nil {
 		return ""
 	}
 	return e.el.Text()
+}
+
+// Children returns the element's direct child elements in document order, or nil if there are none
+// (or e is nil).
+func (e *Element) Children() []*Element {
+	if e == nil || e.el == nil {
+		return nil
+	}
+	var out []*Element
+	for _, tok := range e.el.Child {
+		if c, ok := tok.(*etree.Element); ok {
+			out = append(out, wrapEl(c))
+		}
+	}
+	return out
+}
+
+// CanonicalBytes serializes the element subtree using Canonical XML 1.0 (without comments),
+// materializing any in-scope namespace declarations inherited from ancestor elements onto the root
+// of the returned XML fragment. Note that CanonicalBytes operates on this Element's current XML
+// tree; when extracting signed application payloads from a ValidatedReference, prefer
+// ValidatedReference.PayloadBytes(), which operates exclusively on the post-transform DigestInput
+// octets (INV-REF-IS-WHAT-APP-READS).
+func (e *Element) CanonicalBytes() ([]byte, error) {
+	if e == nil || e.el == nil {
+		return nil, errors.New("xmldsig: nil Element")
+	}
+	return c14n.Canonicalize(c14n.Options{Version: c14n.V10}, e.el)
 }
 
 // wrapDoc / wrapEl wrap etree nodes, mapping nil to nil so a wrapped handle is never a non-nil

@@ -396,7 +396,7 @@ func sgcovManifestRefEl(t *testing.T, sigEl *Element) *etree.Element {
 	t.Helper()
 	si := childElem(etreeEl(sigEl), NamespaceDS, elemSignedInfo)
 	for _, ref := range childElems(si, NamespaceDS, elemReference) {
-		if ref.SelectAttrValue(attrType, "") == ManifestReferenceType {
+		if unprefixedAttr(ref, attrType) == ManifestReferenceType {
 			return ref
 		}
 	}

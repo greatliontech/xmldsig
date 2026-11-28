@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/beevik/etree"
@@ -14,6 +15,9 @@ import (
 
 // XAdES namespaces and the version-independent property identifiers (EN 319 132-1 §6.3.1).
 const (
+	// NamespaceXAdES122 is the legacy ETSI TS 101 903 v1.2.2 namespace emitted by older Spanish
+	// Facturae / @firma stacks; accepted during verification only when Policy.AllowLegacyXAdES is set.
+	NamespaceXAdES122 = "http://uri.etsi.org/01903/v1.2.2#"
 	// NamespaceXAdES is the ETSI TS 101 903 v1.3.2 namespace; conventional prefix "xades".
 	NamespaceXAdES = "http://uri.etsi.org/01903/v1.3.2#"
 	// NamespaceXAdES141 is the v1.4.1 additions namespace; conventional prefix "xadesv141".
@@ -27,7 +31,65 @@ const (
 	// (xmldsig-core1 §5.1): core validation verifies the digest OVER the manifest element, not the
 	// manifest's inner references.
 	ManifestReferenceType = "http://www.w3.org/2000/09/xmldsig#Manifest"
+
+	xades122SignedPropertiesType = "http://uri.etsi.org/01903/v1.2.2#SignedProperties"
+	xades132SignedPropertiesType = "http://uri.etsi.org/01903/v1.3.2#SignedProperties"
+	xades141SignedPropertiesType = "http://uri.etsi.org/01903/v1.4.1#SignedProperties"
 )
+
+func isXAdESNamespace(ns string, allowLegacy bool) bool {
+	return ns == NamespaceXAdES || ns == NamespaceXAdES141 || (allowLegacy && ns == NamespaceXAdES122)
+}
+
+func isSignedPropertiesType(typ string, allowLegacy bool) bool {
+	if typ == XAdESSignedPropertiesType {
+		return true
+	}
+	if !allowLegacy {
+		return false
+	}
+	return typ == xades122SignedPropertiesType || typ == xades132SignedPropertiesType || typ == xades141SignedPropertiesType
+}
+
+func isAnySignedPropertiesType(typ string) bool {
+	return isSignedPropertiesType(typ, true)
+}
+
+// parseXSDDateTime parses an XML Schema §3.2.7 xsd:dateTime value (used by xades:SigningTime,
+// TS 101 903 §7.2.1 / EN 319 132-1 §5.2.1). It accepts RFC 3339 timestamps with an explicit
+// timezone designator ('Z' or ±hh:mm) as well as valid timezone-less xsd:dateTime values
+// (2006-01-02T15:04:05[.999999999]), interpreting timezone-less values in UTC.
+func parseXSDDateTime(raw string) (time.Time, error) {
+	s := strings.TrimSpace(raw)
+	tIdx := strings.IndexByte(s, 'T')
+	if tIdx < 0 || len(s) < tIdx+9 {
+		return time.Time{}, fmt.Errorf("invalid xsd:dateTime %q", raw)
+	}
+	if strings.HasSuffix(s, "z") {
+		return time.Time{}, fmt.Errorf("invalid lowercase timezone in xsd:dateTime %q", raw)
+	}
+	pos := tIdx + 9 // right after hh:mm:ss
+	if pos < len(s) && s[pos] == '.' {
+		dStart := pos + 1
+		dEnd := dStart
+		for dEnd < len(s) && s[dEnd] >= '0' && s[dEnd] <= '9' {
+			dEnd++
+		}
+		if dEnd == dStart {
+			return time.Time{}, fmt.Errorf("empty fractional seconds in xsd:dateTime %q", raw)
+		}
+		if dEnd-dStart > 9 {
+			s = s[:dStart+9] + s[dEnd:]
+			pos = dStart + 9
+		} else {
+			pos = dEnd
+		}
+	}
+	if pos == len(s) {
+		return time.ParseInLocation("2006-01-02T15:04:05.999999999", s, time.UTC)
+	}
+	return time.Parse(time.RFC3339Nano, s)
+}
 
 // XAdESProperties configures the signed qualifying properties of a XAdES-BES/EPES signature.
 // A nil *XAdESProperties on a Signer produces a plain XML-DSig signature. When set, the Signer
@@ -194,34 +256,213 @@ func essIssuerSerialDER(cert *x509.Certificate) ([]byte, error) {
 	return der, nil
 }
 
-// xadesChild returns the first child of el with the given local name in either XAdES namespace
-// (v1.3.2 or v1.4.1), or nil. It is nil-safe so nested lookups can chain.
+// xadesChild returns the first child of el with the given local name in the standard XAdES
+// namespaces (v1.3.2 or v1.4.1), or nil. It is nil-safe so nested lookups can chain.
 func xadesChild(el *etree.Element, local string) *etree.Element {
-	if el == nil {
-		return nil
-	}
-	if c := childElem(el, NamespaceXAdES, local); c != nil {
-		return c
-	}
-	return childElem(el, NamespaceXAdES141, local)
+	return xadesChildOpts(el, local, false)
 }
 
-// xadesChildren returns all children of el with the given local name in either XAdES namespace.
-func xadesChildren(el *etree.Element, local string) []*etree.Element {
+func xadesChildOpts(el *etree.Element, local string, allowLegacy bool) *etree.Element {
 	if el == nil {
 		return nil
 	}
-	out := childElems(el, NamespaceXAdES, local)
-	return append(out, childElems(el, NamespaceXAdES141, local)...)
+	for _, tok := range el.Child {
+		if c, ok := tok.(*etree.Element); ok && c.Tag == local && isXAdESNamespace(c.NamespaceURI(), allowLegacy) {
+			return c
+		}
+	}
+	return nil
+}
+
+// xadesChildren returns all children of el with the given local name in the standard XAdES
+// namespaces (v1.3.2 or v1.4.1), in document order.
+func xadesChildren(el *etree.Element, local string) []*etree.Element {
+	return xadesChildrenOpts(el, local, false)
+}
+
+func xadesChildrenOpts(el *etree.Element, local string, allowLegacy bool) []*etree.Element {
+	if el == nil {
+		return nil
+	}
+	var out []*etree.Element
+	for _, tok := range el.Child {
+		if c, ok := tok.(*etree.Element); ok && c.Tag == local && isXAdESNamespace(c.NamespaceURI(), allowLegacy) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // findQualifyingProperties returns the xades:QualifyingProperties carried in one of the
 // signature's ds:Object elements, or nil if the signature is not XAdES.
 func findQualifyingProperties(sigEl *etree.Element) *etree.Element {
+	return findQualifyingPropertiesOpts(sigEl, false)
+}
+
+func findQualifyingPropertiesOpts(sigEl *etree.Element, allowLegacy bool) *etree.Element {
 	for _, obj := range childElems(sigEl, NamespaceDS, elemObject) {
-		if qp := xadesChild(obj, "QualifyingProperties"); qp != nil {
+		if qp := xadesChildOpts(obj, "QualifyingProperties", allowLegacy); qp != nil {
 			return qp
 		}
 	}
 	return nil
+}
+
+func findAllQualifyingPropertiesOpts(sigEl *etree.Element, allowLegacy bool) []*etree.Element {
+	var out []*etree.Element
+	for _, obj := range childElems(sigEl, NamespaceDS, elemObject) {
+		out = append(out, xadesChildrenOpts(obj, "QualifyingProperties", allowLegacy)...)
+	}
+	return out
+}
+
+// validateXAdESCardinality enforces XAdES schema maxOccurs="1" bounds on QualifyingProperties and
+// its singleton property containers/elements, returning the single QualifyingProperties element.
+func validateXAdESCardinality(sigEl *etree.Element, allowLegacy bool) (*etree.Element, error) {
+	qps := findAllQualifyingPropertiesOpts(sigEl, allowLegacy)
+	if len(qps) == 0 {
+		return nil, errors.New("xmldsig: not a XAdES signature (no QualifyingProperties)")
+	}
+	if len(qps) > 1 {
+		return nil, fmt.Errorf("xmldsig: %d QualifyingProperties elements, want at most 1", len(qps))
+	}
+	qp := qps[0]
+
+	atMostOne := func(parent *etree.Element, local string) (*etree.Element, error) {
+		els := xadesChildrenOpts(parent, local, allowLegacy)
+		if len(els) > 1 {
+			return nil, fmt.Errorf("xmldsig: %d %s elements, want at most 1", len(els), local)
+		}
+		if len(els) == 1 {
+			return els[0], nil
+		}
+		return nil, nil
+	}
+
+	checkRevocationValues := func(rv *etree.Element) error {
+		if rv == nil {
+			return nil
+		}
+		for _, sub := range []string{"CRLValues", "OCSPValues", "OtherValues"} {
+			if _, err := atMostOne(rv, sub); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	checkValidationDataContainer := func(vd *etree.Element) error {
+		if _, err := atMostOne(vd, "CertificateValues"); err != nil {
+			return err
+		}
+		rv, err := atMostOne(vd, "RevocationValues")
+		if err != nil {
+			return err
+		}
+		return checkRevocationValues(rv)
+	}
+
+	sp, err := atMostOne(qp, "SignedProperties")
+	if err != nil {
+		return nil, err
+	}
+	if sp != nil {
+		ssp, err := atMostOne(sp, "SignedSignatureProperties")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := atMostOne(sp, "SignedDataObjectProperties"); err != nil {
+			return nil, err
+		}
+		if ssp != nil {
+			for _, name := range []string{
+				"SigningTime",
+				"SigningCertificate",
+				"SigningCertificateV2",
+				"SignaturePolicyIdentifier",
+				"SignatureProductionPlace",
+				"SignatureProductionPlaceV2",
+				"SignerRole",
+				"SignerRoleV2",
+			} {
+				if _, err := atMostOne(ssp, name); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	up, err := atMostOne(qp, "UnsignedProperties")
+	if err != nil {
+		return nil, err
+	}
+	if up != nil {
+		usp, err := atMostOne(up, "UnsignedSignatureProperties")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := atMostOne(up, "UnsignedDataObjectProperties"); err != nil {
+			return nil, err
+		}
+		if usp != nil {
+			for _, certRefsContainer := range []string{
+				"CompleteCertificateRefs",
+				"CompleteCertificateRefsV2",
+				"AttributeCertificateRefs",
+				"AttributeCertificateRefsV2",
+			} {
+				el, err := atMostOne(usp, certRefsContainer)
+				if err != nil {
+					return nil, err
+				}
+				if el != nil {
+					if _, err := atMostOne(el, "CertRefs"); err != nil {
+						return nil, err
+					}
+				}
+			}
+			for _, revRefsContainer := range []string{
+				"CompleteRevocationRefs",
+				"AttributeRevocationRefs",
+			} {
+				el, err := atMostOne(usp, revRefsContainer)
+				if err != nil {
+					return nil, err
+				}
+				if el != nil {
+					for _, sub := range []string{"CRLRefs", "OCSPRefs", "OtherRefs"} {
+						if _, err := atMostOne(el, sub); err != nil {
+							return nil, err
+						}
+					}
+				}
+			}
+			if _, err := atMostOne(usp, "CertificateValues"); err != nil {
+				return nil, err
+			}
+			if rv, err := atMostOne(usp, "RevocationValues"); err != nil {
+				return nil, err
+			} else if err := checkRevocationValues(rv); err != nil {
+				return nil, err
+			}
+			if _, err := atMostOne(usp, "AttrAuthoritiesCertValues"); err != nil {
+				return nil, err
+			}
+			if arv, err := atMostOne(usp, "AttributeRevocationValues"); err != nil {
+				return nil, err
+			} else if err := checkRevocationValues(arv); err != nil {
+				return nil, err
+			}
+			if _, err := atMostOne(usp, "SignaturePolicyStore"); err != nil {
+				return nil, err
+			}
+			for _, vdName := range []string{"TimeStampValidationData", "AnyValidationData"} {
+				for _, vd := range xadesChildrenOpts(usp, vdName, allowLegacy) {
+					if err := checkValidationDataContainer(vd); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+	return qp, nil
 }

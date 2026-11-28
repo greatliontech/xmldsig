@@ -502,7 +502,7 @@ func TestXAdESDataObjectTimeStampIndividual(t *testing.T) {
 	}
 	// §7.2.10: referencedData MUST be present and "true" so the timestamp covers the processed
 	// reference (matching the imprint), not the ds:Reference element.
-	if inc.SelectAttrValue("referencedData", "") != "true" {
+	if unprefixedAttr(inc, "referencedData") != "true" {
 		t.Error("Include missing referencedData=\"true\"")
 	}
 }

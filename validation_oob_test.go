@@ -43,6 +43,9 @@ func TestValidateExpiredAndRevoked(t *testing.T) {
 	if rep := v.Validate(doc, sigEl, ProcessBasic); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
 		t.Fatalf("got %s/%s, want INDETERMINATE/REVOKED_NO_POE (detail: %s)", rep.Indication, rep.SubIndication, rep.Detail)
 	}
+	if rep := v.Validate(doc, sigEl, ProcessWithTime); rep.Indication != Indeterminate || rep.SubIndication != RevokedNoPOE {
+		t.Fatalf("ProcessWithTime on expired+revoked leaf without POE: got %s/%s, want INDETERMINATE/REVOKED_NO_POE", rep.Indication, rep.SubIndication)
+	}
 }
 
 func TestValidateLTVRecoversOutOfBoundsNotRevoked(t *testing.T) {
